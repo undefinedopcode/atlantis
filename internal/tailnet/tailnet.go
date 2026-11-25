@@ -440,12 +440,9 @@ func (n *Node) serve(g *generation, secure bool) {
 			return
 		}
 		g.servers = append(g.servers, hs)
-		if secure {
-			g.https = "available"
-		}
 		n.mu.Unlock()
 		if secure {
-			n.refresh(g)
+			go n.prefetchCert(g)
 		}
 		err = hs.Serve(l)
 	}
@@ -458,6 +455,41 @@ func (n *Node) serve(g *generation, secure bool) {
 			}
 			n.mu.Unlock()
 			n.refresh(g)
+		}
+	}
+}
+
+// prefetchCert gets the HTTPS certificate once the node knows its name, so
+// the first client doesn't wait on (or fail during) its issue. HTTPS is
+// reported available once it is in hand.
+func (n *Node) prefetchCert(g *generation) {
+	for g.ctx.Err() == nil {
+		n.mu.Lock()
+		name := n.status.DNSName
+		running := n.active == g && n.status.State == "running"
+		n.mu.Unlock()
+		if running && name != "" {
+			ctx, cancel := context.WithTimeout(g.ctx, 3*time.Minute)
+			err := g.drive.Cert(ctx, name)
+			cancel()
+			n.mu.Lock()
+			if n.active == g {
+				g.https = "available"
+				if err != nil {
+					g.https = "unavailable"
+				}
+			}
+			n.mu.Unlock()
+			if err != nil {
+				n.logf("tailscale: HTTPS certificate for %s: %v (is HTTPS enabled for the tailnet?)", name, err)
+			}
+			n.refresh(g)
+			return
+		}
+		select {
+		case <-g.ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }

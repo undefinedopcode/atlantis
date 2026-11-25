@@ -77,6 +77,8 @@ type fake struct {
 	closed  bool
 	renamed string
 	out     bool
+	certs   int
+	tls     bool
 }
 
 type pipeListener struct {
@@ -114,6 +116,9 @@ func (f *fake) Listen(string, string) (net.Listener, error) {
 	return l, nil
 }
 func (f *fake) ListenTLS(string, string) (net.Listener, error) {
+	if f.tls {
+		return &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}, nil
+	}
 	return nil, errors.New("HTTPS is not enabled on this tailnet")
 }
 func (f *fake) Status(context.Context) (*ipnstate.Status, error) {
@@ -138,6 +143,12 @@ func (f *fake) Rename(_ context.Context, h string) error {
 	return nil
 }
 func (f *fake) Watch(ctx context.Context) (watcher, error) { return blockWatcher{ctx}, nil }
+func (f *fake) Cert(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.certs++
+	return nil
+}
 
 type blockWatcher struct{ ctx context.Context }
 
@@ -235,6 +246,26 @@ func TestNodeAdmitsAndPersists(t *testing.T) {
 	if err := n.Rename(context.Background(), "harbour"); err != nil || f.renamed != "harbour" {
 		t.Fatalf("rename %v", err)
 	}
+
+	// With tailnet HTTPS, the certificate is fetched up front, then HTTPS is
+	// available.
+	n.Close()
+	n, _ = New(t.TempDir(), handler, nil, t.Logf)
+	ft := &fake{status: running(42), who: who(42), tls: true}
+	n.newDrive = func(Config, string) backend { return ft }
+	n.Enable(Config{}, "")
+	for deadline := time.Now().Add(3 * time.Second); n.Status().HTTPS.State != "available"; {
+		if time.Now().After(deadline) {
+			t.Fatalf("https %+v", n.Status().HTTPS)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ft.mu.Lock()
+	if ft.certs != 1 || n.Status().HTTPS.URL != "https://atlantis.tail1234.ts.net" {
+		t.Fatalf("certs %d, %+v", ft.certs, n.Status().HTTPS)
+	}
+	ft.mu.Unlock()
+	n.Close()
 
 	// Enabled is remembered: a new node resumes.
 	n.Close()

@@ -28,6 +28,9 @@ HTTPS certificates enabled on the tailnet), or `http://atlantis` (port 80).
 - Enrolling: the first start needs a login; the URL is logged and appears
   in `server.status` (`tailscale.auth_url`). `TS_AUTHKEY` enrols without
   one. The node's keys live in `<state-dir>/tailscale/`.
+- HTTPS: once the node is running, atlantis fetches its Let's Encrypt
+  certificate through Tailscale before reporting `https.state: available`,
+  so the first client isn't the one that waits for it (or fails during it).
 - Enabled stays enabled across restarts (`<state-dir>/tailscale.json`)
   until `server.tailscale.disable` (or `logout`, which also forgets the
   enrolment).

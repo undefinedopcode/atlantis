@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"path/filepath"
+	"strings"
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
@@ -24,6 +25,8 @@ type backend interface {
 	Logout(context.Context) error
 	Rename(ctx context.Context, hostname string) error
 	Watch(context.Context) (watcher, error)
+	// Cert gets (or renews) the node's HTTPS certificate.
+	Cert(ctx context.Context, domain string) error
 }
 
 type watcher interface {
@@ -37,9 +40,22 @@ type tsnetBackend struct {
 }
 
 func newTSNet(dir string, c Config, authKey string, logf func(string, ...any)) backend {
+	// tsnet repeats its login prompt every few seconds; the node logs the
+	// URL once itself.
+	quiet := func(format string, a ...any) {
+		if strings.HasPrefix(format, "To start this tsnet server") {
+			return
+		}
+		logf(format, a...)
+	}
 	return &tsnetBackend{Server: &tsnet.Server{Dir: filepath.Join(dir, "tailscale"), Hostname: c.Hostname,
 		AuthKey: authKey, AdvertiseTags: c.AdvertiseTags, ControlURL: c.ControlURL,
-		Logf: func(string, ...any) {}, UserLogf: logf}}
+		Logf: func(string, ...any) {}, UserLogf: quiet}}
+}
+
+func (b *tsnetBackend) Cert(ctx context.Context, domain string) error {
+	_, _, err := b.lc.CertPair(ctx, domain)
+	return err
 }
 
 func (b *tsnetBackend) Start() error {
