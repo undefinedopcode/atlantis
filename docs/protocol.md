@@ -180,6 +180,28 @@ relative path starts at the terminal's foreground program's directory
 (`not_found` / `bad_request` otherwise). The server sends binary messages
 of at most 64 KiB, then closes 1000; a read error closes 1011.
 
+
+## Sessions across restarts
+
+No source says what Rex keeps across a restart (tuxosaurus keeps
+nothing). atlantis keeps sessions (`--restore`, on by default), in
+`<state-dir>/sessions.json` (0600):
+
+- Every 5 s, when anything changed: each session's structure, with the same
+  ids (sessions, windows, layers, splits and ratios, blocks), labels,
+  focus, zoom and floating layers, and each terminal's directory (its
+  foreground program's), size and shell.
+- On a clean shutdown (SIGINT, SIGTERM, `server.stop`), each terminal's
+  scrollback too: the last 256 KiB, with its colours.
+- On start, the sessions come back with new shells in those directories,
+  the old scrollback above a dim "restored" line. Programs can't come
+  back: a block that ran something else returns as a shell. A crash
+  loses at most 5 s of layout changes, and the scrollback.
+
+`server.stop {if_idle?}` (Unix socket only) stops the server after its
+reply; with `if_idle`, only if there are no sessions (`conflict`
+otherwise).
+
 ## Where the sources disagree
 
 - **Bounds and rects.** rexia sends and reads `[x,y,w,h]` arrays; tuxosaurus

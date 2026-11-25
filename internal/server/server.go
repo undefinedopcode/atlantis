@@ -50,8 +50,13 @@ type Options struct {
 	Logf     func(format string, a ...any)
 	// ConfigPath is the Lua configuration (init.lua); empty: none.
 	ConfigPath string
-	// StateDir keeps hosts.json; empty: hosts can't be saved.
+	// StateDir keeps hosts.json (and sessions.json); empty: hosts can't
+	// be saved.
 	StateDir string
+	// Persist keeps sessions across restarts (see persist.go).
+	Persist bool
+	// Stop ends the process (server.stop); nil: it can't be stopped so.
+	Stop func()
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -71,6 +76,9 @@ type Server struct {
 	cfgErr     error  // the last load's failure, if it failed
 	cfgHash    string // the file's hash at the last load, even a failed one
 	hostsHash  string
+	shells     map[string]string // each terminal block's shell, for restoring
+	lastSaved  []byte
+	stopSaving chan struct{}
 	streams    map[string]*dataStream  // by resume token
 	batches    map[string]*uploadBatch // uploads in progress, by batch or ref
 	closed     bool
@@ -93,6 +101,7 @@ func New(o Options) *Server {
 	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
+		shells: map[string]string{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}}
 }
 
@@ -118,7 +127,13 @@ func (s *Server) Close() {
 	if s.closed {
 		return
 	}
+	if s.opts.Persist && s.opts.StateDir != "" {
+		if err := s.writeSavedLocked(s.snapshotLocked(true)); err != nil {
+			s.opts.Logf("saving sessions: %v", err)
+		}
+	}
 	s.closed = true
+	close(s.stopSaving)
 	for _, c := range s.clients {
 		if c.conn != nil {
 			c.conn.CloseNow()

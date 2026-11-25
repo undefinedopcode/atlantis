@@ -1,0 +1,235 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/term"
+)
+
+// Sessions across restarts.
+//
+// With Options.Persist, the sessions' structure (windows, layers, splits,
+// labels, focus, zoom, ids) and each terminal's directory, size and shell
+// are written to <state>/sessions.json every few seconds when they change.
+// A clean shutdown also keeps each terminal's scrollback. The next start
+// rebuilds the sessions with new shells in those directories, the old
+// scrollback above a marker. Programs themselves can't survive: a block
+// that ran something else comes back as a shell.
+
+const (
+	savedVersion  = 1
+	saveEvery     = 5 * time.Second
+	maxScrollback = 256 << 10 // per terminal, the most recent
+)
+
+type savedState struct {
+	Version  int           `json:"version"`
+	SavedAt  time.Time     `json:"saved_at"`
+	Sessions []model.Saved `json:"sessions"`
+}
+
+func (s *Server) sessionsFile() string {
+	return filepath.Join(s.opts.StateDir, "sessions.json")
+}
+
+// snapshotLocked is the saved form; with scrollback, each terminal's too.
+func (s *Server) snapshotLocked(scrollback bool) savedState {
+	st := savedState{Version: savedVersion, Sessions: []model.Saved{}}
+	live := map[string]string{}
+	for _, v := range s.sessions {
+		st.Sessions = append(st.Sessions, v.Save(func(b *model.Block) map[string]any {
+			t := termOf(b)
+			if t == nil {
+				return nil
+			}
+			live[b.ID] = s.shells[b.ID]
+			size := t.Size()
+			extra := map[string]any{"cwd": blockDir(t), "columns": size["columns"], "rows": size["rows"]}
+			if sh := s.shells[b.ID]; sh != "" {
+				extra["shell"] = sh
+			}
+			if scrollback {
+				if text, err := t.Format("vt", true, true); err == nil && text != "" {
+					extra["scrollback"] = lastLines(lineEnds(text), maxScrollback)
+				}
+			}
+			return extra
+		}))
+	}
+	s.shells = live
+	return st
+}
+
+// lineEnds makes every line end in CRLF, so the text replays from the left.
+func lineEnds(s string) string {
+	var b bytes.Buffer
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' && (i == 0 || s[i-1] != '\r') {
+			b.WriteByte('\r')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// lastLines keeps the last n bytes, from a line's start.
+func lastLines(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	if i := bytes.IndexByte([]byte(s), '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
+}
+
+func (s *Server) writeSavedLocked(st savedState) error {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(data, s.lastSaved) {
+		return nil
+	}
+	st.SavedAt = time.Now()
+	stamped, _ := json.Marshal(st)
+	if err := os.MkdirAll(s.opts.StateDir, 0o700); err != nil {
+		return err
+	}
+	tmp := s.sessionsFile() + ".tmp"
+	if err := os.WriteFile(tmp, stamped, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.sessionsFile()); err != nil {
+		return err
+	}
+	s.lastSaved = data
+	return nil
+}
+
+// saver writes the layout when it changes, until the server closes.
+func (s *Server) saver() {
+	tick := time.NewTicker(saveEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+		case <-s.stopSaving:
+			return
+		}
+		s.mu.Lock()
+		if !s.closed {
+			if err := s.writeSavedLocked(s.snapshotLocked(false)); err != nil {
+				s.opts.Logf("saving sessions: %v", err)
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// RestoreSessions rebuilds the sessions saved by the last run, then keeps
+// saving. It does nothing without Options.Persist.
+func (s *Server) RestoreSessions() (int, error) {
+	if !s.opts.Persist || s.opts.StateDir == "" {
+		return 0, nil
+	}
+	defer func() { go s.saver() }()
+	data, err := os.ReadFile(s.sessionsFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var st savedState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return 0, fmt.Errorf("%s: %w", s.sessionsFile(), err)
+	}
+	if st.Version != savedVersion {
+		return 0, fmt.Errorf("%s: version %d, not %d", s.sessionsFile(), st.Version, savedVersion)
+	}
+	when := st.SavedAt.Local().Format("2006-01-02 15:04")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, sv := range st.Sessions {
+		if s.session(sv.ID) != nil {
+			continue
+		}
+		v, err := sv.Restore()
+		if err != nil {
+			s.opts.Logf("restoring: %v", err)
+			continue
+		}
+		extras := map[string]map[string]any{}
+		for _, b := range sv.Blocks {
+			extras[b.ID] = b.Extra
+		}
+		for id, b := range v.Blocks {
+			if err := s.restoreBlock(v.ID, b, extras[id], when); err != nil {
+				s.opts.Logf("restoring %s: %v", id, err)
+				v.RemoveBlock(id)
+			}
+		}
+		if len(v.Blocks) == 0 {
+			continue
+		}
+		s.sessions = append(s.sessions, v)
+		n++
+	}
+	return n, nil
+}
+
+func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string]any, when string) error {
+	if b.Creator != terminalCreator || b.Flavor != shellFlavor {
+		return fmt.Errorf("can't restore a %s block", b.Flavor)
+	}
+	opts := term.Options{Shell: s.opts.Shell}
+	if sh, _ := extra["shell"].(string); sh != "" {
+		if fi, err := os.Stat(sh); err == nil && !fi.IsDir() {
+			opts.Shell = sh
+		}
+	}
+	opts.Cwd, _ = extra["cwd"].(string)
+	if fi, err := os.Stat(opts.Cwd); opts.Cwd == "" || !filepath.IsAbs(opts.Cwd) || err != nil || !fi.IsDir() {
+		opts.Cwd, _ = os.UserHomeDir()
+	}
+	if c, ok := extra["columns"].(float64); ok && c >= 2 && c <= 1000 {
+		opts.Cols = int(c)
+	}
+	if r, ok := extra["rows"].(float64); ok && r >= 2 && r <= 1000 {
+		opts.Rows = int(r)
+	}
+	var prelude []byte
+	if text, _ := extra["scrollback"].(string); text != "" {
+		prelude = append([]byte(text), "\x1b[0m\r\n"...)
+	}
+	prelude = append(prelude, fmt.Sprintf("\x1b[0m\x1b[2m── restored: the server restarted (saved %s) ──\x1b[0m\r\n", when)...)
+	return s.startTerminal(sessionID, b, opts, true, 250*time.Millisecond, prelude)
+}
+
+// stopLocked asks the process to stop (server.stop), after this reply.
+func (s *Server) stopLocked(c *client, a object) (any, error) {
+	if !c.principal.Local() {
+		return nil, &apiError{"forbidden", "stopping the server needs the local Unix socket"}
+	}
+	if s.opts.Stop == nil {
+		return nil, &apiError{"not_supported", "this server can't be stopped from the API"}
+	}
+	if idle, _ := a["if_idle"].(bool); idle && len(s.sessions) > 0 {
+		return nil, &apiError{"conflict", "the server has sessions"}
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond) // let the reply go
+		s.opts.Stop()
+	}()
+	return object{}, nil
+}

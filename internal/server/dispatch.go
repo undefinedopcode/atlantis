@@ -31,6 +31,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "server.tailscale.enable", "server.tailscale.disable", "server.tailscale.login",
 		"server.tailscale.logout", "server.tailscale.rename", "server.tailscale.status":
 		return s.tailscaleRequest(c, method, a)
+	case "server.stop":
+		return s.stopLocked(c, a)
 	case "server.whoami":
 		return object{"principal": c.principal, "client_id": c.id}, nil
 	case "session.list":

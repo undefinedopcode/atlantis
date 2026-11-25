@@ -62,8 +62,9 @@ func serve(args []string) {
 	socket := flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
 	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
+	restore := flag.Bool("restore", true, "keep sessions across restarts (in the state directory)")
 	configPath := flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
-	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id is kept")
+	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id, sessions, hosts and Tailscale keys are kept")
 	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
 	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
 	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
@@ -76,8 +77,14 @@ func serve(args []string) {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 
 	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon},
-		ConfigPath: *configPath, StateDir: *stateDir})
+		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
+		Stop: func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }})
 	srv.LoadConfig()
+	if n, err := srv.RestoreSessions(); err != nil {
+		log.Printf("restoring sessions: %v", err)
+	} else if n > 0 {
+		log.Printf("restored %d session(s)", n)
+	}
 	if id, err := hostID(*stateDir); err != nil {
 		log.Printf("host id: %v (using a fresh one)", err)
 	} else {

@@ -39,8 +39,12 @@ See [docs/protocol.md](docs/protocol.md) for what it implements and
 
 ## Status
 
-PuddleJumper's live client test passes against it (204 checks). Not yet:
-persistence across restarts.
+PuddleJumper's live client test passes against it (204 checks). It covers
+the control and data channels, server-side navigation, program status,
+byte streams, keymaps and actions from Rex's `init.lua` (docs/config.md),
+Tailscale and ssh access (docs/identity.md), and sessions kept across
+restarts (docs/protocol.md). Programs don't survive a restart; their
+sessions, layouts, directories and scrollback do.
 
 ```sh
 bin/atlantis --tailscale --tailscale-hostname harbour   # then log in at the URL logged

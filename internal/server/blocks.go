@@ -65,7 +65,6 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 	if b.Label == "" {
 		b.Label = "shell"
 	}
-	opts.Env = []string{"REX_SESSION=" + sessionID, "REX_BLOCK=" + b.ID}
 	// Exit policy: the block closes when its program ends, unless that is a
 	// failure within the quick-exit threshold, kept so it can be read.
 	closeOnExit, quick := true, 250*time.Millisecond
@@ -77,15 +76,29 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 			quick = time.Duration(v) * time.Millisecond
 		}
 	}
+	if err := s.startTerminal(sessionID, b, opts, closeOnExit, quick, nil); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// startTerminal runs a block's terminal. prelude is shown before the
+// program's first output (a restored block's scrollback).
+func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Options, closeOnExit bool, quick time.Duration, prelude []byte) error {
+	opts.Env = []string{"REX_SESSION=" + sessionID, "REX_BLOCK=" + b.ID}
 	started := time.Now()
 	t, err := term.Start(opts)
 	if err != nil {
 		var ie *term.InputError
 		if errors.As(err, &ie) || strings.Contains(err.Error(), "dimensions") {
-			return nil, bad(err.Error())
+			return bad(err.Error())
 		}
-		return nil, err
+		return err
 	}
+	if len(prelude) > 0 {
+		t.Inject(prelude)
+	}
+	s.shells[b.ID] = opts.Shell
 	b.Impl = t
 	t.ProcessName = procName
 	t.OnEvents = func(events []term.Event) {
@@ -105,7 +118,7 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 		s.pump.later(func() { s.blockExited(b.ID, code, keep) })
 	}
 	t.Run()
-	return b, nil
+	return nil
 }
 
 func lookShell(name string) (string, error) {

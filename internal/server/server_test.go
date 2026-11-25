@@ -964,3 +964,75 @@ func TestKeymapAndActions(t *testing.T) {
 		t.Fatalf("after reload: %v", e)
 	}
 }
+
+func TestSessionsSurviveARestart(t *testing.T) {
+	state := t.TempDir()
+	work := filepath.Join(t.TempDir(), "proj")
+	os.Mkdir(work, 0o700)
+	srv, url := startWith(t, Options{StateDir: state, Persist: true})
+	r := connect(t, url, nil)
+	shellIn := func(dir string) map[string]any {
+		return map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh"}}}
+	}
+	sid := r.must("session.create", map[string]any{"label": "work", "initial_windows": []any{map[string]any{"layout": shellIn(work), "label": "main"}}})["session_id"].(string)
+	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	win := view["windows"].([]any)[0].(map[string]any)
+	first := win["focused_block_id"].(string)
+	r.must("session.new_split", map[string]any{"session_id": sid, "window_id": win["window_id"], "block_id": first,
+		"direction": "horizontal", "ratio": 0.3, "layout": shellIn("/")})
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": first})["ticket"].(string)
+	st, _ := openData(t, url, ticketHello(t, tk))
+	typeText(r, sid, first, "echo marker 42\r")
+	st.until(t, "marker 42\r\n")
+	before := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+
+	// server.stop is for the local socket only.
+	if _, e := r.call("server.stop", map[string]any{}); e["code"] != "forbidden" {
+		t.Fatalf("stop over TCP: %v", e)
+	}
+	srv.Close() // saves, scrollback too
+	if _, err := os.Stat(filepath.Join(state, "sessions.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	srv2, url2 := startWith(t, Options{StateDir: state, Persist: true})
+	srv2.SetHostID(srv.hostID) // as main does, from the state directory
+	if n, err := srv2.RestoreSessions(); err != nil || n != 1 {
+		t.Fatalf("restored %d: %v", n, err)
+	}
+	r2 := connect(t, url2, nil)
+	list := r2.must("session.list", map[string]any{})["sessions"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["session_id"] != sid || list[0].(map[string]any)["label"] != "work" {
+		t.Fatalf("sessions %v", list)
+	}
+	after := r2.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	strip := func(v map[string]any) string {
+		w := v["windows"]
+		b, _ := json.Marshal(w)
+		return string(b)
+	}
+	if strip(before) != strip(after) {
+		t.Fatalf("layout changed:\n%s\n%s", strip(before), strip(after))
+	}
+	// The old scrollback, a marker, then a new shell in the same directory.
+	tk = r2.must("data.connect", map[string]any{"session_id": sid, "block_id": first})["ticket"].(string)
+	st2, _ := openData(t, url2, ticketHello(t, tk))
+	typeText(r2, sid, first, "pwd\r")
+	st2.until(t, work+"\r\n")
+	screen := r2.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": first,
+		"args": map[string]any{"format": "plain", "trim": true}})["content"].(string)
+	m, re, p := strings.Index(screen, "marker 42"), strings.Index(screen, "restored: the server restarted"), strings.LastIndex(screen, work)
+	if m < 0 || re < m || p < re {
+		t.Fatalf("screen after the restart:\n%s", screen)
+	}
+
+	// The file keeps up with changes.
+	r2.must("session.set_label", map[string]any{"session_id": sid, "label": "renamed"})
+	srv2.mu.Lock()
+	err := srv2.writeSavedLocked(srv2.snapshotLocked(false))
+	srv2.mu.Unlock()
+	data, _ := os.ReadFile(filepath.Join(state, "sessions.json"))
+	if err != nil || !strings.Contains(string(data), `"label":"renamed"`) {
+		t.Fatalf("saved %s: %v", data, err)
+	}
+}
