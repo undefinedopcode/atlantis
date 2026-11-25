@@ -66,8 +66,7 @@ block, so pane navigation stays put, and focusing another block ends a zoom.
 Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `block.method`, `client.key`, `data.connect`, and
 `com.superlogical.terminal.*`: `resize`, `size`, `write`, `title`, `pwd`,
-`process`, `format`, `set_theme`, `clear`, `reset`, `program_status` (empty
-for now).
+`process`, `format`, `set_theme`, `clear`, `reset`, `program_status`.
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
 `client.set_label`, `client.list`, `block_creator.list`; `client.keymap` and
@@ -92,7 +91,35 @@ read, and the client closes it.
 
 Terminal events (`block_event`, creator `com.superlogical.terminal`):
 `title_changed`, `pwd_changed`, `bell`, `desktop_notification`,
-`size_changed`, `child_exited`.
+`size_changed`, `child_exited`, `progress_report`, `program_status_changed`,
+`program_status_removed`.
+
+## Program status (OSC 7501)
+
+Following Superlogical's Program Status Protocol (revision 0.4). libghostty
+parses the reports and answers the `OSC 7501 ; ?` feature query (a bare
+reply: every standard state and kind). atlantis keeps the records:
+
+- One record per id (`""` is the root; `a/b` nests under `a`). A report
+  replaces its record completely; an unknown state is ignored.
+- `clear` removes the record and everything beneath it; with no id, all.
+- Program exit (reason `exit`) and a new shell prompt, OSC 133 A (reason
+  `prompt`), drop `working` and `blocked` records; `done`, `error` and `idle`
+  stay.
+- At most 64 records; the least recently updated is evicted (`evicted`).
+- A full reset removes them all (`clear`).
+- OSC 9;4 progress stands in for the root record (reason `progress`) until
+  the program sends a real report, and again after a full reset. It is
+  also relayed as `progress_report {state, progress}`.
+
+A record as clients get it: `{id?, state, kind?, progress?, app?, title?,
+msg?, effective_app?, owner?{pid, name}, updated_at}`. `effective_app` is
+the record's app or its nearest ancestor's. `owner` is the PTY's foreground
+process when atlantis read the report, so it can name a program that has
+just replaced the reporter (a shell that exec'd its last command).
+`program_status` answers `{records:[…]}`, root first. Events:
+`program_status_changed {id, record, reason}` and
+`program_status_removed {ids, reason}`.
 
 Size and ownership: the client that resizes a block owns it
 (`block_owner_changed`); `session.own_block mode:"take"` claims without

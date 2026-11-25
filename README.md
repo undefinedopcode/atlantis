@@ -38,5 +38,5 @@ See [docs/protocol.md](docs/protocol.md) for what it implements and
 ## Status
 
 PuddleJumper's live client test passes against it (204 checks). Not yet:
-Tailscale, program status (OSC 7501), byte streams (upload/download),
+Tailscale, byte streams (upload/download),
 keymaps and actions, persistence across restarts.

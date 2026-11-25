@@ -87,6 +87,7 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 		return nil, err
 	}
 	b.Impl = t
+	t.ProcessName = procName
 	t.OnEvents = func(events []term.Event) {
 		s.pump.later(func() {
 			s.mu.Lock()
@@ -248,7 +249,7 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "set_theme":
 		return object{}, t.SetTheme(args)
 	case "program_status":
-		return object{"records": []any{}}, nil
+		return t.ProgramStatus(), nil
 	case "clear":
 		return object{}, t.Inject([]byte("\x1b[H\x1b[2J\x1b[3J"))
 	case "reset":

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,19 @@ type rex struct {
 
 func start(t *testing.T) (*Server, string) {
 	t.Helper()
-	srv := New(Options{Shell: "/bin/sh", Logf: t.Logf})
+	// Connections log as they close, which can be after the test has ended;
+	// t.Logf mustn't be called then.
+	var mu sync.Mutex
+	done := false
+	logf := func(f string, a ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !done {
+			t.Logf(f, a...)
+		}
+	}
+	t.Cleanup(func() { mu.Lock(); done = true; mu.Unlock() })
+	srv := New(Options{Shell: "/bin/sh", Logf: logf})
 	hs := httptest.NewUnstartedServer(srv.Handler())
 	hs.Config.ConnContext = identity.ConnContext
 	hs.Start()
@@ -469,4 +482,32 @@ func TestLayoutAndNavigation(t *testing.T) {
 	}
 	r.must("session.destroy", map[string]any{"session_id": sid})
 	r.event("session_destroyed")
+}
+
+func TestProgramStatusOverTheWire(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{
+		"command": []any{"sh", "-c", `sleep 0.2; printf '\033]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHk/\033\\'; cat`}}}}
+	sid := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})["session_id"].(string)
+	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	block := view["windows"].([]any)[0].(map[string]any)["focused_block_id"].(string)
+	var ev map[string]any
+	for ev == nil || ev["name"] != "program_status_changed" {
+		ev = r.event("block_event")
+	}
+	rec := ev["payload"].(map[string]any)["record"].(map[string]any)
+	if ev["block_id"] != block || ev["creator_name"] != terminalCreator || rec["state"] != "blocked" ||
+		rec["kind"] != "permission" || rec["msg"] != "Apply?" || rec["effective_app"] != "terraform" {
+		t.Fatalf("event %v", ev)
+	}
+	if owner, _ := rec["owner"].(map[string]any); owner["name"] != "sh" {
+		t.Logf("owner %v", rec["owner"])
+	}
+	st := r.must("com.superlogical.terminal.program_status", map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{}})
+	recs := st["records"].([]any)
+	if len(recs) != 1 || recs[0].(map[string]any)["state"] != "blocked" {
+		t.Fatalf("records %v", st)
+	}
 }

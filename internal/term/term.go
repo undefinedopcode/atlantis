@@ -53,6 +53,10 @@ type Terminal struct {
 	pwd        string
 	theme      *Theme
 	exit       *int
+
+	status      map[string]statusRecord
+	statusOrder uint64
+	reported    bool // an OSC 7501 report since the last full reset
 	closed     bool
 	pending    []Event
 	outputDone chan struct{}
@@ -61,6 +65,8 @@ type Terminal struct {
 	OnEvents func([]Event)
 	// OnExit is called once when the program exits, after its output.
 	OnExit func(code int)
+	// ProcessName names a pid, for status records' owner (optional).
+	ProcessName func(pid int) string
 }
 
 // ErrClosed is returned for input to a closed terminal.
@@ -129,6 +135,10 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 			t.pwd, _ = vt.Pwd()
 			t.pending = append(t.pending, Event{"pwd_changed", map[string]any{"pwd": t.pwd}})
 		}),
+		ghostty.WithProgramStatus(t.onProgramStatus),
+		ghostty.WithSemanticPrompt(t.onSemanticPrompt),
+		ghostty.WithProgressReport(t.onProgress),
+		ghostty.WithReset(t.onReset),
 		ghostty.WithColorScheme(func(*ghostty.Terminal) (ghostty.ColorScheme, bool) { return t.colorScheme() }),
 		ghostty.WithBell(func(*ghostty.Terminal) { t.pending = append(t.pending, Event{"bell", map[string]any{}}) }),
 		ghostty.WithDesktopNotification(func(_ *ghostty.Terminal, n ghostty.TerminalDesktopNotification) {
@@ -164,7 +174,8 @@ func (t *Terminal) Run() {
 		for s := range t.streams {
 			s.append(marker(s.Nonce, map[string]any{"type": "child_exited", "exit_code": code}))
 		}
-		t.mu.Unlock()
+		t.dropInProgress("exit")
+		t.flushLocked()
 		if t.OnExit != nil {
 			t.OnExit(code)
 		}
@@ -352,7 +363,12 @@ func (t *Terminal) Pid() int {
 func (t *Terminal) Foreground() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed {
+	return t.foregroundLocked()
+}
+
+// foregroundLocked is Foreground with t.mu held.
+func (t *Terminal) foregroundLocked() int {
+	if t.closed || t.exit != nil {
 		return 0
 	}
 	pgrp, err := tcgetpgrp(t.file)

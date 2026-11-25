@@ -174,3 +174,112 @@ func TestThemeMarkerAndQuery(t *testing.T) {
 	// (cat echoes it), as rgb:1010/2020/3030.
 	collect(t, s, "rgb:1010/2020/3030")
 }
+
+// status runs a shell script that prints OSC 7501 reports and collects the
+// terminal's status events.
+func statusTerm(t *testing.T, script string) (*Terminal, chan Event) {
+	t.Helper()
+	tm := run(t, "sh", "-c", script)
+	events := make(chan Event, 100)
+	tm.OnEvents = func(es []Event) {
+		for _, e := range es {
+			if strings.HasPrefix(e.Name, "program_status") || e.Name == "progress_report" {
+				events <- e
+			}
+		}
+	}
+	return tm, events
+}
+
+func next(t *testing.T, events chan Event, name string) map[string]any {
+	t.Helper()
+	select {
+	case e := <-events:
+		if e.Name != name {
+			t.Fatalf("got %s %v, want %s", e.Name, e.Payload, name)
+		}
+		return e.Payload
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no %s", name)
+	}
+	return nil
+}
+
+const osc = `printf '\033]7501;%s\033\\'`
+
+func TestProgramStatus(t *testing.T) {
+	// "msg" and "title" are base64: SGk= is "Hi".
+	tm, events := statusTerm(t, fmt.Sprintf(
+		osc+"; "+osc+"; "+osc+"; "+osc+"; read x; "+osc+"; read x; exit 0",
+		"state=working:app=cargo:progress=40",
+		"state=blocked:kind=question:id=build/test:msg=SGk=",
+		"state=done:id=deploy",
+		"state=bogus",
+		"state=clear:id=build"))
+	tm.Run()
+	p := next(t, events, "program_status_changed")
+	rec := p["record"].(map[string]any)
+	if p["id"] != "" || rec["state"] != "working" || rec["progress"] != 40 || rec["effective_app"] != "cargo" || p["reason"] != "report" {
+		t.Fatalf("root %v", p)
+	}
+	p = next(t, events, "program_status_changed")
+	rec = p["record"].(map[string]any)
+	if p["id"] != "build/test" || rec["kind"] != "question" || rec["msg"] != "Hi" || rec["effective_app"] != "cargo" {
+		t.Fatalf("nested %v (app inherited from the root)", p)
+	}
+	next(t, events, "program_status_changed") // deploy: done
+	// The bogus state was ignored; the query shows three records, root first.
+	recs := tm.ProgramStatus()["records"].([]any)
+	if len(recs) != 3 || recs[0].(map[string]any)["id"] != nil || recs[1].(map[string]any)["id"] != "build/test" {
+		t.Fatalf("records %v", recs)
+	}
+	tm.Write([]byte("\r"))
+	if p := next(t, events, "program_status_removed"); fmt.Sprint(p["ids"]) != "[build/test]" || p["reason"] != "clear" {
+		t.Fatalf("clear removes beneath: %v", p)
+	}
+	// Exit drops working (the root) and keeps done.
+	tm.Write([]byte("\r"))
+	if p := next(t, events, "program_status_removed"); fmt.Sprint(p["ids"]) != "[]" && fmt.Sprint(p["ids"]) != "[ ]" && p["reason"] != "exit" {
+		t.Fatalf("exit %v", p)
+	}
+	recs = tm.ProgramStatus()["records"].([]any)
+	if len(recs) != 1 || recs[0].(map[string]any)["id"] != "deploy" {
+		t.Fatalf("after exit %v", recs)
+	}
+}
+
+func TestProgramStatusFromProgressAndPrompt(t *testing.T) {
+	tm, events := statusTerm(t, `printf '\033]9;4;1;30\033\\'; read x; printf '\033]133;A\033\\'; read x; `+
+		fmt.Sprintf(osc, "state=idle")+`; printf '\033]9;4;1;50\033\\'; read x`)
+	tm.Run()
+	next(t, events, "progress_report")
+	p := next(t, events, "program_status_changed")
+	if p["reason"] != "progress" || p["record"].(map[string]any)["progress"] != 30 {
+		t.Fatalf("OSC 9;4 stands in for the root: %v", p)
+	}
+	tm.Write([]byte("\r"))
+	if p := next(t, events, "program_status_removed"); p["reason"] != "prompt" {
+		t.Fatalf("a prompt drops working: %v", p)
+	}
+	tm.Write([]byte("\r"))
+	next(t, events, "program_status_changed") // idle, a real report
+	next(t, events, "progress_report")
+	// After a real report, OSC 9;4 no longer touches the root.
+	select {
+	case e := <-events:
+		t.Fatalf("unexpected %s %v", e.Name, e.Payload)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if rec := tm.ProgramStatus()["records"].([]any)[0].(map[string]any); rec["state"] != "idle" {
+		t.Fatalf("root %v", rec)
+	}
+}
+
+func TestProgramStatusFeatureQuery(t *testing.T) {
+	tm := run(t, "sh", "-c", `sleep 0.2; printf '\033]7501;?\033\\'; cat`)
+	tm.Run()
+	s, _ := tm.OpenStream()
+	// The terminal answers to the program; cat echoes it, as ^[ for ESC. A
+	// bare reply means the standard states and kinds, all of them.
+	collect(t, s, "^[]7501;?^[\\")
+}
