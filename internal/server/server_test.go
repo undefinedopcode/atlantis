@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -586,5 +587,152 @@ func TestTailscaleAdminIsLocalOnly(t *testing.T) {
 	srv.TailnetChanged(tailnet.Status{State: "needs_login", AuthURL: "https://login.example/x"})
 	if ev := r.event("tailscale_status_changed"); ev["state"] != "needs_login" {
 		t.Fatalf("event %v", ev)
+	}
+}
+
+// openBytes opens a rex.data.bytes.v1 stream with a ticket.
+func openBytes(t *testing.T, url, ticket string) *websocket.Conn {
+	t.Helper()
+	c := dial(t, url, "/api/data", bytesProtocol)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Write(ctx, websocket.MessageBinary, ticketHello(t, ticket)); err != nil {
+		t.Fatal(err)
+	}
+	_, w, err := c.Read(ctx)
+	if err != nil || len(w) != 32 || w[0] != 0x81 || binary.LittleEndian.Uint64(w[24:]) == 0 {
+		t.Fatalf("welcome %x %v", w, err)
+	}
+	return c
+}
+
+// closeCode reads until the server closes, and gives its code.
+func closeCode(t *testing.T, c *websocket.Conn) (websocket.StatusCode, [][]byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var msgs [][]byte
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return websocket.CloseStatus(err), msgs
+		}
+		msgs = append(msgs, data)
+	}
+}
+
+func send(t *testing.T, c *websocket.Conn, data []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Write(ctx, websocket.MessageBinary, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestByteStreams(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	_, url := start(t)
+	r := connect(t, url, nil)
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"cat"}}}}
+	sid := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})["session_id"].(string)
+	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	block := view["windows"].([]any)[0].(map[string]any)["focused_block_id"].(string)
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": block})["ticket"].(string)
+	term, _ := openData(t, url, ticketHello(t, tk))
+	method := func(name string, args map[string]any) (map[string]any, map[string]any) {
+		return r.call("com.superlogical.terminal."+name, map[string]any{"session_id": sid, "block_id": block, "args": args})
+	}
+
+	// One file, in two messages: kept, and its path typed into the terminal.
+	body := bytes.Repeat([]byte("rex"), 30000) // 90000 bytes
+	up, e := method("upload_begin", map[string]any{"ref": "upload:1", "name": "a b.png", "size": len(body)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := openBytes(t, url, up["ticket"].(string))
+	send(t, c, body[:65536])
+	send(t, c, body[65536:])
+	send(t, c, nil)
+	if code, _ := closeCode(t, c); code != websocket.StatusNormalClosure {
+		t.Fatalf("upload closed %d", code)
+	}
+	path := filepath.Join(tmp, fmt.Sprintf("atlantis-%d", os.Getuid()), "uploads", "upload_1", "a b.png")
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("kept %d bytes, %v", len(got), err)
+	}
+	term.until(t, "'"+path+"' ")
+
+	// A batch: both files arrive, then both paths are typed, in order.
+	for i, name := range []string{"one.txt", "two.txt"} {
+		up, e := method("upload_begin", map[string]any{"ref": "upload:b" + name, "name": name, "size": 3, "batch": "B", "count": 2, "index": 1 - i})
+		if e != nil {
+			t.Fatal(e)
+		}
+		c := openBytes(t, url, up["ticket"].(string))
+		send(t, c, []byte("abc"))
+		send(t, c, nil)
+		defer func() {
+			if code, _ := closeCode(t, c); code != websocket.StatusNormalClosure {
+				t.Errorf("batch file closed %d", code)
+			}
+		}()
+	}
+	dir := filepath.Join(tmp, fmt.Sprintf("atlantis-%d", os.Getuid()), "uploads", "batch_B")
+	term.until(t, dir+"/two.txt "+dir+"/one.txt ")
+
+	// A short file fails its batch: nothing typed, nothing kept.
+	var conns []*websocket.Conn
+	for i := 0; i < 2; i++ {
+		up, _ := method("upload_begin", map[string]any{"ref": fmt.Sprint("upload:c", i), "name": fmt.Sprint("c", i), "size": 10, "batch": "C", "count": 2, "index": i})
+		conns = append(conns, openBytes(t, url, up["ticket"].(string)))
+	}
+	send(t, conns[0], []byte("0123456789"))
+	send(t, conns[0], nil)
+	send(t, conns[1], []byte("short"))
+	send(t, conns[1], nil)
+	for _, c := range conns {
+		if code, _ := closeCode(t, c); code == websocket.StatusNormalClosure {
+			t.Fatal("a failed batch closed 1000")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "batch_C")); !os.IsNotExist(err) {
+		t.Fatalf("failed batch kept: %v", err)
+	}
+	if bytes.Contains(term.got, []byte("c0")) {
+		t.Fatal("a failed batch typed something")
+	}
+
+	// Names are checked.
+	for _, bad := range []string{"", "..", "a/b", `a\b`} {
+		if _, e := method("upload_begin", map[string]any{"ref": "upload:x", "name": bad, "size": 1}); e["code"] != "bad_request" {
+			t.Fatalf("name %q: %v", bad, e)
+		}
+	}
+
+	// Download: the file in messages of at most 64 KiB, then 1000.
+	src := filepath.Join(tmp, "report.bin")
+	data := bytes.Repeat([]byte{7}, 150000)
+	os.WriteFile(src, data, 0o600)
+	down, e := method("download_begin", map[string]any{"path": src, "ref": "download:1"})
+	if e != nil || down["name"] != "report.bin" {
+		t.Fatalf("download_begin %v %v", down, e)
+	}
+	c = openBytes(t, url, down["ticket"].(string))
+	code, msgs := closeCode(t, c)
+	if code != websocket.StatusNormalClosure || len(msgs) != 3 || !bytes.Equal(bytes.Join(msgs, nil), data) {
+		t.Fatalf("download closed %d with %d messages", code, len(msgs))
+	}
+	if _, e := method("download_begin", map[string]any{"path": filepath.Join(tmp, "nope")}); e["code"] != "not_found" {
+		t.Fatalf("missing file: %v", e)
+	}
+	if _, e := method("download_begin", map[string]any{"path": tmp}); e["code"] != "bad_request" {
+		t.Fatalf("a directory: %v", e)
+	}
+	// A byte-stream ticket doesn't open a terminal stream.
+	down, _ = method("download_begin", map[string]any{"path": src})
+	if _, reply := openData(t, url, ticketHello(t, down["ticket"].(string))); reply[0] != 0x82 {
+		t.Fatalf("terminal protocol took a download ticket: %x", reply)
 	}
 }

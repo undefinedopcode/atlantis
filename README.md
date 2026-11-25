@@ -39,8 +39,7 @@ See [docs/protocol.md](docs/protocol.md) for what it implements and
 ## Status
 
 PuddleJumper's live client test passes against it (204 checks). Not yet:
-byte streams (upload/download), keymaps and actions, persistence across
-restarts.
+keymaps and actions, persistence across restarts.
 
 ```sh
 bin/atlantis --tailscale --tailscale-hostname harbour   # then log in at the URL logged

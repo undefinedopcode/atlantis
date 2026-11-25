@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"time"
 
@@ -35,6 +36,10 @@ type ticket struct {
 	session, block string
 	principal      identity.Principal
 	expires        time.Time
+	// A byte stream's ticket ("upload" or "download"); terminal otherwise.
+	kind     string
+	upload   *uploadFile
+	download string
 }
 
 // dataStream is an open (or recently lost) terminal stream, resumable by its
@@ -79,6 +84,9 @@ func (s *Server) sweepLocked() {
 	now := time.Now()
 	for tok, t := range s.tickets {
 		if now.After(t.expires) {
+			if t.upload != nil {
+				go t.upload.batch.fail(errors.New("the upload never connected"))
+			}
 			delete(s.tickets, tok)
 		}
 	}
@@ -102,7 +110,7 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{terminalProtocol}, InsecureSkipVerify: true})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{terminalProtocol, bytesProtocol}, InsecureSkipVerify: true})
 	if err != nil {
 		return
 	}
@@ -114,7 +122,8 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		conn.Write(ctx, websocket.MessageBinary, []byte{0x82, reason})
 		conn.Close(websocket.StatusPolicyViolation, "data handshake rejected")
 	}
-	if conn.Subprotocol() != terminalProtocol {
+	proto := conn.Subprotocol()
+	if proto != terminalProtocol && proto != bytesProtocol {
 		reject(rejectMalformed)
 		return
 	}
@@ -146,6 +155,25 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		if v == nil || v.Blocks[t.block] == nil {
 			break
 		}
+		if (t.kind != "") != (proto == bytesProtocol) {
+			reason = rejectMalformed
+			break
+		}
+		if t.kind != "" {
+			s.mu.Unlock()
+			if conn.Write(ctx, websocket.MessageBinary, bytesWelcome()) != nil {
+				if t.upload != nil {
+					t.upload.batch.fail(errors.New("the upload's connection failed"))
+				}
+				return
+			}
+			if t.upload != nil {
+				s.serveUpload(ctx, conn, t.upload)
+			} else {
+				s.serveDownload(ctx, conn, t.download)
+			}
+			return
+		}
 		tm := termOf(v.Blocks[t.block])
 		st, err := tm.OpenStream()
 		if err != nil {
@@ -156,7 +184,7 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		token = secret()
 		d = &dataStream{stream: st, principal: principal}
 		s.streams[token] = d
-	case hello[0] == 0x02 && len(hello) == 25:
+	case hello[0] == 0x02 && len(hello) == 25 && proto == terminalProtocol:
 		token = base64.RawURLEncoding.EncodeToString(hello[1:17])
 		offset = binary.LittleEndian.Uint64(hello[17:])
 		if old := s.streams[token]; old != nil && old.conn == nil && time.Since(old.lostAt) <= resumeWindow &&

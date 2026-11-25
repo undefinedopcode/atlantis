@@ -147,6 +147,37 @@ Metadata is `ESC _ rex1;<nonce>;<json> ESC \`. The 4 bytes at offsets 17–23
 of WELCOME are unread by rexia; atlantis follows tuxosaurus and puts the
 resume window there in ms.
 
+
+## Byte streams (`rex.data.bytes.v1`)
+
+Uploads and downloads use `/api/data` with this subprotocol and the same
+`01 <ticket>` handshake. WELCOME has the terminal stream's 32-byte layout
+(non-zero nonce); a byte stream can't be resumed. A byte-stream ticket
+is refused on `rex.data.terminal.v1` and the other way round (`82 07`).
+
+**Upload.** `com.superlogical.terminal.upload_begin {ref, name, size,
+batch?, count?, index?}` → `{ticket, expires_in_ms}`. The name must be a
+file name (not empty, `.` or `..`; no `/`, `\` or NUL); size at most
+16 GiB. The client sends binary messages (atlantis reads up to 64 KiB
+each), then an empty one. The file goes to
+`$TMPDIR/atlantis-<uid>/uploads/<ref or batch>/<name>` (0600, in 0700
+directories; `<stem>-<uuid>.<ext>` on a clash). When every file of the
+batch is in, their paths, shell-quoted where needed and separated by
+spaces, are pasted into the terminal (bracketed if the program asked),
+and each stream closes 1000. If any file fails (wrong size, connection
+lost, 2 minutes without a message, the batch unfinished after 10
+minutes, a ticket unused), the batch's files are deleted, nothing is
+typed, and every stream closes 1011. These are atlantis's answers to the
+spec's open question Q8: size must equal the bytes sent, and an early
+close fails the batch.
+
+**Download.** `com.superlogical.terminal.download_begin {path, ref}` →
+`{name, size, ticket, expires_in_ms}`. `~` is the home directory; a
+relative path starts at the terminal's foreground program's directory
+(else its reported pwd, else home). The path must be a regular file
+(`not_found` / `bad_request` otherwise). The server sends binary messages
+of at most 64 KiB, then closes 1000; a read error closes 1011.
+
 ## Where the sources disagree
 
 - **Bounds and rects.** rexia sends and reads `[x,y,w,h]` arrays; tuxosaurus

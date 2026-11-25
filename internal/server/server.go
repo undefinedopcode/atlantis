@@ -60,7 +60,8 @@ type Server struct {
 	sessions   []*model.Session
 	clients    map[string]*client // by reconnect token
 	tickets    map[string]*ticket
-	streams    map[string]*dataStream // by resume token
+	streams    map[string]*dataStream  // by resume token
+	batches    map[string]*uploadBatch // uploads in progress, by batch or ref
 	closed     bool
 	pump       *pump
 	lastFocus  map[string]string // session → focused block, for focus in/out
@@ -80,7 +81,8 @@ func New(o Options) *Server {
 	}
 	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
-		pump: newPump(), lastFocus: map[string]string{}}
+		batches: map[string]*uploadBatch{},
+		pump:    newPump(), lastFocus: map[string]string{}}
 }
 
 // SetHostID keeps the host id stable across restarts.

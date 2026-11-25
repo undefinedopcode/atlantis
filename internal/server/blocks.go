@@ -254,6 +254,10 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		return object{}, t.Inject([]byte("\x1b[H\x1b[2J\x1b[3J"))
 	case "reset":
 		return object{}, t.Inject([]byte("\x1bc"))
+	case "upload_begin":
+		return s.uploadBeginLocked(c, v, b, args)
+	case "download_begin":
+		return s.downloadBeginLocked(c, v, b, args)
 	}
 	return nil, &apiError{"method_not_found", "terminal method not implemented: " + method}
 }
