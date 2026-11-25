@@ -22,6 +22,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/model"
 )
@@ -47,6 +48,10 @@ type Options struct {
 	Shell    string
 	Identity identity.Policy
 	Logf     func(format string, a ...any)
+	// ConfigPath is the Lua configuration (init.lua); empty: none.
+	ConfigPath string
+	// StateDir keeps hosts.json; empty: hosts can't be saved.
+	StateDir string
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -60,6 +65,12 @@ type Server struct {
 	sessions   []*model.Session
 	clients    map[string]*client // by reconnect token
 	tickets    map[string]*ticket
+	calls      map[string]*pendingCall // waiting for client.reply
+	cfg        *config.Config
+	cfgGen     uint64
+	cfgErr     error  // the last load's failure, if it failed
+	cfgHash    string // the file's hash at the last load, even a failed one
+	hostsHash  string
 	streams    map[string]*dataStream  // by resume token
 	batches    map[string]*uploadBatch // uploads in progress, by batch or ref
 	closed     bool
@@ -81,8 +92,8 @@ func New(o Options) *Server {
 	}
 	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
-		batches: map[string]*uploadBatch{},
-		pump:    newPump(), lastFocus: map[string]string{}}
+		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
+		pump: newPump(), lastFocus: map[string]string{}}
 }
 
 // SetHostID keeps the host id stable across restarts.
@@ -139,6 +150,11 @@ type client struct {
 	all       bool // event_scope "all": every session's events
 	listening bool // gets server-wide events (after bootstrap / attach_all)
 	lostAt    time.Time
+	revision  int             // the negotiated API revision
+	done      chan struct{}   // closed when this connection ends
+	actions   map[string]bool // the client's own actions (client.keymap); nil: none declared
+	// lastActive: its last request, for choosing who performs an action.
+	lastActive time.Time
 }
 
 func uuid() string {
@@ -247,6 +263,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	}
 	c.info = clientInfo(hello.Client)
 	c.conn = conn
+	c.revision = rev
+	c.lastActive = time.Now()
+	done := make(chan struct{})
+	c.done = done
 	c.out = newQueue()
 	out := c.out
 	cw := object{"id": c.id, "reconnect_token": c.token}
@@ -271,7 +291,20 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 		out.close()
+		close(done)
 		s.opts.Logf("control: %s disconnected", c.id)
+	}()
+	// client.action runs here, in order, apart from other requests.
+	lane := make(chan func(), 64)
+	go func() {
+		for {
+			select {
+			case run := <-lane:
+				run()
+			case <-ctx.Done():
+				return
+			}
+		}
 	}()
 	go func() {
 		defer cancel()
@@ -315,6 +348,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if asyncMethods[req.Method] {
+			s.serveAsync(ctx, c, conn, lane, id, req.Method, args)
+			continue
+		}
 		s.serve(c, conn, id, req.Method, args)
 	}
 }
@@ -329,7 +366,12 @@ func (s *Server) serve(c *client, conn *websocket.Conn, id, method string, args 
 	// seq: the last event queued before the request; a snapshot in the reply
 	// includes everything up to it.
 	seq := c.seq
+	c.lastActive = time.Now()
 	result, err := s.dispatch(c, method, args)
+	s.respondLocked(c, conn, id, method, seq, result, err)
+}
+
+func (s *Server) respondLocked(c *client, conn *websocket.Conn, id, method string, seq uint64, result any, err error) {
 	resp := object{"type": "response", "id": id, "seq": seq}
 	if err != nil {
 		code, msg := errorCode(err)
@@ -394,7 +436,7 @@ func (s *Server) sendLocked(c *client, kind string, payload object) {
 func (s *Server) status() object {
 	return object{"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
 		"session_count": len(s.sessions), "server": "atlantis", "version": Version,
-		"config": object{"hash": "", "generation": 0}, "tailscale": s.tailscaleStatus()}
+		"config": s.configInfoLocked(), "tailscale": s.tailscaleStatus()}
 }
 
 func (s *Server) version() object {

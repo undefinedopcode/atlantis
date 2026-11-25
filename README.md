@@ -35,11 +35,12 @@ See [docs/protocol.md](docs/protocol.md) for what it implements and
 - `internal/server`: the control and data channels, dispatch and events.
 - `internal/identity`: who is calling.
 - `internal/tailnet`: the server's own Tailscale node, and who it admits.
+- `internal/config`: the Lua configuration (init.lua), keymap merging.
 
 ## Status
 
 PuddleJumper's live client test passes against it (204 checks). Not yet:
-keymaps and actions, persistence across restarts.
+persistence across restarts.
 
 ```sh
 bin/atlantis --tailscale --tailscale-hostname harbour   # then log in at the URL logged

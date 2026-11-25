@@ -33,6 +33,11 @@ type rex struct {
 
 func start(t *testing.T) (*Server, string) {
 	t.Helper()
+	return startWith(t, Options{})
+}
+
+func startWith(t *testing.T, o Options) (*Server, string) {
+	t.Helper()
 	// Connections log as they close, which can be after the test has ended;
 	// t.Logf mustn't be called then.
 	var mu sync.Mutex
@@ -45,7 +50,9 @@ func start(t *testing.T) (*Server, string) {
 		}
 	}
 	t.Cleanup(func() { mu.Lock(); done = true; mu.Unlock() })
-	srv := New(Options{Shell: "/bin/sh", Logf: logf})
+	o.Shell, o.Logf = "/bin/sh", logf
+	srv := New(o)
+	srv.LoadConfig()
 	hs := httptest.NewUnstartedServer(srv.Handler())
 	hs.Config.ConnContext = identity.ConnContext
 	hs.Start()
@@ -734,5 +741,226 @@ func TestByteStreams(t *testing.T) {
 	down, _ = method("download_begin", map[string]any{"path": src})
 	if _, reply := openData(t, url, ticketHello(t, down["ticket"].(string))); reply[0] != 0x82 {
 		t.Fatalf("terminal protocol took a download ticket: %x", reply)
+	}
+}
+
+// serving sends a request and answers server calls (prompts, performs) with
+// answer until its response arrives.
+func (r *rex) serving(method string, payload map[string]any, answer func(kind string, p map[string]any) map[string]any) (map[string]any, map[string]any) {
+	r.t.Helper()
+	r.next++
+	id := fmt.Sprint(r.next)
+	r.write(map[string]any{"type": "request", "id": id, "method": method, "payload": payload})
+	for {
+		m := r.read()
+		if m["type"] == "response" && m["id"] == id {
+			p, _ := m["payload"].(map[string]any)
+			e, _ := m["error"].(map[string]any)
+			return p, e
+		}
+		if m["type"] != "event" {
+			continue
+		}
+		ev := m["payload"].(map[string]any)
+		kind, _ := ev["type"].(string)
+		p, _ := ev["payload"].(map[string]any)
+		if kind == "client_prompt_requested" || kind == "client_perform_requested" {
+			reply := answer(kind, p)
+			reply["call_id"] = p["call_id"]
+			r.next++
+			r.write(map[string]any{"type": "request", "id": fmt.Sprint(r.next), "method": "client.reply", "payload": reply})
+			continue
+		}
+		r.events = append(r.events, m)
+	}
+}
+
+const testConfig = `
+rex.mode{name = 'resize', exclusive = true}
+rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
+rex.action{name = 'greet', title = 'Greet', run = function(ctx, args)
+  local sessions = rex.call('session.list', {})
+  local name, why = rex.ui.input{title = 'Your name?'}
+  if not name then return {reason = why} end
+  local copied = rex.perform('client.copy', {what = 'x'})
+  return {answer = name, sessions = #sessions.sessions, session = ctx.session_id, block = ctx.block_id,
+          origin = ctx.origin, copied = copied, arg = args.n}
+end}
+rex.action{name = 'fails', run = function() error('it broke') end}
+rex.bind('ctrl+shift+g', 'greet', {n = 1})
+rex.bind('ctrl+shift+u', 'no.such.action')
+rex.unbind('ctrl+shift+t')
+`
+
+func TestKeymapAndActions(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "init.lua")
+	os.WriteFile(cfgPath, []byte(testConfig), 0o600)
+	srv, url := startWith(t, Options{ConfigPath: cfgPath, StateDir: dir})
+	ui := connect(t, url, nil)
+	ui.must("session.bootstrap", map[string]any{"event_scope": "all"})
+
+	// The keymap: client defaults, then init.lua, later first.
+	km := ui.must("client.keymap", map[string]any{
+		"actions": []any{map[string]any{"name": "client.copy", "kind": "client"}, map[string]any{"name": "client.tab.new", "kind": "client"}},
+		"defaults": []any{map[string]any{"name": "rexia", "bindings": []any{
+			map[string]any{"keys": []any{"ctrl+shift+t"}, "action": "client.tab.new"},
+			map[string]any{"keys": []any{"ctrl+shift+c"}, "action": "client.copy"},
+		}, "modes": []any{map[string]any{"name": "copy", "exclusive": true}}}},
+		"overrides": []any{map[string]any{"name": "user", "bindings": []any{
+			map[string]any{"keys": []any{"ctrl+shift+c"}, "action": "client.tab.new"}}}},
+	})
+	var got []string
+	for _, b := range km["bindings"].([]any) {
+		bo := b.(map[string]any)
+		got = append(got, fmt.Sprint(bo["keys"], "=", bo["action"], "@", bo["source"]))
+	}
+	want := []string{"[ctrl+shift+c]=client.tab.new@user", "[ctrl+shift+u]=no.such.action@init.lua",
+		"[ctrl+shift+g]=greet@init.lua", "[ctrl+shift+c]=client.copy@rexia"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("bindings\n got %v\nwant %v", got, want)
+	}
+	if len(km["modes"].([]any)) != 2 {
+		t.Fatalf("modes %v", km["modes"])
+	}
+	var names []string
+	for _, a := range km["actions"].([]any) {
+		names = append(names, a.(map[string]any)["name"].(string))
+	}
+	if strings.Join(names, " ") != "greet fails com.superlogical.terminal.clear com.superlogical.terminal.reset" {
+		t.Fatalf("actions %v", names)
+	}
+	diags := fmt.Sprint(km["diagnostics"])
+	if !strings.Contains(diags, "unknown action no.such.action") || strings.Contains(diags, "greet") {
+		t.Fatalf("diagnostics %v", diags)
+	}
+	if cfg := km["config"].(map[string]any); cfg["hash"] == "" || cfg["path"] != cfgPath {
+		t.Fatalf("config %v", cfg)
+	}
+
+	// A Lua action: calls the API, prompts, and performs a client action.
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"cat"}}}}
+	sid := ui.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})["session_id"].(string)
+	var asked []string
+	res, e := ui.serving("client.action", map[string]any{"action": "greet", "origin": "key", "session_id": sid, "args": map[string]any{"n": 1}},
+		func(kind string, p map[string]any) map[string]any {
+			if kind == "client_prompt_requested" {
+				asked = append(asked, p["prompt"].(map[string]any)["title"].(string))
+				return map[string]any{"result": map[string]any{"text": "Ann"}}
+			}
+			asked = append(asked, p["action"].(string))
+			return map[string]any{"result": "copied " + p["args"].(map[string]any)["what"].(string)}
+		})
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := res["result"].(map[string]any)
+	if r["answer"] != "Ann" || r["sessions"] != 1.0 || r["session"] != sid || r["block"] == nil || r["origin"] != "key" ||
+		r["copied"] != "copied x" || r["arg"] != 1.0 || strings.Join(asked, ",") != "Your name?,client.copy" {
+		t.Fatalf("result %v, asked %v", r, asked)
+	}
+	// Cancelled.
+	res, _ = ui.serving("client.action", map[string]any{"action": "greet"}, func(kind string, p map[string]any) map[string]any {
+		if kind == "client_prompt_requested" {
+			return map[string]any{"result": map[string]any{"cancelled": true}}
+		}
+		return map[string]any{"result": nil}
+	})
+	if res["result"].(map[string]any)["reason"] != "cancelled" {
+		t.Fatalf("cancelled: %v", res)
+	}
+	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "action_failed" || !strings.Contains(e["message"].(string), "it broke") {
+		t.Fatalf("fails: %v", e)
+	}
+	if _, e := ui.call("client.action", map[string]any{"action": "nope"}); e["code"] != "not_found" {
+		t.Fatalf("unknown: %v", e)
+	}
+	if _, e := ui.call("client.action", map[string]any{"action": "com.superlogical.terminal.clear", "session_id": sid}); e != nil {
+		t.Fatalf("clear: %v", e)
+	}
+
+	// An old client can't be prompted.
+	old := connect(t, url, map[string]any{"api_revision": 14, "api_min_revision": 8})
+	if _, e := old.call("client.action", map[string]any{"action": "greet"}); e["code"] != "action_failed" || !strings.Contains(e["message"].(string), "not_supported") {
+		t.Fatalf("old client prompt: %v", e)
+	}
+
+	// client.perform from another client reaches the UI client.
+	cli := connect(t, url, nil)
+	done := make(chan map[string]any, 1)
+	go func() {
+		p, e := cli.call("client.perform", map[string]any{"action": "client.tab.new", "args": map[string]any{"cwd": "/"}})
+		if e != nil {
+			p = e
+		}
+		done <- p
+	}()
+	var perf map[string]any
+	for perf == nil {
+		m := ui.read()
+		if m["type"] == "event" && m["payload"].(map[string]any)["type"] == "client_perform_requested" {
+			perf = m["payload"].(map[string]any)["payload"].(map[string]any)
+		}
+	}
+	if perf["action"] != "client.tab.new" || perf["requester"].(map[string]any)["client_id"] != cli.welcome["client"].(map[string]any)["id"] {
+		t.Fatalf("perform event %v", perf)
+	}
+	if _, e := ui.call("client.reply", map[string]any{"call_id": perf["call_id"], "result": map[string]any{"ok": true}}); e != nil {
+		t.Fatal(e)
+	}
+	if p := <-done; p["performed_by"] != ui.welcome["client"].(map[string]any)["id"] || p["result"].(map[string]any)["ok"] != true {
+		t.Fatalf("perform result %v", p)
+	}
+	if _, e := cli.call("client.perform", map[string]any{"action": "client.unknown"}); e["code"] != "not_supported" {
+		t.Fatalf("undeclared action: %v", e)
+	}
+	if _, e := ui.call("client.reply", map[string]any{"call_id": "call:nope", "result": 1}); e["code"] != "not_found" {
+		t.Fatalf("stray reply: %v", e)
+	}
+
+	// Hosts: configured, added, edited, removed.
+	hosts := ui.must("hosts.list", map[string]any{})["hosts"].([]any)
+	if len(hosts) != 1 || hosts[0].(map[string]any)["source"] != "config" {
+		t.Fatalf("hosts %v", hosts)
+	}
+	cfgHost := hosts[0].(map[string]any)["id"].(string)
+	added := ui.must("hosts.put", map[string]any{"host": map[string]any{"label": "Laptop", "endpoints": []any{"ssh://me@laptop"}}})["host"].(map[string]any)
+	ui.event("hosts_changed")
+	ui.must("hosts.put", map[string]any{"host": map[string]any{"id": cfgHost, "label": "Build box", "endpoints": []any{"build"}}})
+	ui.must("hosts.remove", map[string]any{"id": added["id"]})
+	hosts = ui.must("hosts.list", map[string]any{})["hosts"].([]any)
+	if len(hosts) != 1 || hosts[0].(map[string]any)["label"] != "Build box" {
+		t.Fatalf("hosts %v", hosts)
+	}
+	ui.must("hosts.remove", map[string]any{"id": cfgHost})
+	if hosts = ui.must("hosts.list", map[string]any{})["hosts"].([]any); len(hosts) != 0 {
+		t.Fatalf("removed config host shown: %v", hosts)
+	}
+
+	// Reloading: refused over TCP; a broken file keeps the old one.
+	if _, e := ui.call("server.config_reload", map[string]any{}); e["code"] != "forbidden" {
+		t.Fatalf("reload over TCP: %v", e)
+	}
+	os.WriteFile(cfgPath, []byte("rex.action{"), 0o600)
+	if r := srv.ReloadConfig(); len(r["diagnostics"].([]any)) != 1 {
+		t.Fatalf("broken reload %v", r)
+	}
+	broken := ui.event("keymap_changed")
+	if broken["hash"] == km["config"].(map[string]any)["hash"] {
+		t.Fatal("a failed reload should change the hash")
+	}
+	if d := fmt.Sprint(ui.must("client.keymap", map[string]any{})["diagnostics"]); !strings.Contains(d, "syntax error") {
+		t.Fatalf("the load error isn't reported: %v", d)
+	}
+	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "action_failed" {
+		t.Fatal("the previous configuration should stay")
+	}
+	os.WriteFile(cfgPath, []byte("rex.bind('ctrl+x', 'client.copy')"), 0o600)
+	srv.ReloadConfig()
+	if ev := ui.event("keymap_changed"); ev["hash"] == broken["hash"] {
+		t.Fatalf("keymap_changed %v", ev)
+	}
+	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "not_found" {
+		t.Fatalf("after reload: %v", e)
 	}
 }

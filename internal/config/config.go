@@ -1,0 +1,791 @@
+// Package config loads the server's Lua configuration (Rex's init.lua):
+// actions, key bindings, modes and hosts, and runs its actions.
+//
+//	rex.action{name = 'x', title = 'X', category?, description?, keywords?,
+//	           args? (a JSON schema), run = function(ctx, args) … end}
+//	rex.bind('ctrl+shift+n', 'x', args?)       -- 'mode/keys', 'a>b' sequences
+//	rex.unbind('ctrl+shift+n', action?)        -- drops an earlier layer's binding
+//	rex.mode{name = 'resize', exclusive = true}
+//	rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
+//	rex.call(method, payload) → reply          -- the control API, as the caller
+//	rex.perform(action, args?) → result        -- a client action, on the caller
+//	rex.client.queue(action, args?)            -- the same, after the action ends
+//	rex.ui.input{title, placeholder?, value?, confirm?} → text | nil, 'cancelled'
+//	rex.ui.pick{title, items = {{id, title?, subtitle?, …}}, multiple?,
+//	            allow_other?} → id (or ids, or {text = …}) | nil, 'cancelled'
+//	rex.layout.block{flavor, options}, rex.layout.split(direction, ratio,
+//	                                                    before, after)
+//	rex.log(…)
+//
+// The file runs with Lua's standard libraries and the server's permissions;
+// require finds modules beside it.
+package config
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	lua "github.com/yuin/gopher-lua"
+)
+
+// LoadTimeout bounds running the file itself.
+var LoadTimeout = 10 * time.Second
+
+type object = map[string]any
+
+// DefaultPath is $REX_CONFIG, else $XDG_CONFIG_HOME/rex/init.lua.
+func DefaultPath() string {
+	if p := os.Getenv("REX_CONFIG"); p != "" {
+		return p
+	}
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "rex", "init.lua")
+}
+
+// Host is what an action reaches while it runs: the server, as the client
+// that ran it.
+type Host interface {
+	// Call runs a control method; errors carry Code() and Error().
+	Call(ctx context.Context, method string, payload object) (any, error)
+	// Perform runs an action on the client and gives its result.
+	Perform(ctx context.Context, action string, args object) (any, error)
+	// Prompt asks the client; the answer is {text} | {ids} | {cancelled}.
+	Prompt(ctx context.Context, prompt object) (object, error)
+	Logf(format string, a ...any)
+}
+
+// Action is a configured action.
+type Action struct {
+	Record object // name, kind "lua", title, …, args, source
+	run    *lua.LFunction
+}
+
+// Config is one load of the file. A failed load gives a Config with
+// Err set and nothing else in it.
+type Config struct {
+	Path   string
+	Exists bool
+	Hash   string
+	// Err is why the file didn't load (the previous Config stays in use).
+	Err         error
+	Actions     []Action
+	Bindings    []any // {keys, action, args?, mode?}
+	Removals    []any // {keys, mode?, action?}
+	Modes       []any // {name, exclusive}
+	Hosts       []object
+	Diagnostics []any
+
+	mu     sync.Mutex // one action at a time: a Lua state isn't concurrent
+	state  *lua.LState
+	logf   func(string, ...any)
+	host   Host // while an action runs
+	queued []queuedAction
+}
+
+type queuedAction struct {
+	action string
+	args   object
+}
+
+// Load reads and runs the file. A missing file is an empty configuration.
+func Load(path string, logf func(string, ...any)) *Config {
+	c := &Config{Path: path, logf: logf}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		c.Hash = ""
+		return c
+	}
+	c.Exists = true
+	if err != nil {
+		c.Err = err
+		return c
+	}
+	c.Hash = hashDir(path, data)
+	L := lua.NewState()
+	c.state = L
+	if pkg, ok := L.GetGlobal("package").(*lua.LTable); ok {
+		dir := filepath.Dir(path)
+		pkg.RawSetString("path", lua.LString(filepath.Join(dir, "?.lua")+";"+filepath.Join(dir, "?", "init.lua")+";"+
+			lua.LVAsString(pkg.RawGetString("path"))))
+	}
+	c.install()
+	ctx, cancel := context.WithTimeout(context.Background(), LoadTimeout)
+	defer cancel()
+	L.SetContext(ctx)
+	fn, err := L.Load(strings.NewReader(string(data)), "@"+path)
+	if err == nil {
+		L.Push(fn)
+		err = L.PCall(0, 0, nil)
+	}
+	L.RemoveContext()
+	if err != nil {
+		L.Close()
+		return &Config{Path: path, Exists: true, Hash: c.Hash, Err: errors.New(shortError(err))}
+	}
+	return c
+}
+
+// hashDir hashes the file and the Lua modules beside it, so a change to a
+// required module changes the hash too.
+func hashDir(path string, data []byte) string {
+	h := sha256.New()
+	h.Write(data)
+	dir := filepath.Dir(path)
+	var mods []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || len(mods) > 256 {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(p, ".lua") && p != path {
+			mods = append(mods, p)
+		}
+		return nil
+	})
+	sort.Strings(mods)
+	for _, m := range mods {
+		if b, err := os.ReadFile(m); err == nil && len(b) < 4<<20 {
+			h.Write([]byte(m))
+			h.Write([]byte{0})
+			h.Write(b)
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// Close frees the Lua state once no action is running.
+func (c *Config) Close() {
+	if c == nil || c.state == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.state.Close()
+	c.state = nil
+}
+
+// Find gives the configured action by name.
+func (c *Config) Find(name string) *Action {
+	if c == nil {
+		return nil
+	}
+	for i := range c.Actions {
+		if c.Actions[i].Record["name"] == name {
+			return &c.Actions[i]
+		}
+	}
+	return nil
+}
+
+// ErrUnknownAction: no such configured action.
+var ErrUnknownAction = errors.New("unknown action")
+
+// Run runs a configured action. ctxInfo is the Lua ctx table (session_id,
+// block_id, client_id, origin). Actions queued with rex.client.queue are
+// performed once it returns.
+func (c *Config) Run(ctx context.Context, name string, ctxInfo, args object, host Host) (any, error) {
+	a := c.Find(name)
+	if a == nil {
+		return nil, ErrUnknownAction
+	}
+	c.mu.Lock()
+	if c.state == nil {
+		c.mu.Unlock()
+		return nil, errors.New("the configuration was reloaded")
+	}
+	L := c.state
+	c.host, c.queued = host, nil
+	L.SetContext(ctx)
+	if args == nil {
+		args = object{}
+	}
+	err := L.CallByParam(lua.P{Fn: a.run, NRet: 1, Protect: true}, toLua(L, ctxInfo), toLua(L, args))
+	var result any
+	if err == nil {
+		v := L.Get(-1)
+		L.Pop(1)
+		result, err = fromLua(v)
+	}
+	L.RemoveContext()
+	queued := c.queued
+	c.host, c.queued = nil, nil
+	c.mu.Unlock()
+	if err != nil {
+		var le *lua.ApiError
+		if errors.As(err, &le) {
+			return nil, &ActionError{Msg: shortError(err)}
+		}
+		return nil, err
+	}
+	for _, q := range queued {
+		if _, err := host.Perform(ctx, q.action, q.args); err != nil {
+			host.Logf("action %s: queued %s: %v", name, q.action, err)
+		}
+	}
+	return result, nil
+}
+
+// ActionError is a Lua error raised by an action.
+type ActionError struct{ Msg string }
+
+func (e *ActionError) Error() string { return e.Msg }
+
+func shortError(err error) string {
+	msg, _, _ := strings.Cut(err.Error(), "\nstack traceback:")
+	return strings.TrimSpace(msg)
+}
+
+func (c *Config) where() string {
+	w := strings.TrimSuffix(strings.TrimSpace(c.state.Where(1)), ":")
+	if w == "" {
+		return filepath.Base(c.Path)
+	}
+	return filepath.Base(w)
+}
+
+func (c *Config) warn(format string, a ...any) {
+	c.Diagnostics = append(c.Diagnostics, object{"severity": "warning", "source": c.where(), "message": fmt.Sprintf(format, a...)})
+}
+
+var (
+	actionName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:-]*$`)
+	modeName   = regexp.MustCompile(`^[a-z0-9_-]+$`)
+)
+
+func (c *Config) install() {
+	L := c.state
+	rex := L.NewTable()
+	L.SetGlobal("rex", rex)
+	L.SetFuncs(rex, map[string]lua.LGFunction{
+		"action": c.luaAction, "bind": c.luaBind, "unbind": c.luaUnbind, "mode": c.luaMode, "host": c.luaHost,
+		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog,
+	})
+	client := L.NewTable()
+	client.RawSetString("queue", L.NewFunction(c.luaQueue))
+	rex.RawSetString("client", client)
+	ui := L.NewTable()
+	ui.RawSetString("input", L.NewFunction(func(L *lua.LState) int { return c.luaPrompt(L, "input") }))
+	ui.RawSetString("pick", L.NewFunction(func(L *lua.LState) int { return c.luaPrompt(L, "pick") }))
+	rex.RawSetString("ui", ui)
+	layout := L.NewTable()
+	layout.RawSetString("block", L.NewFunction(func(L *lua.LState) int {
+		out := L.NewTable()
+		out.RawSetString("block", L.CheckTable(1))
+		L.Push(out)
+		return 1
+	}))
+	layout.RawSetString("split", L.NewFunction(func(L *lua.LState) int {
+		sp := L.NewTable()
+		sp.RawSetString("direction", lua.LString(L.CheckString(1)))
+		sp.RawSetString("ratio", lua.LNumber(L.OptNumber(2, 0.5)))
+		sp.RawSetString("before", L.CheckTable(3))
+		sp.RawSetString("after", L.CheckTable(4))
+		out := L.NewTable()
+		out.RawSetString("split", sp)
+		L.Push(out)
+		return 1
+	}))
+	rex.RawSetString("layout", layout)
+}
+
+func (c *Config) loading() bool { return c.host == nil }
+
+func (c *Config) luaAction(L *lua.LState) int {
+	t := L.CheckTable(1)
+	name := lua.LVAsString(t.RawGetString("name"))
+	run, _ := t.RawGetString("run").(*lua.LFunction)
+	switch {
+	case !c.loading():
+		L.RaiseError("rex.action works only while the configuration loads")
+	case !actionName.MatchString(name):
+		c.warn("rex.action needs a name (letters, digits, . _ : -)")
+	case run == nil:
+		c.warn("rex.action %s needs a run function", name)
+	case c.Find(name) != nil:
+		c.warn("rex.action %s is declared twice; the first is kept", name)
+	default:
+		rec := object{"name": name, "kind": "lua", "source": c.where()}
+		for _, f := range []string{"title", "category", "description", "keywords"} {
+			if v, ok := t.RawGetString(f).(lua.LString); ok {
+				rec[f] = string(v)
+			}
+		}
+		if rec["title"] == nil {
+			rec["title"] = name
+		}
+		if v := t.RawGetString("args"); v != lua.LNil {
+			if schema, err := fromLua(v); err == nil {
+				rec["args"] = schema
+			}
+		}
+		c.Actions = append(c.Actions, Action{Record: rec, run: run})
+	}
+	return 0
+}
+
+// parseKeys reads 'mode/ctrl+a>b' into a mode and canonical keys.
+func parseKeys(spec string) (string, []any, error) {
+	mode := ""
+	if before, after, ok := strings.Cut(spec, "/"); ok && before != "" && modeName.MatchString(before) && after != "" {
+		mode, spec = before, after
+	}
+	if mode == "root" {
+		return "", nil, errors.New("root is not a mode name")
+	}
+	var keys []any
+	for _, k := range strings.Split(spec, ">") {
+		ck, err := CanonicalKey(k)
+		if err != nil {
+			return "", nil, err
+		}
+		keys = append(keys, ck)
+	}
+	return mode, keys, nil
+}
+
+func (c *Config) luaBind(L *lua.LState) int {
+	if !c.loading() {
+		L.RaiseError("rex.bind works only while the configuration loads")
+	}
+	mode, keys, err := parseKeys(L.CheckString(1))
+	if err != nil {
+		c.warn("rex.bind: %v", err)
+		return 0
+	}
+	action, ok := L.Get(2).(lua.LString)
+	if !ok || action == "" {
+		c.warn("rex.bind %s needs an action name", L.CheckString(1))
+		return 0
+	}
+	b := object{"keys": keys, "action": string(action)}
+	if mode != "" {
+		b["mode"] = mode
+	}
+	if v := L.Get(3); v != lua.LNil {
+		args, err := fromLua(v)
+		if _, isObj := args.(object); err != nil || !isObj {
+			c.warn("rex.bind %s: args must be a table of named values", L.CheckString(1))
+			return 0
+		}
+		b["args"] = args
+	}
+	c.Bindings = append(c.Bindings, b)
+	return 0
+}
+
+func (c *Config) luaUnbind(L *lua.LState) int {
+	if !c.loading() {
+		L.RaiseError("rex.unbind works only while the configuration loads")
+	}
+	mode, keys, err := parseKeys(L.CheckString(1))
+	if err != nil {
+		c.warn("rex.unbind: %v", err)
+		return 0
+	}
+	r := object{"keys": keys}
+	if mode != "" {
+		r["mode"] = mode
+	}
+	if a, ok := L.Get(2).(lua.LString); ok && a != "" {
+		r["action"] = string(a)
+	}
+	c.Removals = append(c.Removals, r)
+	return 0
+}
+
+func (c *Config) luaMode(L *lua.LState) int {
+	if !c.loading() {
+		L.RaiseError("rex.mode works only while the configuration loads")
+	}
+	t := L.CheckTable(1)
+	name := lua.LVAsString(t.RawGetString("name"))
+	if !modeName.MatchString(name) || name == "root" {
+		c.warn("rex.mode needs a name of a-z, 0-9, _ or -")
+		return 0
+	}
+	c.Modes = append(c.Modes, object{"name": name, "exclusive": lua.LVAsBool(t.RawGetString("exclusive"))})
+	return 0
+}
+
+func (c *Config) luaHost(L *lua.LState) int {
+	if !c.loading() {
+		L.RaiseError("rex.host works only while the configuration loads")
+	}
+	v, err := fromLua(L.CheckTable(1))
+	h, _ := v.(object)
+	if err != nil || h == nil {
+		c.warn("rex.host needs a table")
+		return 0
+	}
+	label, _ := h["label"].(string)
+	var endpoints []any
+	switch e := h["endpoints"].(type) {
+	case []any:
+		endpoints = e
+	case string:
+		endpoints = []any{e}
+	}
+	if strings.TrimSpace(label) == "" || len(endpoints) == 0 {
+		c.warn("rex.host needs a label and endpoints")
+		return 0
+	}
+	for _, e := range endpoints {
+		if s, ok := e.(string); !ok || s == "" {
+			c.warn("rex.host %s: endpoints must be addresses", label)
+			return 0
+		}
+	}
+	for _, old := range c.Hosts {
+		if old["label"] == label {
+			c.warn("rex.host %s is declared twice; the first is kept", label)
+			return 0
+		}
+	}
+	c.Hosts = append(c.Hosts, object{"label": label, "endpoints": endpoints})
+	return 0
+}
+
+func (c *Config) running(L *lua.LState, what string) Host {
+	if c.host == nil {
+		L.RaiseError("%s works only while an action runs", what)
+	}
+	return c.host
+}
+
+// raise turns a host error into a Lua error, with the API code first.
+func raise(L *lua.LState, err error) {
+	var coded interface{ Code() string }
+	if errors.As(err, &coded) {
+		L.RaiseError("%s: %s", coded.Code(), err.Error())
+	}
+	L.RaiseError("%s", err.Error())
+}
+
+func (c *Config) luaCall(L *lua.LState) int {
+	h := c.running(L, "rex.call")
+	method := L.CheckString(1)
+	payload := object{}
+	if v := L.Get(2); v != lua.LNil {
+		p, err := fromLua(v)
+		o, ok := p.(object)
+		if err != nil || !ok {
+			if t, isT := v.(*lua.LTable); isT && t.Len() == 0 { // {} reads as an empty array
+				o, ok = object{}, true
+			}
+		}
+		if !ok {
+			L.ArgError(2, "payload must be a table of named values")
+		}
+		payload = o
+	}
+	out, err := h.Call(L.Context(), method, payload)
+	if err != nil {
+		raise(L, err)
+	}
+	L.Push(toLua(L, out))
+	return 1
+}
+
+func argsAt(L *lua.LState, n int) object {
+	v := L.Get(n)
+	if v == lua.LNil {
+		return nil
+	}
+	a, err := fromLua(v)
+	if o, ok := a.(object); err == nil && ok {
+		return o
+	}
+	if t, ok := v.(*lua.LTable); ok && t.Len() == 0 {
+		return object{}
+	}
+	L.ArgError(n, "args must be a table of named values")
+	return nil
+}
+
+func (c *Config) luaPerform(L *lua.LState) int {
+	h := c.running(L, "rex.perform")
+	out, err := h.Perform(L.Context(), L.CheckString(1), argsAt(L, 2))
+	if err != nil {
+		raise(L, err)
+	}
+	L.Push(toLua(L, out))
+	return 1
+}
+
+func (c *Config) luaQueue(L *lua.LState) int {
+	c.running(L, "rex.client.queue")
+	c.queued = append(c.queued, queuedAction{L.CheckString(1), argsAt(L, 2)})
+	return 0
+}
+
+func (c *Config) luaPrompt(L *lua.LState, kind string) int {
+	h := c.running(L, "rex.ui."+kind)
+	v, err := fromLua(L.CheckTable(1))
+	p, _ := v.(object)
+	if err != nil || p == nil {
+		L.ArgError(1, "the prompt must be a table")
+	}
+	if t, _ := p["title"].(string); t == "" {
+		L.ArgError(1, "a prompt needs a title")
+	}
+	p["kind"] = kind
+	if kind == "pick" {
+		items, _ := p["items"].([]any)
+		if len(items) == 0 {
+			L.ArgError(1, "a pick needs items")
+		}
+		for _, it := range items {
+			if o, _ := it.(object); o == nil || o["id"] == nil {
+				L.ArgError(1, "each item needs an id")
+			}
+		}
+	}
+	answer, err := h.Prompt(L.Context(), p)
+	if err != nil {
+		raise(L, err)
+	}
+	if cancelled, _ := answer["cancelled"].(bool); cancelled {
+		L.Push(lua.LNil)
+		L.Push(lua.LString("cancelled"))
+		return 2
+	}
+	switch {
+	case answer["ids"] != nil:
+		ids, _ := answer["ids"].([]any)
+		if multiple, _ := p["multiple"].(bool); !multiple && len(ids) == 1 {
+			L.Push(toLua(L, ids[0]))
+		} else {
+			L.Push(toLua(L, ids))
+		}
+	case kind == "pick":
+		L.Push(toLua(L, object{"text": answer["text"]}))
+	default:
+		L.Push(toLua(L, answer["text"]))
+	}
+	return 1
+}
+
+func (c *Config) luaLog(L *lua.LState) int {
+	var parts []string
+	for i := 1; i <= L.GetTop(); i++ {
+		parts = append(parts, L.Get(i).String())
+	}
+	logf := c.logf
+	if c.host != nil {
+		logf = c.host.Logf
+	}
+	if logf != nil {
+		logf("lua: %s", strings.Join(parts, " "))
+	}
+	return 0
+}
+
+// toLua converts JSON-shaped values.
+func toLua(L *lua.LState, v any) lua.LValue {
+	switch x := v.(type) {
+	case nil:
+		return lua.LNil
+	case bool:
+		return lua.LBool(x)
+	case float64:
+		return lua.LNumber(x)
+	case int:
+		return lua.LNumber(x)
+	case int64:
+		return lua.LNumber(x)
+	case uint64:
+		return lua.LNumber(x)
+	case string:
+		return lua.LString(x)
+	case []any:
+		t := L.CreateTable(len(x), 0)
+		for _, e := range x {
+			t.Append(toLua(L, e))
+		}
+		return t
+	case []string:
+		t := L.CreateTable(len(x), 0)
+		for _, e := range x {
+			t.Append(lua.LString(e))
+		}
+		return t
+	case map[string]any:
+		t := L.CreateTable(0, len(x))
+		for k, e := range x {
+			t.RawSetString(k, toLua(L, e))
+		}
+		return t
+	default:
+		// Anything else (typed structs) goes through its JSON shape.
+		if j, err := jsonShape(x); err == nil {
+			return toLua(L, j)
+		}
+		return lua.LString(fmt.Sprint(x))
+	}
+}
+
+// fromLua converts to JSON-shaped values: a table with keys 1..n is an
+// array, any other table an object.
+func fromLua(v lua.LValue) (any, error) {
+	return fromLuaDepth(v, 0)
+}
+
+func fromLuaDepth(v lua.LValue, depth int) (any, error) {
+	if depth > 64 {
+		return nil, errors.New("table nested too deeply")
+	}
+	switch x := v.(type) {
+	case *lua.LNilType:
+		return nil, nil
+	case lua.LBool:
+		return bool(x), nil
+	case lua.LNumber:
+		return float64(x), nil
+	case lua.LString:
+		return string(x), nil
+	case *lua.LTable:
+		n := x.Len()
+		count := 0
+		x.ForEach(func(lua.LValue, lua.LValue) { count++ })
+		if n > 0 && count == n {
+			out := make([]any, 0, n)
+			for i := 1; i <= n; i++ {
+				e, err := fromLuaDepth(x.RawGetInt(i), depth+1)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, e)
+			}
+			return out, nil
+		}
+		out := object{}
+		var err error
+		x.ForEach(func(k, e lua.LValue) {
+			if err != nil {
+				return
+			}
+			ks, ok := k.(lua.LString)
+			if !ok {
+				err = errors.New("table keys must be strings, or 1..n for a list")
+				return
+			}
+			out[string(ks)], err = fromLuaDepth(e, depth+1)
+		})
+		return out, err
+	}
+	return nil, fmt.Errorf("a %s can't be sent", v.Type())
+}
+
+// Merge builds the keymap: layers apply in order, each one's removals
+// before its bindings; later bindings come first in the result, since a
+// client takes the first match.
+func Merge(layers []any) (bindings, modes []any) {
+	type entry = object
+	var all []entry
+	modeSet := map[string]object{}
+	for _, l := range layers {
+		layer, _ := l.(object)
+		name, _ := layer["name"].(string)
+		for _, m := range list(layer["modes"]) {
+			mo, _ := m.(object)
+			if n, _ := mo["name"].(string); n != "" {
+				modeSet[n] = object{"name": n, "exclusive": mo["exclusive"] == true}
+			}
+		}
+		for _, r := range list(layer["removals"]) {
+			ro, _ := r.(object)
+			keys := list(ro["keys"])
+			mode, _ := ro["mode"].(string)
+			action, _ := ro["action"].(string)
+			all = slices.DeleteFunc(all, func(b entry) bool {
+				bm, _ := b["mode"].(string)
+				return bm == mode && sameKeys(list(b["keys"]), keys) && (action == "" || b["action"] == action)
+			})
+		}
+		for _, b := range list(layer["bindings"]) {
+			bo, _ := b.(object)
+			keys := list(bo["keys"])
+			action, _ := bo["action"].(string)
+			if len(keys) == 0 || action == "" {
+				continue
+			}
+			e := entry{"keys": keys, "action": action, "source": name}
+			for _, f := range []string{"args", "mode"} {
+				if v, ok := bo[f]; ok && v != nil {
+					e[f] = v
+				}
+			}
+			if m, _ := bo["mode"].(string); m != "" && modeSet[m] == nil {
+				modeSet[m] = object{"name": m, "exclusive": false}
+			}
+			all = append(all, e)
+		}
+	}
+	slices.Reverse(all)
+	bindings = make([]any, len(all))
+	for i, e := range all {
+		bindings[i] = e
+	}
+	names := make([]string, 0, len(modeSet))
+	for n := range modeSet {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	modes = []any{}
+	for _, n := range names {
+		modes = append(modes, modeSet[n])
+	}
+	return bindings, modes
+}
+
+func list(v any) []any {
+	switch x := v.(type) {
+	case []any:
+		return x
+	case []string:
+		out := make([]any, len(x))
+		for i, s := range x {
+			out[i] = s
+		}
+		return out
+	}
+	return nil
+}
+
+func sameKeys(a, b []any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Layer is the configuration's own keymap layer.
+func (c *Config) Layer() object {
+	name := "init.lua"
+	if c != nil && c.Path != "" {
+		name = filepath.Base(c.Path)
+	}
+	if c == nil {
+		return object{"name": name}
+	}
+	return object{"name": name, "bindings": c.Bindings, "removals": c.Removals, "modes": c.Modes}
+}

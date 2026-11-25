@@ -10,6 +10,8 @@ require (
 
 require github.com/coder/websocket v1.8.15
 
+require github.com/yuin/gopher-lua v1.1.2
+
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/creachadair/msync v0.8.1 // indirect

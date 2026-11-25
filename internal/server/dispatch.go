@@ -59,14 +59,17 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "client.list":
 		return object{"clients": s.clientListLocked()}, nil
 	case "client.keymap":
-		return object{"bindings": []any{}, "modes": []any{}, "actions": []any{}, "diagnostics": []any{},
-			"config": object{"hash": "", "path": "", "instance_id": s.instanceID}}, nil
+		return s.keymapLocked(c, a)
 	case "client.reply":
-		return nil, missing("no call is waiting for that reply")
-	case "client.action", "client.perform":
-		return nil, &apiError{"not_supported", "atlantis has no actions yet"}
+		return s.replyLocked(c, a)
+	case "client.action", "client.perform", "server.config_reload":
+		return nil, &apiError{"internal", method + " can't run here"} // served apart: see asyncMethods
 	case "hosts.list":
-		return object{"hosts": []any{}}, nil
+		return object{"hosts": s.hostListLocked()}, nil
+	case "hosts.put":
+		return s.hostsPutLocked(a)
+	case "hosts.remove":
+		return s.hostsRemoveLocked(a)
 	case "block_creator.list":
 		return object{"creators": []any{object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
 			"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell"}}}}}, nil

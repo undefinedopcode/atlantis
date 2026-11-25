@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
 	"github.com/undefinedopcode/atlantis/internal/tailnet"
@@ -61,6 +62,7 @@ func serve(args []string) {
 	socket := flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
 	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
+	configPath := flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
 	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id is kept")
 	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
 	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
@@ -73,7 +75,9 @@ func serve(args []string) {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 
-	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon}})
+	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon},
+		ConfigPath: *configPath, StateDir: *stateDir})
+	srv.LoadConfig()
 	if id, err := hostID(*stateDir); err != nil {
 		log.Printf("host id: %v (using a fresh one)", err)
 	} else {
@@ -141,8 +145,14 @@ func serve(args []string) {
 	}
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	for s := range sig {
+		if s != syscall.SIGHUP {
+			break
+		}
+		r := srv.ReloadConfig()
+		log.Printf("config reloaded (generation %v)", r["generation"])
+	}
 	log.Print("shutting down")
 	srv.Close()
 	node.Close()

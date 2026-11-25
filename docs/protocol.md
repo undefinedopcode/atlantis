@@ -69,7 +69,9 @@ Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `process`, `format`, `set_theme`, `clear`, `reset`, `program_status`.
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
-`server.tailscale.*` (see identity.md),
+`server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
+`client.perform`, `client.reply`, `hosts.*`, `server.config_reload` (see
+config.md),
 `client.set_label`, `client.list`, `block_creator.list`; `client.keymap` and
 `hosts.list` answer empty; `client.action` / `client.perform` answer
 `not_supported`.
