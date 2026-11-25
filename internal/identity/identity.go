@@ -7,7 +7,9 @@
 //   - Unix socket: the peer's uid must be the server's.
 //   - Plain TCP is anonymous, and accepted only from loopback unless
 //     --allow-anonymous. All anonymous callers share one identity.
-//   - Tailscale (later): the node owner only, by default.
+//   - Tailscale: the account that enrolled the node only, unless the
+//     server allows every tailnet member; tagged nodes count as other
+//     accounts.
 package identity
 
 import (
@@ -20,9 +22,24 @@ import (
 
 // Principal is a caller.
 type Principal struct {
-	Kind string `json:"kind"` // "unix", "anonymous", "tailscale"
-	UID  int    `json:"uid,omitempty"`
-	User string `json:"user,omitempty"`
+	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale"
+	UID   int      `json:"uid,omitempty"`  // unix
+	User  string   `json:"user,omitempty"` // tailscale: the user id
+	Login string   `json:"login_name,omitempty"`
+	Node  string   `json:"node,omitempty"`
+	Tags  []string `json:"tags,omitempty"`
+}
+
+// Local is a caller on the Unix socket: the only one that may administer
+// the server (Tailscale settings).
+func (p Principal) Local() bool { return p.Kind == "unix" }
+
+type principalKey struct{}
+
+// With marks a request's context with a principal a listener already
+// established (the tailnet's, from WhoIs).
+func With(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
 }
 
 // Key compares principals.
@@ -43,6 +60,9 @@ type Policy struct {
 
 // From identifies a request's caller, or says why it is refused.
 func (p Policy) From(r *http.Request) (Principal, error) {
+	if pr, ok := r.Context().Value(principalKey{}).(Principal); ok {
+		return pr, nil
+	}
 	c, _ := r.Context().Value(connKey{}).(net.Conn)
 	if uc, ok := c.(*net.UnixConn); ok {
 		uid, err := peerUID(uc)

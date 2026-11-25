@@ -7,8 +7,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/undefinedopcode/atlantis/internal/identity"
+	"github.com/undefinedopcode/atlantis/internal/tailnet"
 )
 
 type rex struct {
@@ -509,5 +512,79 @@ func TestProgramStatusOverTheWire(t *testing.T) {
 	recs := st["records"].([]any)
 	if len(recs) != 1 || recs[0].(map[string]any)["state"] != "blocked" {
 		t.Fatalf("records %v", st)
+	}
+}
+
+type fakeTailnet struct {
+	mu      sync.Mutex
+	enabled []tailnet.Config
+}
+
+func (f *fakeTailnet) Status() tailnet.Status {
+	return tailnet.Status{State: "running", DNSName: "atlantis.ts.net"}
+}
+func (f *fakeTailnet) Enable(c tailnet.Config, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.enabled = append(f.enabled, c)
+	return nil
+}
+func (f *fakeTailnet) Disable(context.Context, bool) error  { return nil }
+func (f *fakeTailnet) Login(context.Context) error          { return nil }
+func (f *fakeTailnet) Rename(context.Context, string) error { return nil }
+
+func TestTailscaleAdminIsLocalOnly(t *testing.T) {
+	srv, url := start(t)
+	ft := &fakeTailnet{}
+	srv.SetTailnet(ft)
+
+	// Over TCP (anonymous): refused.
+	r := connect(t, url, nil)
+	if _, e := r.call("server.tailscale.enable", map[string]any{"hostname": "x"}); e["code"] != "forbidden" {
+		t.Fatalf("anonymous enable: %v", e)
+	}
+	if st := r.must("server.status", map[string]any{}); st["tailscale"].(map[string]any)["state"] != "running" {
+		t.Fatalf("status %v", st)
+	}
+
+	// Over the Unix socket: allowed.
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: srv.Handler(), ConnContext: identity.ConnContext}
+	go hs.Serve(l)
+	t.Cleanup(func() { hs.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws://localhost/api/control", &websocket.DialOptions{
+		Subprotocols: []string{controlProtocol},
+		HTTPClient: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow() })
+	u := &rex{t: t, conn: conn}
+	u.write(map[string]any{"type": "hello", "api_revision": 18, "api_min_revision": 8})
+	u.read()
+	if who := u.must("server.whoami", map[string]any{}); who["principal"].(map[string]any)["kind"] != "unix" {
+		t.Fatalf("whoami %v", who)
+	}
+	if _, e := u.call("server.tailscale.enable", map[string]any{"hostname": "bad name"}); e["code"] != "bad_request" {
+		t.Fatalf("bad hostname: %v", e)
+	}
+	u.must("server.tailscale.enable", map[string]any{"hostname": "harbour", "allow_tailnet_members": true})
+	if len(ft.enabled) != 1 || ft.enabled[0].Hostname != "harbour" || !ft.enabled[0].AllowTailnetMembers {
+		t.Fatalf("enabled %+v", ft.enabled)
+	}
+
+	// A status change reaches listening clients.
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	srv.TailnetChanged(tailnet.Status{State: "needs_login", AuthURL: "https://login.example/x"})
+	if ev := r.event("tailscale_status_changed"); ev["state"] != "needs_login" {
+		t.Fatalf("event %v", ev)
 	}
 }

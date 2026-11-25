@@ -34,9 +34,14 @@ See [docs/protocol.md](docs/protocol.md) for what it implements and
   that start from a snapshot and resume; input encoding; themes.
 - `internal/server`: the control and data channels, dispatch and events.
 - `internal/identity`: who is calling.
+- `internal/tailnet`: the server's own Tailscale node, and who it admits.
 
 ## Status
 
 PuddleJumper's live client test passes against it (204 checks). Not yet:
-Tailscale, byte streams (upload/download),
-keymaps and actions, persistence across restarts.
+byte streams (upload/download), keymaps and actions, ssh:// access
+(`dial-stdio`), persistence across restarts.
+
+```sh
+bin/atlantis --tailscale --tailscale-hostname harbour   # then log in at the URL logged
+```

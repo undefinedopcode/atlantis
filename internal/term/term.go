@@ -57,9 +57,9 @@ type Terminal struct {
 	status      map[string]statusRecord
 	statusOrder uint64
 	reported    bool // an OSC 7501 report since the last full reset
-	closed     bool
-	pending    []Event
-	outputDone chan struct{}
+	closed      bool
+	pending     []Event
+	outputDone  chan struct{}
 
 	// OnEvents gets block events, in order, outside the terminal's lock.
 	OnEvents func([]Event)

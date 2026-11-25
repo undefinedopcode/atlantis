@@ -2,6 +2,12 @@
 //
 //	atlantis [--listen 127.0.0.1:51433] [--socket PATH] [--allow-anonymous]
 //	         [--shell PATH] [--state-dir DIR]
+//	         [--tailscale [--tailscale-hostname NAME] [--tailscale-members]]
+//
+// Tailscale, once enabled (by --tailscale, or server.tailscale.enable over
+// the Unix socket), stays enabled across restarts until disabled. The first
+// time it needs a login: the URL is logged and is in server.status; or set
+// TS_AUTHKEY to enrol without one.
 package main
 
 import (
@@ -21,6 +27,7 @@ import (
 
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
+	"github.com/undefinedopcode/atlantis/internal/tailnet"
 )
 
 func main() {
@@ -29,6 +36,9 @@ func main() {
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
 	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
 	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id is kept")
+	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
+	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
+	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
 	version := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *version {
@@ -42,6 +52,27 @@ func main() {
 		log.Printf("host id: %v (using a fresh one)", err)
 	} else {
 		srv.SetHostID(id)
+	}
+	node, err := tailnet.New(*stateDir, srv.Handler(), func(st tailnet.Status) {
+		srv.TailnetChanged(st)
+		switch {
+		case st.AuthURL != "" && st.State == "needs_login":
+			log.Printf("tailscale: log in at %s", st.AuthURL)
+		case st.State == "running" && st.DNSName != "":
+			log.Printf("tailscale: running as %s (https %s)", st.DNSName, st.HTTPS.State)
+		}
+	}, log.Printf)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv.SetTailnet(node)
+	defer node.Close()
+	if *tsOn {
+		if err := node.Enable(tailnet.Config{Hostname: *tsHost, AllowTailnetMembers: *tsMembers}, os.Getenv("TS_AUTHKEY")); err != nil {
+			log.Fatalf("tailscale: %v", err)
+		}
+	} else if err := node.Resume(); err != nil {
+		log.Printf("tailscale: %v", err)
 	}
 	hs := &http.Server{Handler: srv.Handler(), ConnContext: identity.ConnContext, ReadHeaderTimeout: 10 * time.Second}
 
@@ -88,6 +119,7 @@ func main() {
 	<-sig
 	log.Print("shutting down")
 	srv.Close()
+	node.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	hs.Shutdown(ctx)

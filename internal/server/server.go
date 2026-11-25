@@ -64,6 +64,7 @@ type Server struct {
 	closed     bool
 	pump       *pump
 	lastFocus  map[string]string // session → focused block, for focus in/out
+	tailnet    Tailnet
 }
 
 // New makes a server.
@@ -391,7 +392,7 @@ func (s *Server) sendLocked(c *client, kind string, payload object) {
 func (s *Server) status() object {
 	return object{"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
 		"session_count": len(s.sessions), "server": "atlantis", "version": Version,
-		"config": object{"hash": "", "generation": 0}, "tailscale": object{"state": "disabled"}}
+		"config": object{"hash": "", "generation": 0}, "tailscale": s.tailscaleStatus()}
 }
 
 func (s *Server) version() object {
