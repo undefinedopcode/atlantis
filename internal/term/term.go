@@ -1,0 +1,387 @@
+// Package term runs a terminal block: a program on a PTY whose output feeds a
+// Ghostty terminal (libghostty-vt), which holds the screen state that streams
+// start from. A Stream is one client's view of the output: a Ghostty snapshot,
+// then the live bytes, with Rex metadata (resize, child_exited) in band.
+package term
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/creack/pty"
+	ghostty "go.mitchellh.com/libghostty"
+)
+
+// Options start a terminal.
+type Options struct {
+	Shell   string   // the login shell, when Command is empty
+	Command []string // a program to run instead of a shell
+	Cwd     string
+	Env     []string // added to the server's environment
+	Cols    int
+	Rows    int
+}
+
+// Event is a terminal block_event: title_changed, pwd_changed, bell,
+// desktop_notification, size_changed.
+type Event struct {
+	Name    string
+	Payload map[string]any
+}
+
+// Terminal is a running block.
+type Terminal struct {
+	mu         sync.Mutex
+	file       *os.File
+	cmd        *exec.Cmd
+	vt         *ghostty.Terminal
+	mouse      *ghostty.MouseEncoder
+	in         *writer
+	streams    map[*Stream]bool
+	cols, rows int
+	cellW      int
+	cellH      int
+	owner      string
+	title      string
+	pwd        string
+	exit       *int
+	closed     bool
+	pending    []Event
+	outputDone chan struct{}
+
+	// OnEvents gets block events, in order, outside the terminal's lock.
+	OnEvents func([]Event)
+	// OnExit is called once when the program exits, after its output.
+	OnExit func(code int)
+}
+
+// ErrClosed is returned for input to a closed terminal.
+var ErrClosed = errors.New("block is closed")
+
+// Start runs a program on a new PTY. Call Run once the callbacks are set.
+func Start(o Options) (*Terminal, error) {
+	if o.Cols == 0 {
+		o.Cols = 80
+	}
+	if o.Rows == 0 {
+		o.Rows = 24
+	}
+	if o.Cols < 1 || o.Cols > 1000 || o.Rows < 1 || o.Rows > 1000 {
+		return nil, fmt.Errorf("terminal dimensions must be between 1 and 1000")
+	}
+	argv := o.Command
+	if len(argv) == 0 {
+		shell := o.Shell
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		// A login shell, as a terminal window starts one: "-zsh" as argv[0].
+		cmd := exec.Command(shell)
+		cmd.Args = []string{"-" + baseName(shell)}
+		return start(cmd, o)
+	}
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(path, argv[1:]...)
+	return start(cmd, o)
+}
+
+func baseName(p string) string {
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}
+
+func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
+	cmd.Dir = o.Cwd
+	env := []string{}
+	for _, e := range os.Environ() {
+		// The server's own terminal identity isn't the block's.
+		if strings.HasPrefix(e, "TERM_PROGRAM=") || strings.HasPrefix(e, "TERM_PROGRAM_VERSION=") {
+			continue
+		}
+		env = append(env, e)
+	}
+	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
+	cmd.Env = append(env, o.Env...)
+	t := &Terminal{cmd: cmd, cols: o.Cols, rows: o.Rows, cellW: 8, cellH: 16, streams: map[*Stream]bool{},
+		outputDone: make(chan struct{})}
+	vt, err := ghostty.NewTerminal(
+		ghostty.WithSize(uint16(o.Cols), uint16(o.Rows)),
+		// Replies to queries (DA, DSR) go back to the program.
+		ghostty.WithWritePty(func(_ *ghostty.Terminal, data []byte) { t.in.write(data) }),
+		ghostty.WithTitleChanged(func(vt *ghostty.Terminal) {
+			t.title, _ = vt.Title()
+			t.pending = append(t.pending, Event{"title_changed", map[string]any{"title": t.title}})
+		}),
+		ghostty.WithPwdChanged(func(vt *ghostty.Terminal) {
+			t.pwd, _ = vt.Pwd()
+			t.pending = append(t.pending, Event{"pwd_changed", map[string]any{"pwd": t.pwd}})
+		}),
+		ghostty.WithBell(func(*ghostty.Terminal) { t.pending = append(t.pending, Event{"bell", map[string]any{}}) }),
+		ghostty.WithDesktopNotification(func(_ *ghostty.Terminal, n ghostty.TerminalDesktopNotification) {
+			t.pending = append(t.pending, Event{"desktop_notification", map[string]any{"title": n.Title, "body": n.Body}})
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	t.vt = vt
+	file, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(o.Cols), Rows: uint16(o.Rows)})
+	if err != nil {
+		vt.Close()
+		return nil, err
+	}
+	t.file = file
+	t.in = newWriter(file)
+	return t, nil
+}
+
+// Run starts reading output and waiting for the program.
+func (t *Terminal) Run() {
+	go t.readOutput()
+	go func() {
+		t.cmd.Wait()
+		<-t.outputDone
+		code := t.cmd.ProcessState.ExitCode()
+		if ws, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			code = 128 + int(ws.Signal())
+		}
+		t.mu.Lock()
+		t.exit = &code
+		for s := range t.streams {
+			s.append(marker(s.Nonce, map[string]any{"type": "child_exited", "exit_code": code}))
+		}
+		t.mu.Unlock()
+		if t.OnExit != nil {
+			t.OnExit(code)
+		}
+	}()
+}
+
+func (t *Terminal) readOutput() {
+	defer close(t.outputDone)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := t.file.Read(buf)
+		if n > 0 {
+			t.mu.Lock()
+			if t.closed {
+				t.mu.Unlock()
+				return
+			}
+			t.vt.VTWrite(buf[:n])
+			for s := range t.streams {
+				s.append(buf[:n])
+			}
+			t.flushLocked()
+		}
+		if err != nil {
+			return // EIO once the program and its children have gone
+		}
+	}
+}
+
+// flushLocked hands pending events to OnEvents and unlocks.
+func (t *Terminal) flushLocked() {
+	pending := t.pending
+	t.pending = nil
+	t.mu.Unlock()
+	if len(pending) > 0 && t.OnEvents != nil {
+		t.OnEvents(pending)
+	}
+}
+
+// Close ends the program (SIGHUP to its process group) and every stream.
+func (t *Terminal) Close() {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	t.closed = true
+	for s := range t.streams {
+		s.end(true)
+	}
+	t.streams = nil
+	if t.exit == nil && t.cmd.Process != nil {
+		syscall.Kill(-t.cmd.Process.Pid, syscall.SIGHUP)
+	}
+	t.in.close()
+	t.file.Close()
+	if t.mouse != nil {
+		t.mouse.Close()
+	}
+	t.vt.Close()
+	t.mu.Unlock()
+}
+
+// Exited reports the exit code, if the program has exited.
+func (t *Terminal) Exited() (int, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.exit == nil {
+		return 0, false
+	}
+	return *t.exit, true
+}
+
+// Size is the terminal's grid, cell size and owner (the client that sized it).
+func (t *Terminal) Size() map[string]any {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sizeLocked()
+}
+
+func (t *Terminal) sizeLocked() map[string]any {
+	var owner any
+	if t.owner != "" {
+		owner = t.owner
+	}
+	return map[string]any{"columns": t.cols, "rows": t.rows, "cell_width_px": t.cellW, "cell_height_px": t.cellH, "owner": owner}
+}
+
+// Owner is the client that last sized the terminal.
+func (t *Terminal) Owner() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.owner
+}
+
+// SetOwner makes a client the owner without resizing.
+func (t *Terminal) SetOwner(clientID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.owner == clientID {
+		return false
+	}
+	t.owner = clientID
+	return true
+}
+
+// Resize sizes the terminal for a client, who becomes its owner. Streams get
+// a resize marker. Returns whether anything changed.
+func (t *Terminal) Resize(clientID string, cols, rows, cellW, cellH int) (bool, error) {
+	if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
+		return false, fmt.Errorf("terminal dimensions must be between 1 and 1000")
+	}
+	if cellW < 0 || cellW > 1000 || cellH < 0 || cellH > 1000 {
+		return false, fmt.Errorf("invalid cell dimensions")
+	}
+	if cellW == 0 {
+		cellW = t.cellW
+	}
+	if cellH == 0 {
+		cellH = t.cellH
+	}
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return false, ErrClosed
+	}
+	if cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH && clientID == t.owner {
+		t.mu.Unlock()
+		return false, nil
+	}
+	if err := pty.Setsize(t.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows),
+		X: uint16(min(cols*cellW, math.MaxUint16)), Y: uint16(min(rows*cellH, math.MaxUint16))}); err != nil {
+		t.mu.Unlock()
+		return false, err
+	}
+	if err := t.vt.Resize(uint16(cols), uint16(rows), uint32(cellW), uint32(cellH)); err != nil {
+		t.mu.Unlock()
+		return false, err
+	}
+	t.cols, t.rows, t.cellW, t.cellH, t.owner = cols, rows, cellW, cellH, clientID
+	for s := range t.streams {
+		s.append(t.resizeMarker(s.Nonce))
+	}
+	t.pending = append(t.pending, Event{"size_changed", t.sizeLocked()})
+	t.flushLocked()
+	return true, nil
+}
+
+func (t *Terminal) resizeMarker(nonce uint64) []byte {
+	m := map[string]any{"type": "resize", "cols": t.cols, "rows": t.rows, "cell_width_px": t.cellW, "cell_height_px": t.cellH}
+	if t.owner != "" {
+		m["owner"] = t.owner
+	}
+	return marker(nonce, m)
+}
+
+// marker is Rex metadata in the stream: ESC _ rex1;<nonce>;<json> ESC \.
+func marker(nonce uint64, m map[string]any) []byte {
+	data, _ := json.Marshal(m)
+	return fmt.Appendf(nil, "\x1b_rex1;%d;%s\x1b\\", nonce, data)
+}
+
+// Title is the title the program set, and the pwd it reported.
+func (t *Terminal) Title() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.title
+}
+
+func (t *Terminal) Pwd() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pwd
+}
+
+// Pid is the program's process id.
+func (t *Terminal) Pid() int {
+	if t.cmd.Process == nil {
+		return 0
+	}
+	return t.cmd.Process.Pid
+}
+
+// Foreground is the PTY's foreground process group.
+func (t *Terminal) Foreground() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return 0
+	}
+	pgrp, err := tcgetpgrp(t.file)
+	if err != nil {
+		return 0
+	}
+	return pgrp
+}
+
+// Write sends bytes to the program as typed.
+func (t *Terminal) Write(data []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ErrClosed
+	}
+	t.in.write(data)
+	return nil
+}
+
+// Inject feeds bytes to the screen as if the program wrote them (clear, reset).
+func (t *Terminal) Inject(data []byte) error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return ErrClosed
+	}
+	t.vt.VTWrite(data)
+	for s := range t.streams {
+		s.append(data)
+	}
+	t.flushLocked()
+	return nil
+}

@@ -11,7 +11,9 @@ func plain(_ string, spec BlockSpec) (*Block, error) {
 	return &Block{Flavor: spec.Flavor, Creator: "com.superlogical.terminal", Label: spec.Label}, nil
 }
 
-func shell() any { return map[string]any{"block": map[string]any{"flavor": "com.superlogical.terminal.shell"}} }
+func shell() any {
+	return map[string]any{"block": map[string]any{"flavor": "com.superlogical.terminal.shell"}}
+}
 
 func mustSession(t *testing.T) *Session {
 	t.Helper()
@@ -23,7 +25,8 @@ func mustSession(t *testing.T) *Session {
 }
 
 // grid makes one window of four panes:  a | b
-//                                       c | d
+//
+//	c | d
 func grid(t *testing.T) (*Session, *Window, [4]string) {
 	t.Helper()
 	s := mustSession(t)
