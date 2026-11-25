@@ -1,0 +1,420 @@
+// Package server serves the Rex protocol: the control channel
+// (/api/control, rex.control.v1, JSON) and the data channel (/api/data,
+// rex.data.terminal.v1, binary), over the session model and terminal blocks.
+//
+// One mutex guards the server's state. Requests are handled under it, in
+// order per connection; events are queued to each connection in the order
+// they happen, interleaved with responses.
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/undefinedopcode/atlantis/internal/identity"
+	"github.com/undefinedopcode/atlantis/internal/model"
+)
+
+const (
+	controlProtocol  = "rex.control.v1"
+	terminalProtocol = "rex.data.terminal.v1"
+
+	apiRevision    = 18
+	apiMinRevision = 8
+
+	maxMessage = 1 << 20
+	// A lost control or data connection can be resumed this long.
+	resumeWindow = 60 * time.Second
+
+	Version = "0.1.0"
+)
+
+type object = map[string]any
+
+// Options configure a server.
+type Options struct {
+	Shell    string
+	Identity identity.Policy
+	Logf     func(format string, a ...any)
+	// ExitEmpty: Empty() reports when the last session has gone.
+}
+
+// Server is a Rex server.
+type Server struct {
+	mu         sync.Mutex
+	opts       Options
+	hostID     string
+	instanceID string
+	started    time.Time
+	sessions   []*model.Session
+	clients    map[string]*client // by reconnect token
+	tickets    map[string]*ticket
+	streams    map[string]*dataStream // by resume token
+	closed     bool
+	pump       *pump
+	lastFocus  map[string]string // session → focused block, for focus in/out
+}
+
+// New makes a server.
+func New(o Options) *Server {
+	if o.Shell == "" {
+		o.Shell = os.Getenv("SHELL")
+	}
+	if o.Shell == "" {
+		o.Shell = "/bin/sh"
+	}
+	if o.Logf == nil {
+		o.Logf = log.Printf
+	}
+	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
+		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
+		pump: newPump(), lastFocus: map[string]string{}}
+}
+
+// SetHostID keeps the host id stable across restarts.
+func (s *Server) SetHostID(id string) { s.hostID = id }
+
+// Handler serves the API.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/control", s.control)
+	mux.HandleFunc("GET /api/data", s.data)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"ok"}` + "\n"))
+	})
+	return mux
+}
+
+// Close ends every connection and block.
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	for _, c := range s.clients {
+		if c.conn != nil {
+			c.conn.CloseNow()
+		}
+	}
+	for _, v := range s.sessions {
+		for _, b := range v.Blocks {
+			closeImpl(b)
+		}
+	}
+	s.pump.close()
+}
+
+// Empty reports whether no sessions are left.
+func (s *Server) Empty() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.sessions) == 0
+}
+
+type client struct {
+	id, token string
+	info      object
+	principal identity.Principal
+	conn      *websocket.Conn
+	out       *queue
+	seq       uint64
+	attached  map[string]bool
+	all       bool // event_scope "all": every session's events
+	listening bool // gets server-wide events (after bootstrap / attach_all)
+	lostAt    time.Time
+}
+
+func uuid() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	const hex = "0123456789abcdef"
+	out := make([]byte, 0, 36)
+	for i, x := range b {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			out = append(out, '-')
+		}
+		out = append(out, hex[x>>4], hex[x&15])
+	}
+	return string(out)
+}
+
+// secret is 16 random bytes, base64url without padding: tickets and tokens.
+func secret() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request) (identity.Principal, bool) {
+	// Rex clients send no Origin. A browser does: refuse it, so a web page
+	// can't drive the server.
+	if r.Header.Get("Origin") != "" {
+		http.Error(w, "browser origins are not accepted", http.StatusForbidden)
+		return identity.Principal{}, false
+	}
+	p, err := s.opts.Identity.From(r)
+	if err != nil {
+		s.opts.Logf("refused %s: %v", r.RemoteAddr, err)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return p, false
+	}
+	return p, true
+}
+
+func (s *Server) control(w http.ResponseWriter, r *http.Request) {
+	principal, ok := s.refuse(w, r)
+	if !ok {
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{controlProtocol}, InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	if conn.Subprotocol() != controlProtocol {
+		conn.Close(websocket.StatusProtocolError, "control subprotocol rex.control.v1 is required")
+		return
+	}
+	conn.SetReadLimit(maxMessage)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var hello struct {
+		Type           string `json:"type"`
+		APIRevision    *int   `json:"api_revision"`
+		APIMinRevision *int   `json:"api_min_revision"`
+		ReconnectToken string `json:"reconnect_token"`
+		Client         object `json:"client"`
+	}
+	hctx, hcancel := context.WithTimeout(ctx, 8*time.Second)
+	_, data, err := conn.Read(hctx)
+	hcancel()
+	if err != nil || json.Unmarshal(data, &hello) != nil || hello.Type != "hello" {
+		conn.Close(websocket.StatusProtocolError, "expected hello")
+		return
+	}
+	// The newest revision both speak; clients that name none get ours.
+	rev := apiRevision
+	if hello.APIRevision != nil {
+		rev = min(*hello.APIRevision, apiRevision)
+	}
+	low := apiMinRevision
+	if hello.APIMinRevision != nil {
+		low = max(*hello.APIMinRevision, apiMinRevision)
+	}
+	if rev < low {
+		msg, _ := json.Marshal(object{"type": "error", "error": object{"code": "unsupported_revision",
+			"message": "atlantis speaks API revisions 8 to 18"}})
+		conn.Write(ctx, websocket.MessageText, msg)
+		conn.Close(websocket.StatusPolicyViolation, "unsupported API revision")
+		return
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.expireClientsLocked()
+	var c *client
+	resumed := false
+	if old := s.clients[hello.ReconnectToken]; hello.ReconnectToken != "" && old != nil && old.conn == nil &&
+		old.principal.Key() == principal.Key() {
+		c, resumed = old, true
+	}
+	if c == nil {
+		c = &client{id: "client:" + uuid(), token: secret(), attached: map[string]bool{}, principal: principal}
+		s.clients[c.token] = c
+	}
+	c.info = clientInfo(hello.Client)
+	c.conn = conn
+	c.out = newQueue()
+	out := c.out
+	cw := object{"id": c.id, "reconnect_token": c.token}
+	if resumed {
+		cw["resumed"] = true
+	}
+	welcome := object{"type": "welcome", "protocol": controlProtocol,
+		"api_revision": rev, "api_server_revision": apiRevision, "api_min_revision": apiMinRevision,
+		"server": object{"name": "atlantis", "version": Version, "host_id": s.hostID, "instance_id": s.instanceID},
+		"limits": object{"max_message_bytes": maxMessage}, "client": cw}
+	s.mu.Unlock()
+	if !out.push(welcome) {
+		return
+	}
+	s.opts.Logf("control: %s connected (%s)%s", c.id, principal.Kind, map[bool]string{true: ", resumed"}[resumed])
+
+	defer func() {
+		s.mu.Lock()
+		if c.conn == conn {
+			c.conn = nil
+			c.lostAt = time.Now()
+		}
+		s.mu.Unlock()
+		out.close()
+		s.opts.Logf("control: %s disconnected", c.id)
+	}()
+	go func() {
+		defer cancel()
+		for {
+			msg, ok := out.next(ctx)
+			if !ok {
+				return
+			}
+			if err := conn.Write(ctx, websocket.MessageText, msg); err != nil {
+				return
+			}
+		}
+	}()
+	for {
+		kind, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		if kind != websocket.MessageText {
+			continue
+		}
+		var req struct {
+			Type    string          `json:"type"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(data, &req) != nil || req.Type != "request" || req.Method == "" {
+			conn.Close(websocket.StatusProtocolError, "invalid request")
+			return
+		}
+		var id string
+		if json.Unmarshal(req.ID, &id) != nil || id == "" {
+			conn.Close(websocket.StatusProtocolError, "a request needs a string id")
+			return
+		}
+		args := object{}
+		if len(req.Payload) > 0 && string(req.Payload) != "null" {
+			if json.Unmarshal(req.Payload, &args) != nil || args == nil {
+				conn.Close(websocket.StatusProtocolError, "payload must be an object")
+				return
+			}
+		}
+		s.serve(c, conn, id, req.Method, args)
+	}
+}
+
+// serve handles one request and queues its response.
+func (s *Server) serve(c *client, conn *websocket.Conn, id, method string, args object) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || c.conn != conn {
+		return
+	}
+	// seq: the last event queued before the request; a snapshot in the reply
+	// includes everything up to it.
+	seq := c.seq
+	result, err := s.dispatch(c, method, args)
+	resp := object{"type": "response", "id": id, "seq": seq}
+	if err != nil {
+		code, msg := errorCode(err)
+		resp["error"] = object{"code": code, "message": msg}
+		s.opts.Logf("%s %s: %s: %s", c.id, method, code, msg)
+	} else {
+		if result == nil {
+			result = object{}
+		}
+		resp["payload"] = result
+	}
+	if !c.out.push(resp) {
+		conn.CloseNow()
+	}
+}
+
+func clientInfo(in object) object {
+	out := object{}
+	for _, k := range []string{"name", "version", "platform", "kind", "label"} {
+		if v, ok := in[k].(string); ok && v != "" && len(v) <= 256 {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (s *Server) expireClientsLocked() {
+	for token, c := range s.clients {
+		if c.conn == nil && time.Since(c.lostAt) > resumeWindow {
+			delete(s.clients, token)
+		}
+	}
+}
+
+// emitLocked queues a server-wide event to listening clients.
+func (s *Server) emitLocked(kind string, payload object) {
+	for _, c := range s.clients {
+		if c.conn != nil && c.listening {
+			s.sendLocked(c, kind, payload)
+		}
+	}
+}
+
+// sessionEventLocked queues a session's event to clients attached to it (or
+// listening to all).
+func (s *Server) sessionEventLocked(sessionID, kind string, payload object) {
+	wrapped := object{"session_id": sessionID, "event": object{"type": kind, "payload": payload}}
+	for _, c := range s.clients {
+		if c.conn != nil && (c.attached[sessionID] || c.all && c.listening) {
+			s.sendLocked(c, "session_event", wrapped)
+		}
+	}
+}
+
+func (s *Server) sendLocked(c *client, kind string, payload object) {
+	c.seq++
+	if !c.out.push(object{"type": "event", "seq": c.seq, "payload": object{"type": kind, "payload": payload}}) {
+		c.conn.CloseNow()
+	}
+}
+
+func (s *Server) status() object {
+	return object{"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
+		"session_count": len(s.sessions), "server": "atlantis", "version": Version,
+		"config": object{"hash": "", "generation": 0}, "tailscale": object{"state": "disabled"}}
+}
+
+func (s *Server) version() object {
+	return object{"rex_version": "atlantis-" + Version, "api_revision": apiRevision, "api_min_revision": apiMinRevision,
+		"platform": runtime.GOOS + "_" + runtime.GOARCH}
+}
+
+// Errors carry Rex codes.
+type apiError struct{ code, msg string }
+
+func (e *apiError) Error() string { return e.msg }
+
+func bad(msg string) error     { return &apiError{"bad_request", msg} }
+func missing(msg string) error { return &apiError{"not_found", msg} }
+
+func errorCode(err error) (string, string) {
+	var ae *apiError
+	var me *model.Error
+	switch {
+	case errors.As(err, &ae):
+		return ae.code, ae.msg
+	case errors.As(err, &me):
+		return me.Code, me.Message
+	}
+	return termErrorCode(err)
+}

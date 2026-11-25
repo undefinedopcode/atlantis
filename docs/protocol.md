@@ -1,0 +1,130 @@
+# atlantis and the Rex protocol
+
+What atlantis implements, and where it had to choose. The sources, in order
+of authority:
+
+1. Superlogical's public Rex docs (API reference, Events, Remote Access).
+2. rexia's client, as reconstructed in "Rex Client Protocol, as rexia
+   implements it" (hackrdotsh/rexia @ 81c32861). rexia is tested live
+   against Rex, so where it reads a field, Rex sends it.
+3. tuxosaurus (wesleygrimes/tuxosaurus), a working Go server, about a month
+   old now.
+4. PuddleJumper's live client test (`test-rexsession`, 204 checks), which
+   atlantis passes, release and ASan builds alike.
+
+## Transport
+
+| Channel | Path | Subprotocol | Frames |
+|---|---|---|---|
+| control | `/api/control` | `rex.control.v1` | JSON text, one object each |
+| data | `/api/data` | `rex.data.terminal.v1` | binary |
+
+Requests with an `Origin` header are refused (403): Rex clients send none,
+and browsers always do.
+
+## Control channel
+
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–18. It answers
+  `min(client api_revision, 18)`; a client naming none gets 18. With no
+  overlap it sends `{"type":"error",…}` and closes. WELCOME carries
+  `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
+  version, host_id, instance_id}`, `limits.max_message_bytes` and
+  `client{id, reconnect_token, resumed?}`.
+- **Reconnect.** The client's identity is kept for 60 s after it drops. A
+  HELLO with that `reconnect_token`, from the same principal, gets the same
+  client id (`resumed: true`) and its attachments.
+- **Requests** are handled in order per connection. A response's `seq` is
+  the last event queued to that client before the request started, so a
+  snapshot in a reply (bootstrap, list, view, attach) covers every event up
+  to it (rexia's event floors).
+- **Events** are numbered per connection. Server-wide ones (`session_created`,
+  `session_destroyed`, `session_moved`) go to clients that bootstrapped or
+  called `attach_all`. Session events, wrapped in `session_event`, go to
+  clients attached to that session, or to every session with
+  `event_scope:"all"`.
+
+### Methods
+
+Sessions: `session.bootstrap`, `attach_all`, `list`, `create`, `attach`,
+`detach`, `view`, `destroy`, `move`, `set_label`, `list_blocks`,
+`describe_block`, `list_clients`.
+
+Layout: `new_window`, `close_window`, `focus_window`, `set_window_label`,
+`move_window`, `new_split` (alias `new_block`), `new_layer`, `float_block`,
+`detach_block`, `close_layer`, `raise_layer`, `lower_layer`, `resize_layer`,
+`set_layer_state`, `resize_pane`, `swap_blocks`, `move_block`, `zoom_block`,
+`focus_block`, `set_block_label`, `own_block`.
+
+Navigation, done on the server: `focus_direction` (left/right/up/down by
+geometry: the nearest block past that edge that overlaps the focused one
+across, then the most overlap, then the nearest centre; no wrapping),
+`focus_next_pane` / `focus_previous_pane` (layout order: the tiled layer,
+then floating layers bottom to top), `focus_next_window` /
+`focus_previous_window`. `wrap` defaults to true. A zoomed window shows one
+block, so pane navigation stays put, and focusing another block ends a zoom.
+
+Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
+`block.method`, `client.key`, `data.connect`, and
+`com.superlogical.terminal.*`: `resize`, `size`, `write`, `title`, `pwd`,
+`process`, `format`, `set_theme`, `clear`, `reset`, `program_status` (empty
+for now).
+
+Server and client: `server.version`, `server.status`, `server.whoami`,
+`client.set_label`, `client.list`, `block_creator.list`; `client.keymap` and
+`hosts.list` answer empty; `client.action` / `client.perform` answer
+`not_supported`.
+
+Error codes: `bad_request`, `not_found`, `session_not_found`, `conflict` (not
+attached), `method_not_found`, `not_supported`, `resource_exhausted`,
+`internal`.
+
+## Terminal blocks
+
+Flavor `com.superlogical.terminal.shell`. Options: `cwd` (absolute),
+`shell`, `command` (array, or a string run with `shell -c`), `size{columns,
+rows}`, `exit{on_completion, quick_exit_threshold_ms}`. The program gets
+`TERM=xterm-256color`, `REX_SESSION` and `REX_BLOCK`.
+
+When the program ends, its block closes (and an emptied window, and a
+session left with no blocks), unless it failed (non-zero) within the
+quick-exit threshold, 250 ms by default: then it stays so the error can be
+read, and the client closes it.
+
+Terminal events (`block_event`, creator `com.superlogical.terminal`):
+`title_changed`, `pwd_changed`, `bell`, `desktop_notification`,
+`size_changed`, `child_exited`.
+
+Size and ownership: the client that resizes a block owns it
+(`block_owner_changed`); `session.own_block mode:"take"` claims without
+resizing.
+
+## Data channel
+
+Tickets (16 random bytes, base64url) come from `data.connect` or bundled in
+`session.bootstrap`. Each works once, within 60 s, for the principal it was
+issued to.
+
+- `01 <ticket:16>` opens a stream: WELCOME is `81 <resume token:16> 00 00 00
+  <u32 LE 60000> <u64 LE nonce>`, then a GHOSTSNP snapshot, a `resize`
+  marker, a `theme` marker if one is set, and `child_exited` if the program
+  has ended, then the live output.
+- `02 <token:16> <u64 LE offset>` resumes a dropped stream within 60 s, from
+  the same principal, if the offset is still held (the last 8 MiB). It keeps
+  the nonce, and sends no new snapshot.
+- Rejected: `82 <reason>` (1 unknown or not yours, 2 snapshot failed, 7
+  malformed), close 1008.
+- The stream closes with **4000** when its block has gone.
+
+Metadata is `ESC _ rex1;<nonce>;<json> ESC \`. The 4 bytes at offsets 17–23
+of WELCOME are unread by rexia; atlantis follows tuxosaurus and puts the
+resume window there in ms.
+
+## Where the sources disagree
+
+- **Bounds and rects.** rexia sends and reads `[x,y,w,h]` arrays; tuxosaurus
+  and PuddleJumper use `{x,y,w,h}` objects. atlantis accepts both in requests
+  and sends objects in views. Which one Rex sends is to be checked against
+  the official client.
+- **An empty session.** atlantis ends a session when its last block goes;
+  tuxosaurus keeps it with no windows. Rex's behaviour is to be checked.
+- **`new_split` focus** defaults to false (rexia always sends `focus:true`).

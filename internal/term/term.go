@@ -51,6 +51,7 @@ type Terminal struct {
 	owner      string
 	title      string
 	pwd        string
+	theme      *Theme
 	exit       *int
 	closed     bool
 	pending    []Event
@@ -128,6 +129,7 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 			t.pwd, _ = vt.Pwd()
 			t.pending = append(t.pending, Event{"pwd_changed", map[string]any{"pwd": t.pwd}})
 		}),
+		ghostty.WithColorScheme(func(*ghostty.Terminal) (ghostty.ColorScheme, bool) { return t.colorScheme() }),
 		ghostty.WithBell(func(*ghostty.Terminal) { t.pending = append(t.pending, Event{"bell", map[string]any{}}) }),
 		ghostty.WithDesktopNotification(func(_ *ghostty.Terminal, n ghostty.TerminalDesktopNotification) {
 			t.pending = append(t.pending, Event{"desktop_notification", map[string]any{"title": n.Title, "body": n.Body}})
@@ -384,4 +386,32 @@ func (t *Terminal) Inject(data []byte) error {
 	}
 	t.flushLocked()
 	return nil
+}
+
+// Format renders the screen as text: "plain" (default), "vt" (with escape
+// sequences) or "html"; trim drops trailing blanks, unwrap joins soft-wrapped
+// lines.
+func (t *Terminal) Format(format string, trim, unwrap bool) (string, error) {
+	f := ghostty.FormatterFormatPlain
+	switch format {
+	case "", "plain":
+	case "vt":
+		f = ghostty.FormatterFormatVT
+	case "html":
+		f = ghostty.FormatterFormatHTML
+	default:
+		return "", inputErr("format must be plain, vt or html")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return "", ErrClosed
+	}
+	fm, err := ghostty.NewFormatter(t.vt, ghostty.WithFormatterFormat(f), ghostty.WithFormatterTrim(trim),
+		ghostty.WithFormatterUnwrap(unwrap))
+	if err != nil {
+		return "", err
+	}
+	defer fm.Close()
+	return fm.FormatString()
 }

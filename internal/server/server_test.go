@@ -1,0 +1,472 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/undefinedopcode/atlantis/internal/identity"
+)
+
+type rex struct {
+	t       *testing.T
+	conn    *websocket.Conn
+	next    int
+	welcome map[string]any
+	events  []map[string]any
+}
+
+func start(t *testing.T) (*Server, string) {
+	t.Helper()
+	srv := New(Options{Shell: "/bin/sh", Logf: t.Logf})
+	hs := httptest.NewUnstartedServer(srv.Handler())
+	hs.Config.ConnContext = identity.ConnContext
+	hs.Start()
+	t.Cleanup(func() { srv.Close(); hs.Close() })
+	return srv, "ws" + strings.TrimPrefix(hs.URL, "http")
+}
+
+func dial(t *testing.T, url, path, proto string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, url+path, &websocket.DialOptions{Subprotocols: []string{proto}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetReadLimit(64 << 20)
+	t.Cleanup(func() { c.CloseNow() })
+	return c
+}
+
+func connect(t *testing.T, url string, hello map[string]any) *rex {
+	t.Helper()
+	r := &rex{t: t, conn: dial(t, url, "/api/control", controlProtocol)}
+	if hello == nil {
+		hello = map[string]any{}
+	}
+	hello["type"] = "hello"
+	if _, ok := hello["api_revision"]; !ok {
+		hello["api_revision"], hello["api_min_revision"] = 18, 8
+	}
+	hello["client"] = map[string]any{"name": "test", "kind": "app", "platform": "linux"}
+	r.write(hello)
+	r.welcome = r.read()
+	if r.welcome["type"] != "welcome" {
+		t.Fatalf("no welcome: %v", r.welcome)
+	}
+	return r
+}
+
+func (r *rex) write(v any) {
+	data, _ := json.Marshal(v)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.conn.Write(ctx, websocket.MessageText, data); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *rex) read() map[string]any {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, data, err := r.conn.Read(ctx)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		r.t.Fatal(err)
+	}
+	return m
+}
+
+// call sends a request and returns its response, keeping events met on the
+// way.
+func (r *rex) call(method string, payload map[string]any) (map[string]any, map[string]any) {
+	r.t.Helper()
+	r.next++
+	id := fmt.Sprint(r.next)
+	r.write(map[string]any{"type": "request", "id": id, "method": method, "payload": payload})
+	for {
+		m := r.read()
+		if m["type"] == "event" {
+			r.events = append(r.events, m)
+			continue
+		}
+		if m["type"] == "response" && m["id"] == id {
+			p, _ := m["payload"].(map[string]any)
+			e, _ := m["error"].(map[string]any)
+			return p, e
+		}
+	}
+}
+
+func (r *rex) must(method string, payload map[string]any) map[string]any {
+	r.t.Helper()
+	p, e := r.call(method, payload)
+	if e != nil {
+		r.t.Fatalf("%s: %v", method, e)
+	}
+	return p
+}
+
+// event waits for a (session) event by name.
+func (r *rex) event(name string) map[string]any {
+	r.t.Helper()
+	match := func(m map[string]any) map[string]any {
+		p := m["payload"].(map[string]any)
+		if p["type"] == "session_event" {
+			ev := p["payload"].(map[string]any)["event"].(map[string]any)
+			if ev["type"] == name {
+				return ev["payload"].(map[string]any)
+			}
+		} else if p["type"] == name {
+			return p["payload"].(map[string]any)
+		}
+		return nil
+	}
+	for i, m := range r.events {
+		if p := match(m); p != nil {
+			r.events = append(r.events[:i:i], r.events[i+1:]...)
+			return p
+		}
+	}
+	for {
+		m := r.read()
+		if m["type"] != "event" {
+			continue
+		}
+		if p := match(m); p != nil {
+			return p
+		}
+	}
+}
+
+type stream struct {
+	conn  *websocket.Conn
+	token []byte
+	nonce uint64
+	got   []byte
+}
+
+func openData(t *testing.T, url string, hello []byte) (*stream, []byte) {
+	t.Helper()
+	c := dial(t, url, "/api/data", terminalProtocol)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Write(ctx, websocket.MessageBinary, hello); err != nil {
+		t.Fatal(err)
+	}
+	_, reply, err := c.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply[0] != 0x81 {
+		return &stream{conn: c}, reply
+	}
+	if len(reply) != 32 {
+		t.Fatalf("welcome is %d bytes", len(reply))
+	}
+	return &stream{conn: c, token: reply[1:17], nonce: binary.LittleEndian.Uint64(reply[24:])}, reply
+}
+
+func ticketHello(t *testing.T, ticket string) []byte {
+	raw, err := base64.RawURLEncoding.DecodeString(ticket)
+	if err != nil || len(raw) != 16 {
+		t.Fatalf("ticket %q is not 16 bytes of base64url", ticket)
+	}
+	return append([]byte{0x01}, raw...)
+}
+
+func (s *stream) until(t *testing.T, want string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for !bytes.Contains(s.got, []byte(want)) {
+		_, data, err := s.conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("waiting for %q: %v (have %q)", want, err, tail(s.got))
+		}
+		s.got = append(s.got, data...)
+	}
+}
+
+func tail(b []byte) []byte {
+	if len(b) > 300 {
+		return b[len(b)-300:]
+	}
+	return b
+}
+
+func typeText(r *rex, session, block, text string) {
+	for _, ch := range text {
+		k := map[string]any{"text": string(ch), "action": "press", "mods": ""}
+		switch {
+		case ch == '\r':
+			k = map[string]any{"key": "enter", "text": "", "action": "press"}
+		case ch >= 'a' && ch <= 'z':
+			k["key"] = "key_" + string(ch)
+		case ch == ' ':
+			k["key"] = "space"
+		case ch >= '0' && ch <= '9':
+			k["key"] = "digit_" + string(ch)
+		default:
+			k["key"] = "unidentified"
+		}
+		r.must("client.key", map[string]any{"session_id": session, "block_id": block, "key": k})
+	}
+}
+
+func TestHandshake(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	if r.welcome["api_revision"] != 18.0 || r.welcome["protocol"] != controlProtocol {
+		t.Fatalf("welcome %v", r.welcome)
+	}
+	c := r.welcome["client"].(map[string]any)
+	if !strings.HasPrefix(c["id"].(string), "client:") || c["reconnect_token"] == "" {
+		t.Fatalf("client %v", c)
+	}
+	// An older client range is met at its top.
+	old := connect(t, url, map[string]any{"api_revision": 12, "api_min_revision": 8})
+	if old.welcome["api_revision"] != 12.0 {
+		t.Fatal("revision 12")
+	}
+	// No overlap: refused.
+	conn := dial(t, url, "/api/control", controlProtocol)
+	r2 := &rex{t: t, conn: conn}
+	r2.write(map[string]any{"type": "hello", "api_revision": 30, "api_min_revision": 25})
+	if m := r2.read(); m["type"] != "error" {
+		t.Fatalf("expected a refusal, got %v", m)
+	}
+	// A browser (it sends Origin) is refused.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, resp, err := websocket.Dial(ctx, url+"/api/control", &websocket.DialOptions{Subprotocols: []string{controlProtocol},
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}}})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("origin: %v %v", err, resp)
+	}
+}
+
+func TestReconnectKeepsIdentity(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	c := r.welcome["client"].(map[string]any)
+	r.conn.Close(websocket.StatusNormalClosure, "")
+	var again *rex
+	for i := 0; i < 50; i++ { // the server notices the close
+		again = connect(t, url, map[string]any{"reconnect_token": c["reconnect_token"]})
+		if again.welcome["client"].(map[string]any)["resumed"] == true {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	ac := again.welcome["client"].(map[string]any)
+	if ac["resumed"] != true || ac["id"] != c["id"] {
+		t.Fatalf("not resumed: %v", ac)
+	}
+}
+
+func TestSessionTerminalAndStream(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	created := r.must("session.create", map[string]any{"label": "work",
+		"initial_windows": []any{map[string]any{"layout": map[string]any{"block": map[string]any{"flavor": shellFlavor,
+			"options": map[string]any{"command": []any{"sh"}}}}}}})
+	sid := created["session_id"].(string)
+	if ev := r.event("session_created"); ev["session"].(map[string]any)["label"] != "work" {
+		t.Fatalf("session_created %v", ev)
+	}
+	if _, e := r.call("session.view", map[string]any{"session_id": sid}); e["code"] != "conflict" {
+		t.Fatal("view needs an attachment")
+	}
+	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	w := view["windows"].([]any)[0].(map[string]any)
+	block := w["focused_block_id"].(string)
+
+	// A second client bootstraps into it and gets a ticket for the block.
+	r2 := connect(t, url, nil)
+	boot := r2.must("session.bootstrap", map[string]any{"event_scope": "all", "attach_session_ids": []any{sid},
+		"data_tickets": []any{map[string]any{"creator_name": terminalCreator, "data_ref_id": "terminal", "subprotocol": terminalProtocol}}})
+	if boot["selected_session"] != nil || len(boot["attached_sessions"].([]any)) != 1 {
+		t.Fatalf("bootstrap %v", boot)
+	}
+	tk := boot["data_tickets"].([]any)[0].(map[string]any)
+	if tk["block_id"] != block {
+		t.Fatal("ticket for the block")
+	}
+	st, reply := openData(t, url, ticketHello(t, tk["ticket"].(string)))
+	if reply[0] != 0x81 || st.nonce == 0 {
+		t.Fatalf("data welcome %x", reply)
+	}
+	// A ticket works once.
+	if _, again := openData(t, url, ticketHello(t, tk["ticket"].(string))); again[0] != 0x82 {
+		t.Fatal("ticket reused")
+	}
+	st.until(t, "GHOSTSNP\x01\x00")
+
+	// Size it, type into it, see the output.
+	r.must("com.superlogical.terminal.resize", map[string]any{"session_id": sid, "block_id": block,
+		"args": map[string]any{"columns": 90, "rows": 20, "cell_width_px": 9, "cell_height_px": 18}})
+	if ev := r.event("block_owner_changed"); ev["owner"] != r.welcome["client"].(map[string]any)["id"] {
+		t.Fatalf("owner %v", ev)
+	}
+	st.until(t, fmt.Sprintf("\x1b_rex1;%d;{\"cell_height_px\":18,\"cell_width_px\":9,\"cols\":90", st.nonce))
+	typeText(r, sid, block, "echo ab$((6*7))\r")
+	st.until(t, "ab42")
+	r.must("block.event", map[string]any{"session_id": sid, "block_id": block,
+		"event": map[string]any{"type": "paste", "payload": map[string]any{"text": "echo pasted"}}})
+	typeText(r, sid, block, "\r") // bracketed paste: Enter runs it
+	st.until(t, "pasted\r\n")
+
+	// Drop the connection and resume from what was received.
+	received := uint64(len(st.got))
+	st.conn.CloseNow()
+	typeText(r, sid, block, "echo while away\r")
+	resume := append(append([]byte{0x02}, st.token...), binary.LittleEndian.AppendUint64(nil, received)...)
+	var st2 *stream
+	for i := 0; i < 50; i++ {
+		var reply []byte
+		st2, reply = openData(t, url, resume)
+		if reply[0] == 0x81 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond) // the server hasn't seen the drop yet
+	}
+	if st2.nonce != st.nonce {
+		t.Fatal("resume keeps the nonce")
+	}
+	st2.until(t, "while away")
+	if bytes.Contains(st2.got, []byte("GHOSTSNP")) {
+		t.Fatal("a resume carries no new snapshot")
+	}
+
+	// Title and process queries.
+	typeText(r, sid, block, "printf '\\033]2;hello title\\007'\r")
+	if ev := r.event("block_event"); ev["name"] != "title_changed" && ev["name"] != "size_changed" {
+		t.Logf("first block event: %v", ev)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		p := r.must("com.superlogical.terminal.title", map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{}})
+		if p["title"] == "hello title" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("title %v", p)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	proc := r.must("com.superlogical.terminal.process", map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{}})
+	if proc["foreground"].(map[string]any)["name"] != "sh" {
+		t.Logf("process %v", proc)
+	}
+
+	// The shell exits: the stream ends with 4000 and the session goes.
+	typeText(r, sid, block, "exit\r")
+	r.event("block_closed")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		_, _, err := st2.conn.Read(ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) != statusBlockGone {
+				t.Fatalf("close: %v", err)
+			}
+			break
+		}
+	}
+	if ev := r.event("session_destroyed"); ev["session_id"] != sid {
+		t.Fatal("session destroyed")
+	}
+}
+
+func TestLayoutAndNavigation(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"cat"}}}}
+	sid := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})["session_id"].(string)
+	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	win := view["windows"].([]any)[0].(map[string]any)
+	wid, a := win["window_id"].(string), win["focused_block_id"].(string)
+
+	split := r.must("session.new_split", map[string]any{"session_id": sid, "window_id": wid, "anchor_block_id": a,
+		"direction": "horizontal", "side": "after", "focus": true, "layout": shell})
+	b := split["block_ids"].([]any)[0].(string)
+	rev := split["revision"].(float64)
+	if ev := r.event("session_view_changed"); ev["revision"] != rev {
+		t.Fatalf("view changed %v, want %v", ev, rev)
+	}
+	focused := func() string {
+		v := r.must("session.view", map[string]any{"session_id": sid})
+		for _, w := range v["windows"].([]any) {
+			w := w.(map[string]any)
+			if w["window_id"] == v["active_window_id"] {
+				return w["focused_block_id"].(string)
+			}
+		}
+		return ""
+	}
+	if focused() != b {
+		t.Fatal("the split is focused")
+	}
+	r.must("session.focus_direction", map[string]any{"session_id": sid, "direction": "left"})
+	if focused() != a {
+		t.Fatal("left to a")
+	}
+	r.must("session.focus_next_pane", map[string]any{"session_id": sid, "wrap": true})
+	if focused() != b {
+		t.Fatal("next to b")
+	}
+	r.must("session.focus_next_pane", map[string]any{"session_id": sid, "wrap": true})
+	if focused() != a {
+		t.Fatal("wraps to a")
+	}
+	z := r.must("session.zoom_block", map[string]any{"session_id": sid, "block_id": b})
+	if z["zoomed"] != true {
+		t.Fatal("zoomed")
+	}
+	// rexia's bounds spelling.
+	fl := r.must("session.float_block", map[string]any{"session_id": sid, "block_id": a, "bounds": []any{0.1, 0.1, 0.5, 0.5}})
+	if fl["layer_id"] == nil {
+		t.Fatal("floated")
+	}
+	if _, e := r.call("session.resize_layer", map[string]any{"session_id": sid, "layer_id": fl["layer_id"],
+		"bounds": map[string]any{"x": 0.8, "y": 0, "w": 0.5, "h": 0.5}}); e["code"] != "bad_request" {
+		t.Fatal("bounds past the edge")
+	}
+	nw := r.must("session.new_window", map[string]any{"session_id": sid, "layout": shell, "focus": true})
+	r.must("session.focus_previous_window", map[string]any{"session_id": sid, "wrap": true})
+	v := r.must("session.view", map[string]any{"session_id": sid})
+	if v["active_window_id"] != wid {
+		t.Fatal("previous window")
+	}
+	r.must("session.move_block", map[string]any{"session_id": sid, "block_id": nw["block_ids"].([]any)[0], "anchor_block_id": b})
+	v = r.must("session.view", map[string]any{"session_id": sid})
+	if len(v["windows"].([]any)) != 1 {
+		t.Fatal("the emptied window went")
+	}
+	if _, e := r.call("session.nonsense", map[string]any{"session_id": sid}); e["code"] != "method_not_found" {
+		t.Fatal("unknown method")
+	}
+	if _, e := r.call("session.view", map[string]any{"session_id": "session:nope"}); e["code"] != "session_not_found" {
+		t.Fatal("unknown session")
+	}
+	r.must("session.destroy", map[string]any{"session_id": sid})
+	r.event("session_destroyed")
+}

@@ -41,6 +41,9 @@ func (t *Terminal) OpenStream() (*Stream, error) {
 	}
 	s := &Stream{Nonce: binary.LittleEndian.Uint64(n[:]), notify: make(chan struct{}, 1), done: make(chan struct{}), t: t}
 	s.buf = append(snap, t.resizeMarker(s.Nonce)...)
+	if t.theme != nil {
+		s.buf = append(s.buf, t.themeMarker(s.Nonce)...)
+	}
 	if t.exit != nil {
 		s.buf = append(s.buf, marker(s.Nonce, map[string]any{"type": "child_exited", "exit_code": *t.exit})...)
 	}

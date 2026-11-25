@@ -155,3 +155,22 @@ func TestStreamReplayWindow(t *testing.T) {
 		t.Fatalf("read %q", data)
 	}
 }
+
+func TestThemeMarkerAndQuery(t *testing.T) {
+	tm := run(t, "sh", "-c", "sleep 0.3; printf '\\033]11;?\\033\\\\'; cat")
+	tm.Run()
+	s, _ := tm.OpenStream()
+	if err := tm.SetTheme(map[string]any{"background": "#102030", "palette": []any{"1=#ff0000"}}); err != nil {
+		t.Fatal(err)
+	}
+	collect(t, s, `"background":"#102030","cursor":"default","foreground":"default","palette":["1=#ff0000"],"type":"theme"}`)
+	// A second stream gets the theme after its snapshot.
+	s2, _ := tm.OpenStream()
+	collect(t, s2, `"type":"theme"`)
+	if err := tm.SetTheme(map[string]any{"background": "blue"}); err == nil {
+		t.Fatal("a bad colour")
+	}
+	// The program asked for the background: the answer is typed back to it
+	// (cat echoes it), as rgb:1010/2020/3030.
+	collect(t, s, "rgb:1010/2020/3030")
+}

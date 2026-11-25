@@ -1,0 +1,68 @@
+// Package identity says who is calling: a Unix socket peer (by uid), or an
+// anonymous TCP caller. Rex trusts callers by how they connect; nothing is
+// sent in the protocol itself. Tickets and resume tokens are bound to the
+// principal that got them.
+//
+// Settled rules (see docs/identity.md):
+//   - Unix socket: the peer's uid must be the server's.
+//   - Plain TCP is anonymous, and accepted only from loopback unless
+//     --allow-anonymous. All anonymous callers share one identity.
+//   - Tailscale (later): the node owner only, by default.
+package identity
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+)
+
+// Principal is a caller.
+type Principal struct {
+	Kind string `json:"kind"` // "unix", "anonymous", "tailscale"
+	UID  int    `json:"uid,omitempty"`
+	User string `json:"user,omitempty"`
+}
+
+// Key compares principals.
+func (p Principal) Key() string { return fmt.Sprintf("%s:%d:%s", p.Kind, p.UID, p.User) }
+
+type connKey struct{}
+
+// ConnContext stashes the connection so From can see its peer. Set it as an
+// http.Server's ConnContext.
+func ConnContext(ctx context.Context, c net.Conn) context.Context {
+	return context.WithValue(ctx, connKey{}, c)
+}
+
+// Policy decides who may connect.
+type Policy struct {
+	AllowAnonymous bool // TCP callers from beyond loopback
+}
+
+// From identifies a request's caller, or says why it is refused.
+func (p Policy) From(r *http.Request) (Principal, error) {
+	c, _ := r.Context().Value(connKey{}).(net.Conn)
+	if uc, ok := c.(*net.UnixConn); ok {
+		uid, err := peerUID(uc)
+		if err != nil {
+			return Principal{}, fmt.Errorf("unix peer credentials: %w", err)
+		}
+		if uid != os.Getuid() {
+			return Principal{}, fmt.Errorf("unix peer uid %d is not the server's", uid)
+		}
+		return Principal{Kind: "unix", UID: uid}, nil
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return Principal{}, err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		if !p.AllowAnonymous {
+			return Principal{}, fmt.Errorf("anonymous callers are accepted only from loopback")
+		}
+	}
+	return Principal{Kind: "anonymous"}, nil
+}

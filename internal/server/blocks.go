@@ -1,0 +1,342 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/term"
+)
+
+const (
+	terminalCreator = "com.superlogical.terminal"
+	shellFlavor     = "com.superlogical.terminal.shell"
+)
+
+// factory starts a terminal for each block a layout asks for.
+func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, error) {
+	if spec.Flavor != shellFlavor {
+		return nil, bad("unknown block flavor " + spec.Flavor)
+	}
+	o := spec.Options
+	opts := term.Options{Shell: s.opts.Shell}
+	if v, ok := o["cwd"].(string); ok && v != "" {
+		if !filepath.IsAbs(v) {
+			return nil, bad("cwd must be an absolute path")
+		}
+		opts.Cwd = v
+	}
+	if opts.Cwd == "" {
+		opts.Cwd, _ = os.UserHomeDir()
+	}
+	if fi, err := os.Stat(opts.Cwd); err != nil || !fi.IsDir() {
+		opts.Cwd = "/"
+	}
+	if v, ok := o["shell"].(string); ok && v != "" && v != "none" {
+		if p, err := lookShell(v); err == nil {
+			opts.Shell = p
+		} else {
+			return nil, bad(err.Error())
+		}
+	}
+	if cmd, ok := o["command"].([]any); ok && len(cmd) > 0 {
+		for _, a := range cmd {
+			str, ok := a.(string)
+			if !ok {
+				return nil, bad("command must be an array of strings")
+			}
+			opts.Command = append(opts.Command, str)
+		}
+	} else if str, ok := o["command"].(string); ok && str != "" {
+		opts.Command = []string{opts.Shell, "-c", str}
+	}
+	if size, ok := o["size"].(map[string]any); ok {
+		c, _ := size["columns"].(float64)
+		r, _ := size["rows"].(float64)
+		opts.Cols, opts.Rows = int(c), int(r)
+	}
+	b := &model.Block{ID: model.NewID("block"), Label: spec.Label, Flavor: spec.Flavor, Creator: terminalCreator}
+	if b.Label == "" {
+		b.Label = "shell"
+	}
+	opts.Env = []string{"REX_SESSION=" + sessionID, "REX_BLOCK=" + b.ID}
+	// Exit policy: the block closes when its program ends, unless that is a
+	// failure within the quick-exit threshold, kept so it can be read.
+	closeOnExit, quick := true, 250*time.Millisecond
+	if policy, ok := o["exit"].(map[string]any); ok {
+		if v, ok := policy["on_completion"].(bool); ok {
+			closeOnExit = v
+		}
+		if v, ok := policy["quick_exit_threshold_ms"].(float64); ok && v >= 0 {
+			quick = time.Duration(v) * time.Millisecond
+		}
+	}
+	started := time.Now()
+	t, err := term.Start(opts)
+	if err != nil {
+		var ie *term.InputError
+		if errors.As(err, &ie) || strings.Contains(err.Error(), "dimensions") {
+			return nil, bad(err.Error())
+		}
+		return nil, err
+	}
+	b.Impl = t
+	t.OnEvents = func(events []term.Event) {
+		s.pump.later(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if v := s.sessionOf(b.ID); v != nil {
+				for _, e := range events {
+					s.sessionEventLocked(v.ID, "block_event", object{"block_id": b.ID, "creator_name": terminalCreator,
+						"name": e.Name, "payload": e.Payload})
+				}
+			}
+		})
+	}
+	t.OnExit = func(code int) {
+		keep := !closeOnExit || code != 0 && time.Since(started) <= quick
+		s.pump.later(func() { s.blockExited(b.ID, code, keep) })
+	}
+	t.Run()
+	return b, nil
+}
+
+func lookShell(name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	for _, dir := range []string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"} {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("shell %q not found", name)
+}
+
+func termOf(b *model.Block) *term.Terminal {
+	t, _ := b.Impl.(*term.Terminal)
+	return t
+}
+
+func closeImpl(b *model.Block) {
+	if t := termOf(b); t != nil {
+		t.Close()
+	}
+}
+
+// blockExited: the program has ended. Unless kept, its block goes, and with
+// it any window left empty; a session left with no blocks ends too.
+func (s *Server) blockExited(blockID string, code int, keep bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.sessionOf(blockID)
+	if v == nil || s.closed {
+		return
+	}
+	s.sessionEventLocked(v.ID, "block_event", object{"block_id": blockID, "creator_name": terminalCreator,
+		"name": "child_exited", "payload": object{"exit_code": code}})
+	if keep {
+		return
+	}
+	s.closeBlocksLocked(v, []string{blockID})
+	v.RemoveBlock(blockID)
+	s.afterRemovalLocked(v)
+}
+
+// afterRemovalLocked ends a session with no blocks left, or announces its
+// change.
+func (s *Server) afterRemovalLocked(v *model.Session) {
+	if len(v.Blocks) == 0 {
+		s.destroyLocked(v)
+		return
+	}
+	s.changedLocked(v)
+}
+
+// closeBlocksLocked ends blocks' programs and announces them gone. The model
+// is the caller's to update.
+func (s *Server) closeBlocksLocked(v *model.Session, ids []string) {
+	for _, id := range ids {
+		if b := v.Blocks[id]; b != nil {
+			closeImpl(b)
+		}
+		s.sessionEventLocked(v.ID, "block_closed", object{"block_id": id})
+	}
+}
+
+func (s *Server) sessionOf(blockID string) *model.Session {
+	for _, v := range s.sessions {
+		if v.Blocks[blockID] != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+func termErrorCode(err error) (string, string) {
+	var ie *term.InputError
+	switch {
+	case errors.As(err, &ie):
+		return "bad_request", err.Error()
+	case errors.Is(err, term.ErrClosed):
+		return "not_found", err.Error()
+	}
+	return "internal", err.Error()
+}
+
+// terminalMethod runs a com.superlogical.terminal method on a block.
+func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, method string, args object) (any, error) {
+	t := termOf(b)
+	if t == nil {
+		return nil, &apiError{"method_not_found", "block has no terminal methods"}
+	}
+	switch method {
+	case "resize":
+		cols, rows := intArg(args, "columns"), intArg(args, "rows")
+		if cols == 0 && rows == 0 { // the metadata spelling
+			cols, rows = intArg(args, "cols"), intArg(args, "rows")
+		}
+		prev := t.Owner()
+		if _, err := t.Resize(c.id, cols, rows, intArg(args, "cell_width_px"), intArg(args, "cell_height_px")); err != nil {
+			if errors.Is(err, term.ErrClosed) {
+				return nil, err
+			}
+			return nil, bad(err.Error())
+		}
+		if prev != c.id {
+			s.ownerChangedLocked(v, b, c.id)
+		}
+		return t.Size(), nil
+	case "size":
+		return t.Size(), nil
+	case "write":
+		data, _ := args["data"].(string)
+		return object{"bytes_written": len(data)}, t.Write([]byte(data))
+	case "title":
+		out := object{"title": t.Title()}
+		if p := t.Foreground(); p > 0 {
+			out["owner"] = object{"pid": p, "name": procName(p)}
+		}
+		return out, nil
+	case "pwd":
+		pwd := t.Pwd()
+		if pwd == "" {
+			return object{}, nil
+		}
+		if !strings.Contains(pwd, "://") {
+			host, _ := os.Hostname()
+			pwd = (&url.URL{Scheme: "file", Host: host, Path: pwd}).String()
+		}
+		return object{"pwd": pwd}, nil
+	case "process":
+		return processInfo(t), nil
+	case "format":
+		trim, _ := args["trim"].(bool)
+		unwrap, _ := args["unwrap"].(bool)
+		content, err := t.Format(str(args, "format"), trim, unwrap)
+		if err != nil {
+			return nil, err
+		}
+		return object{"content": content}, nil
+	case "set_theme":
+		return object{}, t.SetTheme(args)
+	case "program_status":
+		return object{"records": []any{}}, nil
+	case "clear":
+		return object{}, t.Inject([]byte("\x1b[H\x1b[2J\x1b[3J"))
+	case "reset":
+		return object{}, t.Inject([]byte("\x1bc"))
+	}
+	return nil, &apiError{"method_not_found", "terminal method not implemented: " + method}
+}
+
+func (s *Server) ownerChangedLocked(v *model.Session, b *model.Block, owner string) {
+	b.Owner = owner
+	s.sessionEventLocked(v.ID, "block_owner_changed", object{"block_id": b.ID, "owner": owner})
+}
+
+func intArg(o object, k string) int {
+	f, _ := o[k].(float64)
+	return int(f)
+}
+
+// processInfo describes the PTY's foreground process (Linux /proc; elsewhere
+// just pids).
+func processInfo(t *term.Terminal) object {
+	describe := func(pid int) object {
+		o := object{"pid": pid}
+		if name := procName(pid); name != "" {
+			o["name"] = name
+		}
+		if cwd, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd"); err == nil {
+			o["cwd"] = cwd
+		}
+		if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); err == nil && len(raw) > 0 {
+			argv := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+			o["argv0"] = argv[0]
+			o["argv"] = argv
+		}
+		if exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe"); err == nil {
+			o["path"] = exe
+		}
+		return o
+	}
+	out := object{"ancestors": []any{}}
+	fg := t.Foreground()
+	if fg <= 0 {
+		fg = t.Pid()
+	}
+	if fg > 0 {
+		out["foreground"] = describe(fg)
+		// The chain up to the block's own program.
+		root := t.Pid()
+		var ancestors []any
+		for p := parentPid(fg); p > 1 && len(ancestors) < 32; p = parentPid(p) {
+			ancestors = append(ancestors, describe(p))
+			if p == root {
+				break
+			}
+		}
+		if fg != root && ancestors != nil {
+			out["ancestors"] = ancestors
+		}
+	}
+	if code, ok := t.Exited(); ok {
+		out["last_exit"] = object{"exit_code": code}
+	}
+	return out
+}
+
+func procName(pid int) string {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func parentPid(pid int) int {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	// pid (comm) state ppid …; comm may hold spaces and parens.
+	str := string(raw)
+	i := strings.LastIndexByte(str, ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(str[i+1:])
+	if len(f) < 2 {
+		return 0
+	}
+	p, _ := strconv.Atoi(f[1])
+	return p
+}

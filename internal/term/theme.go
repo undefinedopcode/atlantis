@@ -1,0 +1,122 @@
+package term
+
+import (
+	"encoding/hex"
+	"strconv"
+	"strings"
+
+	ghostty "go.mitchellh.com/libghostty"
+)
+
+// Theme is a block's colours, as a client set them: "#rrggbb" strings, and
+// palette entries "<index>=#rrggbb". Programs that ask (OSC 4/10/11/12, the
+// colour-scheme report) are answered from it, and streams carry it as theme
+// metadata.
+type Theme struct {
+	Foreground string
+	Background string
+	Cursor     string
+	Palette    []string
+	Scheme     string // "light" or "dark"; from the background if not given
+}
+
+func parseColor(name, v string) (*ghostty.ColorRGB, string, error) {
+	if v == "" || v == "default" {
+		return nil, "", nil
+	}
+	rgb, err := hex.DecodeString(strings.TrimPrefix(v, "#"))
+	if err != nil || len(rgb) != 3 {
+		return nil, "", inputErr("%s colour %q must be #rrggbb", name, v)
+	}
+	return &ghostty.ColorRGB{R: rgb[0], G: rgb[1], B: rgb[2]}, "#" + hex.EncodeToString(rgb), nil
+}
+
+// SetTheme replaces the theme (omitted colours go back to the defaults):
+// {foreground?, background?, cursor?, palette?:["i=#rrggbb"], scheme?}.
+func (t *Terminal) SetTheme(a map[string]any) error {
+	var th Theme
+	fg, fgs, err := parseColor("foreground", str(a, "foreground"))
+	if err != nil {
+		return err
+	}
+	bg, bgs, err := parseColor("background", str(a, "background"))
+	if err != nil {
+		return err
+	}
+	cur, curs, err := parseColor("cursor", str(a, "cursor"))
+	if err != nil {
+		return err
+	}
+	th.Foreground, th.Background, th.Cursor = fgs, bgs, curs
+	palette := ghostty.DefaultPalette()
+	if raw, ok := a["palette"]; ok && raw != nil {
+		entries, ok := raw.([]any)
+		if !ok {
+			return inputErr("palette must be an array")
+		}
+		for _, e := range entries {
+			s, _ := e.(string)
+			idx, col, found := strings.Cut(s, "=")
+			i, err := strconv.Atoi(idx)
+			if !found || err != nil || i < 0 || i > 255 {
+				return inputErr("palette entries must be <0-255>=#rrggbb")
+			}
+			c, cs, err := parseColor("palette", col)
+			if err != nil || c == nil {
+				return inputErr("palette entries must be <0-255>=#rrggbb")
+			}
+			palette[i] = *c
+			th.Palette = append(th.Palette, strconv.Itoa(i)+"="+cs)
+		}
+	}
+	switch th.Scheme = str(a, "scheme"); th.Scheme {
+	case "light", "dark":
+	case "":
+		th.Scheme = "dark"
+		if bg != nil && 0.299*float64(bg.R)+0.587*float64(bg.G)+0.114*float64(bg.B) >= 128 {
+			th.Scheme = "light"
+		}
+	default:
+		return inputErr("scheme must be light or dark")
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ErrClosed
+	}
+	for _, err := range []error{t.vt.SetColorForeground(fg), t.vt.SetColorBackground(bg), t.vt.SetColorCursor(cur),
+		t.vt.SetColorPalette(&palette)} {
+		if err != nil {
+			return err
+		}
+	}
+	t.theme = &th
+	for s := range t.streams {
+		s.append(t.themeMarker(s.Nonce))
+	}
+	return nil
+}
+
+func (t *Terminal) themeMarker(nonce uint64) []byte {
+	th := t.theme
+	or := func(v string) string {
+		if v == "" {
+			return "default"
+		}
+		return v
+	}
+	palette := th.Palette
+	if palette == nil {
+		palette = []string{}
+	}
+	return marker(nonce, map[string]any{"type": "theme", "foreground": or(th.Foreground), "background": or(th.Background),
+		"cursor": or(th.Cursor), "palette": palette})
+}
+
+func (t *Terminal) colorScheme() (ghostty.ColorScheme, bool) {
+	if t.theme != nil && t.theme.Scheme == "light" {
+		return ghostty.ColorSchemeLight, true
+	}
+	return ghostty.ColorSchemeDark, true
+}

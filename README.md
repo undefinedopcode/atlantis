@@ -1,16 +1,42 @@
 # atlantis
 
-A [Rex](https://superlogical.com) terminal-multiplexer server in Go, the server
-side of [PuddleJumper](https://github.com/undefinedopcode/puddlejumper).
-
-It follows the Rex client protocol as the public docs, rexia and tuxosaurus
+A [Rex](https://superlogical.com) terminal-multiplexer server in Go, the
+server side of [PuddleJumper](https://github.com/undefinedopcode/puddlejumper).
+It follows the Rex protocol as Superlogical's docs, rexia and tuxosaurus
 show it, so it can be checked against Rex itself.
+
+## Build
+
+```sh
+scripts/build.sh          # bin/atlantis
+eval "$(scripts/build.sh env)"; go test -race ./...
+```
+
+Terminals are kept in libghostty-vt (the snapshots clients start from), built
+from a pinned Ghostty revision with Zig 0.16.0 into `.build/` and linked
+statically. Zig is needed only the first time.
+
+## Run
+
+```sh
+bin/atlantis                        # 127.0.0.1:51433 and a Unix socket
+bin/atlantis --listen 127.0.0.1:51499 --socket ""
+```
+
+See [docs/protocol.md](docs/protocol.md) for what it implements and
+[docs/identity.md](docs/identity.md) for who may connect.
+
+## Layout
+
+- `internal/model`: sessions, windows, tiled and floating layers, layout
+  trees, views, and the layout and navigation operations. No I/O.
+- `internal/term`: a program on a PTY feeding a Ghostty terminal; streams
+  that start from a snapshot and resume; input encoding; themes.
+- `internal/server`: the control and data channels, dispatch and events.
+- `internal/identity`: who is calling.
 
 ## Status
 
-- `internal/model`: sessions, windows, tiled and floating layers, layout trees,
-  views, and the server-side operations (splits, layers, moves, swaps, zoom,
-  focus and directional/next/previous navigation). Tested.
-- Next: the control channel (`/api/control`, `rex.control.v1`), PTY blocks,
-  the terminal data stream (`rex.data.terminal.v1`) with Ghostty snapshots
-  via libghostty-vt, and identity (Unix peer credentials, Tailscale).
+PuddleJumper's live client test passes against it (204 checks). Not yet:
+Tailscale, program status (OSC 7501), byte streams (upload/download),
+keymaps and actions, persistence across restarts.
