@@ -1,6 +1,6 @@
 // Command atlantis is a Rex server.
 //
-//	atlantis [--listen 127.0.0.1:51433] [--socket PATH] [--allow-anonymous]
+//	atlantis [serve] [--listen 127.0.0.1:51433] [--socket PATH] [--allow-anonymous]
 //	         [--shell PATH] [--state-dir DIR]
 //	         [--tailscale [--tailscale-hostname NAME] [--tailscale-members]]
 //
@@ -8,6 +8,12 @@
 // the Unix socket), stays enabled across restarts until disabled. The first
 // time it needs a login: the URL is logged and is in server.status; or set
 // TS_AUTHKEY to enrol without one.
+//
+//	atlantis dial-stdio [-S unix://SOCKET] [--autostart=false]
+//	atlantis [-S unix://SOCKET] __internal dial-stdio     (Rex's spelling)
+//
+// relays stdin/stdout to the server's socket, for clients that reach the
+// host over ssh (see dialstdio.go).
 package main
 
 import (
@@ -31,6 +37,26 @@ import (
 )
 
 func main() {
+	args := os.Args[1:]
+	// Rex's form: rex [-S unix://SOCKET] __internal dial-stdio.
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "__internal" && args[i+1] == "dial-stdio" {
+			os.Exit(dialStdio(append(append([]string{}, args[:i]...), args[i+2:]...)))
+		}
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "dial-stdio":
+			os.Exit(dialStdio(args[1:]))
+		case "serve":
+			args = args[1:]
+		}
+	}
+	serve(args)
+}
+
+func serve(args []string) {
+	flag := flag.NewFlagSet("atlantis", flag.ExitOnError)
 	listen := flag.String("listen", "127.0.0.1:51433", "TCP address for anonymous callers (empty: none)")
 	socket := flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
@@ -40,7 +66,7 @@ func main() {
 	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
 	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
 	version := flag.Bool("version", false, "print the version")
-	flag.Parse()
+	flag.Parse(args)
 	if *version {
 		fmt.Println("atlantis", server.Version)
 		return

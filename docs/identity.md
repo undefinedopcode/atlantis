@@ -7,6 +7,7 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 |---|---|---|
 | Unix socket (`--socket`, default `$XDG_RUNTIME_DIR/atlantis/control.sock`, mode 0600) | `unix`, by peer uid | the peer's uid must be the server's |
 | TCP (`--listen`, default `127.0.0.1:51433`) | `anonymous` | loopback only, unless `--allow-anonymous` |
+| ssh, through `dial-stdio` | `unix`, as the ssh login | as the Unix socket: the login must be the server's user |
 | Tailscale (`--tailscale`, or `server.tailscale.enable`) | `tailscale`, by tailnet user (a tagged node is its own) | the account that enrolled the node only; other accounts and tagged nodes get 403, unless `allow_tailnet_members` |
 
 - Everyone anonymous is one principal. A Tailscale identity covers all of
@@ -17,6 +18,26 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 - Requests carrying an `Origin` header (browsers) are refused with 403.
 - Only a Unix-socket caller may change Tailscale settings
   (`server.tailscale.*`); anyone else gets `forbidden`.
+
+## ssh
+
+Rex clients reach a host over `ssh://[USER@]HOST[:PORT][/SOCKET]` by
+running, there,
+
+    sh -c 'PATH="$HOME/.local/bin:$PATH"; exec rex [-S unix://SOCKET] __internal dial-stdio'
+
+and speaking the protocol over ssh's stdio. atlantis answers to that
+spelling, so linking it as `~/.local/bin/rex` on the host is enough:
+
+    ln -s /path/to/atlantis ~/.local/bin/rex
+
+`atlantis dial-stdio [-S unix://SOCKET]` is the same thing by its own name.
+It relays stdin and stdout to the server's Unix socket (the default socket
+when no `-S` is given); the caller is then a `unix` principal with the ssh
+login's uid. If nothing is listening on the default socket, it starts a
+server first (`serve --socket … --listen ""`, detached, logging to
+`<state>/server.log`), unless `--autostart=false`. It never starts one for
+an explicit `-S`.
 
 ## Tailscale
 
