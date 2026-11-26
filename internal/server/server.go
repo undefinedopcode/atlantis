@@ -443,6 +443,15 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// Refused before anything runs, as Rex refuses it (validate.go).
+		if err := validateRequest(req.Method, args); err != nil {
+			s.mu.Lock()
+			if !s.closed && c.conn == conn {
+				s.respondLocked(c, conn, id, req.Method, c.seq, nil, err)
+			}
+			s.mu.Unlock()
+			continue
+		}
 		if asyncMethods[req.Method] {
 			s.serveAsync(ctx, c, conn, lane, id, req.Method, args)
 			continue

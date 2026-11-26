@@ -1414,9 +1414,7 @@
     "type": "object",
     "properties": {
      "client_id": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
+      "type": "string"
      },
      "action": {
       "type": "string"
@@ -1760,8 +1758,7 @@
    },
    "description": "Return the control and block API catalog.",
    "input_schema": {
-    "type": "object",
-    "additionalProperties": false
+    "type": "object"
    }
   },
   {
@@ -2331,6 +2328,9 @@
       "items": {
        "type": "string"
       }
+     },
+     "control_url": {
+      "type": "string"
      }
     },
     "required": [
@@ -5548,11 +5548,14 @@
      },
      "block_ids": {
       "type": [
-       "array",
-       "null"
+       "null",
+       "array"
       ],
       "items": {
-       "type": "string"
+       "type": [
+        "string",
+        "null"
+       ]
       }
      }
     },
@@ -5607,28 +5610,40 @@
       ]
      },
      "bounds": {
-      "type": "object",
-      "properties": {
-       "x": {
-        "type": "number"
+      "anyOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
        },
-       "y": {
-        "type": "number"
-       },
-       "w": {
-        "type": "number"
-       },
-       "h": {
-        "type": "number"
+       {
+        "type": "object",
+        "properties": {
+         "x": {
+          "type": "number"
+         },
+         "y": {
+          "type": "number"
+         },
+         "w": {
+          "type": "number"
+         },
+         "h": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "x",
+         "y",
+         "w",
+         "h"
+        ],
+        "additionalProperties": false
        }
-      },
-      "required": [
-       "x",
-       "y",
-       "w",
-       "h"
-      ],
-      "additionalProperties": false
+      ]
      }
     },
     "required": [
@@ -5718,6 +5733,9 @@
        "up",
        "down"
       ]
+     },
+     "wrap": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -6265,7 +6283,10 @@
       "type": "string"
      },
      "before_session_id": {
-      "type": "string"
+      "type": [
+       "null",
+       "string"
+      ]
      }
     },
     "required": [
@@ -6471,28 +6492,40 @@
       ]
      },
      "bounds": {
-      "type": "object",
-      "properties": {
-       "x": {
-        "type": "number"
+      "anyOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
        },
-       "y": {
-        "type": "number"
-       },
-       "w": {
-        "type": "number"
-       },
-       "h": {
-        "type": "number"
+       {
+        "type": "object",
+        "properties": {
+         "x": {
+          "type": "number"
+         },
+         "y": {
+          "type": "number"
+         },
+         "w": {
+          "type": "number"
+         },
+         "h": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "x",
+         "y",
+         "w",
+         "h"
+        ],
+        "additionalProperties": false
        }
-      },
-      "required": [
-       "x",
-       "y",
-       "w",
-       "h"
-      ],
-      "additionalProperties": false
+      ]
      },
      "layout": {
       "type": [
@@ -6557,7 +6590,7 @@
      "session_id": {
       "type": "string"
      },
-     "anchor_block_id": {
+     "anchor_id": {
       "type": [
        "string",
        "null"
@@ -6734,9 +6767,15 @@
       "type": "string"
      },
      "block_ids": {
-      "type": "array",
+      "type": [
+       "null",
+       "array"
+      ],
       "items": {
-       "type": "string"
+       "type": [
+        "string",
+        "null"
+       ]
       }
      },
      "mode": {
@@ -6816,28 +6855,40 @@
       ]
      },
      "bounds": {
-      "type": "object",
-      "properties": {
-       "x": {
-        "type": "number"
+      "anyOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
        },
-       "y": {
-        "type": "number"
-       },
-       "w": {
-        "type": "number"
-       },
-       "h": {
-        "type": "number"
+       {
+        "type": "object",
+        "properties": {
+         "x": {
+          "type": "number"
+         },
+         "y": {
+          "type": "number"
+         },
+         "w": {
+          "type": "number"
+         },
+         "h": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "x",
+         "y",
+         "w",
+         "h"
+        ],
+        "additionalProperties": false
        }
-      },
-      "required": [
-       "x",
-       "y",
-       "w",
-       "h"
-      ],
-      "additionalProperties": false
+      ]
      }
     },
     "required": [
@@ -7008,7 +7059,10 @@
       "type": "string"
      },
      "layer_id": {
-      "type": "string"
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "state": {
       "type": "string"
@@ -8198,6 +8252,9 @@
        },
        "ref": {
         "type": "string"
+       },
+       "if_none_match": {
+        "type": "string"
        }
       },
       "required": [
@@ -8969,7 +9026,11 @@
         ]
        }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+       "columns",
+       "rows"
+      ]
      },
      "output_schema": {
       "type": "object",

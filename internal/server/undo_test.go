@@ -49,7 +49,7 @@ func TestUndoClose(t *testing.T) {
 	b, splitID := split["block_ids"].([]any)[0].(string), split["split_ids"].([]any)[0].(string)
 
 	// Something on b's screen, to see it survive.
-	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": b})["ticket"].(string)
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": b, "data_ref_id": "terminal"})["ticket"].(string)
 	st, _ := openData(t, url, ticketHello(t, tk))
 	typeText(r, sid, b, "KEEP_ME\r")
 	st.until(t, "KEEP_ME")
@@ -78,7 +78,7 @@ func TestUndoClose(t *testing.T) {
 	if sp := splitOf(w, splitID); sp == nil || sp["after"].(map[string]any)["block_id"] != b || w["focused_block_id"] != b {
 		t.Fatalf("view after the undo: %v", w)
 	}
-	tk = r.must("data.connect", map[string]any{"session_id": sid, "block_id": b})["ticket"].(string)
+	tk = r.must("data.connect", map[string]any{"session_id": sid, "block_id": b, "data_ref_id": "terminal"})["ticket"].(string)
 	st, _ = openData(t, url, ticketHello(t, tk))
 	st.until(t, "KEEP_ME")
 	if _, e := r.call("client.undo_close", map[string]any{}); e["code"] != "not_found" {
@@ -132,7 +132,7 @@ func TestUndoExpires(t *testing.T) {
 	sid := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": catShell}}})["session_id"].(string)
 	r.must("session.attach", map[string]any{"session_id": sid})
 	a := windowsOf(r, sid)[0]["focused_block_id"].(string)
-	b := r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": a, "side": "after",
+	b := r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": a, "direction": "horizontal", "side": "after",
 		"layout": catShell})["block_ids"].([]any)[0].(string)
 	start := time.Now()
 	r.must("block.close", map[string]any{"session_id": sid, "block_id": b, "undoable": true})
@@ -197,7 +197,7 @@ func TestFocusHistory(t *testing.T) {
 	r.must("session.attach", map[string]any{"session_id": sid})
 	a := windowsOf(r, sid)[0]["focused_block_id"].(string)
 	newPane := func(anchor string) string {
-		return r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": anchor, "side": "after",
+		return r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": anchor, "direction": "horizontal", "side": "after",
 			"focus": true, "layout": catShell})["block_ids"].([]any)[0].(string)
 	}
 	b := newPane(a)
@@ -276,7 +276,7 @@ func TestTransferWindow(t *testing.T) {
 	block := moving["focused_block_id"].(string)
 	there := windowsOf(r, to)[0]["window_id"]
 
-	tk := r.must("data.connect", map[string]any{"session_id": from, "block_id": block})["ticket"].(string)
+	tk := r.must("data.connect", map[string]any{"session_id": from, "block_id": block, "data_ref_id": "terminal"})["ticket"].(string)
 	st, _ := openData(t, url, ticketHello(t, tk))
 	typeText(r, from, block, "STILL_HERE\r")
 	st.until(t, "STILL_HERE")
@@ -305,7 +305,7 @@ func TestTransferWindow(t *testing.T) {
 	if len(ws) != 2 || ws[0].(map[string]any)["window_id"] != moving["window_id"] || view["active_window_id"] != moving["window_id"] {
 		t.Fatalf("arrived: %v", view)
 	}
-	tk = r.must("data.connect", map[string]any{"session_id": to, "block_id": block})["ticket"].(string)
+	tk = r.must("data.connect", map[string]any{"session_id": to, "block_id": block, "data_ref_id": "terminal"})["ticket"].(string)
 	st, _ = openData(t, url, ticketHello(t, tk))
 	st.until(t, "STILL_HERE")
 }

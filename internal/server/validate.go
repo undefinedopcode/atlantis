@@ -1,0 +1,326 @@
+package server
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// Checking requests against the catalogue's input schemas, as Rex does.
+//
+// Rex refuses a request that leaves out a required top-level field
+// ("validating input: validating root: required: missing properties:
+// [...]"), or whose
+// fields have the wrong type, an unknown enum value, or a number out of
+// range (decoding them into typed fields). It ignores fields it doesn't
+// know, and a null is as good as leaving the field out. atlantis does the
+// same, so a client that works here works there: before, atlantis took
+// requests Rex refuses (a split with no side, say) and the client's bug
+// only showed against Rex.
+
+var (
+	schemasOnce  sync.Once
+	inputSchemas map[string]any // control method -> input_schema
+	blockSchemas map[string]any // block method ("com.superlogical.terminal.resize") -> args_schema
+)
+
+func loadSchemas() {
+	inputSchemas = map[string]any{}
+	blockSchemas = map[string]any{}
+	cat := help()
+	methods, _ := cat["methods"].([]any)
+	for _, m := range methods {
+		mo, _ := m.(map[string]any)
+		name, _ := mo["name"].(string)
+		if s, ok := mo["input_schema"]; ok && name != "" {
+			inputSchemas[name] = s
+		}
+	}
+	types, _ := cat["block_types"].([]any)
+	for _, t := range types {
+		to, _ := t.(map[string]any)
+		ms, _ := to["methods"].([]any)
+		for _, m := range ms {
+			mo, _ := m.(map[string]any)
+			inv, _ := mo["invoke"].(map[string]any)
+			name, _ := inv["method"].(string)
+			if s, ok := mo["args_schema"]; ok && name != "" {
+				blockSchemas[name] = s
+			}
+		}
+	}
+}
+
+// validateRequest checks a request's payload against its method's schema.
+// A method the catalogue doesn't describe isn't checked.
+func validateRequest(method string, a object) error {
+	schemasOnce.Do(loadSchemas)
+	if s, ok := inputSchemas[method]; ok {
+		if err := checkValue(s, map[string]any(a), "root"); err != nil {
+			return err
+		}
+		return checkRules(method, a)
+	}
+	if s, ok := blockSchemas[method]; ok {
+		// A block method: the block, and its arguments.
+		var missing []string
+		for _, k := range []string{"session_id", "block_id"} {
+			if _, ok := a[k]; !ok {
+				missing = append(missing, k)
+			}
+		}
+		if len(missing) > 0 {
+			return requiredError("root", missing)
+		}
+		for _, k := range []string{"session_id", "block_id"} {
+			if err := checkValue(map[string]any{"type": "string"}, a[k], "root."+k); err != nil {
+				return err
+			}
+		}
+		args, present := a["args"]
+		if !present || args == nil {
+			args = map[string]any{}
+		}
+		// Rex calls the arguments the root, as its message says.
+		return checkValue(s, args, "root")
+	}
+	return nil
+}
+
+// checkRules: what a schema can't say.
+func checkRules(method string, a object) error {
+	switch method {
+	case "session.new_split":
+		if str(a, "anchor_id") != "" && str(a, "window_id") != "" {
+			return bad("input: validating: anchor_id and window_id are mutually exclusive")
+		}
+	}
+	return nil
+}
+
+func requiredError(path string, missing []string) error {
+	sort.Strings(missing)
+	// Go's %q of the list, as Rex prints it: ["columns" "rows"].
+	return bad(fmt.Sprintf("validating input: validating %s: required: missing properties: %q", path, missing))
+}
+
+func typeError(path, want string, v any) error {
+	return bad(fmt.Sprintf("decoding input: %s: want %s, got %s", strings.TrimPrefix(path, "root."), want, jsonType(v)))
+}
+
+// checkValue checks v against schema s (the subset of JSON Schema the
+// catalogue uses). Unknown properties are allowed, as Rex allows them.
+func checkValue(s any, v any, path string) error {
+	switch sv := s.(type) {
+	case bool:
+		if !sv {
+			return bad(fmt.Sprintf("decoding input: %s is not allowed", strings.TrimPrefix(path, "root.")))
+		}
+		return nil
+	case map[string]any:
+		if v == nil {
+			return nil // as good as absent
+		}
+		if alts, ok := sv["anyOf"].([]any); ok {
+			var first error
+			for _, alt := range alts {
+				err := checkValue(alt, v, path)
+				if err == nil {
+					first = nil
+					break
+				}
+				if first == nil {
+					first = err
+				}
+			}
+			if first != nil {
+				return first
+			}
+		}
+		if t, ok := sv["type"]; ok && !typeMatches(t, v) {
+			return typeError(path, typeName(t), v)
+		}
+		if e, ok := sv["enum"].([]any); ok {
+			found := false
+			for _, x := range e {
+				if x == v {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return bad(fmt.Sprintf("decoding input: %s: %v is not one of %s", strings.TrimPrefix(path, "root."), v, enumList(e)))
+			}
+		}
+		if n, ok := number(v); ok {
+			if min, ok := sv["minimum"].(float64); ok && n < min {
+				return bad(fmt.Sprintf("decoding input: %s: %v is less than %v", strings.TrimPrefix(path, "root."), n, min))
+			}
+			if max, ok := sv["maximum"].(float64); ok && n > max {
+				return bad(fmt.Sprintf("decoding input: %s: %v is more than %v", strings.TrimPrefix(path, "root."), n, max))
+			}
+		}
+		switch x := v.(type) {
+		case map[string]any:
+			// Required fields at the top level only: Rex checks those
+			// against the schema, and nested objects only by decoding
+			// them (a client.key whose key leaves fields out is let be).
+			if req, ok := sv["required"].([]any); ok && path == "root" {
+				var missing []string
+				for _, r := range req {
+					if k, ok := r.(string); ok {
+						if _, present := x[k]; !present {
+							missing = append(missing, k)
+						}
+					}
+				}
+				if len(missing) > 0 {
+					return requiredError(path, missing)
+				}
+			}
+			props, _ := sv["properties"].(map[string]any)
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if ps, ok := props[k]; ok {
+					if err := checkValue(ps, x[k], path+"."+k); err != nil {
+						return err
+					}
+				} else if extra, ok := sv["additionalProperties"].(map[string]any); ok {
+					// A map's values (an environment, say); unknown fields
+					// of a record (additionalProperties false) are let be.
+					if err := checkValue(extra, x[k], path+"."+k); err != nil {
+						return err
+					}
+				}
+			}
+		case []any:
+			if n, ok := sv["minItems"].(float64); ok && float64(len(x)) < n {
+				return bad(fmt.Sprintf("decoding input: %s: wants at least %v items", strings.TrimPrefix(path, "root."), n))
+			}
+			if n, ok := sv["maxItems"].(float64); ok && float64(len(x)) > n {
+				return bad(fmt.Sprintf("decoding input: %s: wants at most %v items", strings.TrimPrefix(path, "root."), n))
+			}
+			if items, ok := sv["items"]; ok {
+				for i, e := range x {
+					if err := checkValue(items, e, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func typeMatches(t any, v any) bool {
+	switch tv := t.(type) {
+	case string:
+		return isType(tv, v)
+	case []any:
+		for _, x := range tv {
+			if s, ok := x.(string); ok && isType(s, v) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func isType(t string, v any) bool {
+	switch t {
+	case "null":
+		return v == nil
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "number":
+		_, ok := number(v)
+		return ok
+	case "integer":
+		n, ok := number(v)
+		return ok && n == math.Trunc(n) && !math.IsInf(n, 0)
+	case "object":
+		_, ok := v.(map[string]any)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	}
+	return true
+}
+
+// number: a JSON number, or a Go integer (from a script's call).
+func number(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	case uint32:
+		return float64(x), true
+	}
+	return 0, false
+}
+
+func typeName(t any) string {
+	switch tv := t.(type) {
+	case string:
+		return tv
+	case []any:
+		var names []string
+		for _, x := range tv {
+			if s, ok := x.(string); ok && s != "null" {
+				names = append(names, s)
+			}
+		}
+		return strings.Join(names, " or ")
+	}
+	return "a value"
+}
+
+func jsonType(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "boolean"
+	case string:
+		return "string"
+	case float64, float32, int, int64, int32, uint64, uint32:
+		if n, _ := number(x); n == math.Trunc(n) {
+			return "integer"
+		}
+		return "number"
+	case map[string]any:
+		return "object"
+	case []any:
+		return "array"
+	}
+	return fmt.Sprintf("%T", v)
+}
+
+func enumList(e []any) string {
+	parts := make([]string, len(e))
+	for i, x := range e {
+		parts[i] = fmt.Sprint(x)
+	}
+	return strings.Join(parts, ", ")
+}

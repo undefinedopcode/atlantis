@@ -434,7 +434,7 @@ func TestLayoutAndNavigation(t *testing.T) {
 	win := view["windows"].([]any)[0].(map[string]any)
 	wid, a := win["window_id"].(string), win["focused_block_id"].(string)
 
-	split := r.must("session.new_split", map[string]any{"session_id": sid, "window_id": wid, "anchor_block_id": a,
+	split := r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": a,
 		"direction": "horizontal", "side": "after", "focus": true, "layout": shell})
 	b := split["block_ids"].([]any)[0].(string)
 	rev := split["revision"].(float64)
@@ -498,7 +498,7 @@ func TestLayoutAndNavigation(t *testing.T) {
 	// block.close names the block it closed, as Rex's reply does; the
 	// Rex app fails to read a reply without it.
 	extra := r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": a, "direction": "vertical",
-		"layout": shell})["block_ids"].([]any)[0].(string)
+		"side": "after", "layout": shell})["block_ids"].([]any)[0].(string)
 	if cl := r.must("block.close", map[string]any{"session_id": sid, "block_id": extra}); cl["block_id"] != extra ||
 		cl["revision"] == nil {
 		t.Fatalf("block.close reply: %v", cl)
@@ -566,7 +566,7 @@ func TestTailscaleAdminIsLocalOnly(t *testing.T) {
 
 	// Over TCP (anonymous): refused.
 	r := connect(t, url, nil)
-	if _, e := r.call("server.tailscale.enable", map[string]any{"hostname": "x"}); e["code"] != "forbidden" {
+	if _, e := r.call("server.tailscale.enable", map[string]any{"hostname": "x", "allow_tailnet_members": false}); e["code"] != "forbidden" {
 		t.Fatalf("anonymous enable: %v", e)
 	}
 	if st := r.must("server.status", map[string]any{}); st["tailscale"].(map[string]any)["state"] != "running" {
@@ -599,7 +599,7 @@ func TestTailscaleAdminIsLocalOnly(t *testing.T) {
 	if who := u.must("server.whoami", map[string]any{}); who["principal"].(map[string]any)["kind"] != "peer" {
 		t.Fatalf("whoami %v", who)
 	}
-	if _, e := u.call("server.tailscale.enable", map[string]any{"hostname": "bad name"}); e["code"] != "bad_request" {
+	if _, e := u.call("server.tailscale.enable", map[string]any{"hostname": "bad name", "allow_tailnet_members": false}); e["code"] != "bad_request" {
 		t.Fatalf("bad hostname: %v", e)
 	}
 	u.must("server.tailscale.enable", map[string]any{"hostname": "harbour", "allow_tailnet_members": true})
@@ -664,7 +664,7 @@ func TestByteStreams(t *testing.T) {
 	sid := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})["session_id"].(string)
 	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
 	block := view["windows"].([]any)[0].(map[string]any)["focused_block_id"].(string)
-	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": block})["ticket"].(string)
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": block, "data_ref_id": "terminal"})["ticket"].(string)
 	term, _ := openData(t, url, ticketHello(t, tk))
 	method := func(name string, args map[string]any) (map[string]any, map[string]any) {
 		return r.call("com.superlogical.terminal."+name, map[string]any{"session_id": sid, "block_id": block, "args": args})
@@ -765,14 +765,14 @@ func TestByteStreams(t *testing.T) {
 	if changed["not_modified"] != nil || changed["ticket"] == nil || changed["version"] == down["version"] {
 		t.Fatalf("changed file: %v", changed)
 	}
-	if _, e := method("download_begin", map[string]any{"path": filepath.Join(tmp, "nope")}); e["code"] != "not_found" {
+	if _, e := method("download_begin", map[string]any{"path": filepath.Join(tmp, "nope"), "ref": "download:4"}); e["code"] != "not_found" {
 		t.Fatalf("missing file: %v", e)
 	}
-	if _, e := method("download_begin", map[string]any{"path": tmp}); e["code"] != "bad_request" {
+	if _, e := method("download_begin", map[string]any{"path": tmp, "ref": "download:5"}); e["code"] != "bad_request" {
 		t.Fatalf("a directory: %v", e)
 	}
 	// A byte-stream ticket doesn't open a terminal stream.
-	down, _ = method("download_begin", map[string]any{"path": src})
+	down, _ = method("download_begin", map[string]any{"path": src, "ref": "download:6"})
 	if _, reply := openData(t, url, ticketHello(t, down["ticket"].(string))); reply[0] != 0x82 {
 		t.Fatalf("terminal protocol took a download ticket: %x", reply)
 	}
@@ -923,7 +923,8 @@ func TestKeymapAndActions(t *testing.T) {
 	cli := connect(t, url, nil)
 	done := make(chan map[string]any, 1)
 	go func() {
-		p, e := cli.call("client.perform", map[string]any{"action": "client.tab.new", "args": map[string]any{"cwd": "/"}})
+		p, e := cli.call("client.perform", map[string]any{"client_id": ui.welcome["client"].(map[string]any)["id"],
+			"action": "client.tab.new", "args": map[string]any{"cwd": "/"}})
 		if e != nil {
 			p = e
 		}
@@ -945,7 +946,8 @@ func TestKeymapAndActions(t *testing.T) {
 	if p := <-done; p["performed_by"] != ui.welcome["client"].(map[string]any)["id"] || p["result"].(map[string]any)["ok"] != true {
 		t.Fatalf("perform result %v", p)
 	}
-	if _, e := cli.call("client.perform", map[string]any{"action": "client.unknown"}); e["code"] != "not_supported" {
+	if _, e := cli.call("client.perform", map[string]any{"client_id": ui.welcome["client"].(map[string]any)["id"],
+		"action": "client.unknown"}); e["code"] != "not_supported" {
 		t.Fatalf("undeclared action: %v", e)
 	}
 	if _, e := ui.call("client.reply", map[string]any{"call_id": "call:nope", "result": 1}); e["code"] != "not_found" {
@@ -1012,9 +1014,9 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
 	win := view["windows"].([]any)[0].(map[string]any)
 	first := win["focused_block_id"].(string)
-	r.must("session.new_split", map[string]any{"session_id": sid, "window_id": win["window_id"], "block_id": first,
-		"direction": "horizontal", "ratio": 0.3, "layout": shellIn("/")})
-	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": first})["ticket"].(string)
+	r.must("session.new_split", map[string]any{"session_id": sid, "window_id": win["window_id"],
+		"direction": "horizontal", "side": "after", "ratio": 0.3, "layout": shellIn("/")})
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": first, "data_ref_id": "terminal"})["ticket"].(string)
 	st, _ := openData(t, url, ticketHello(t, tk))
 	typeText(r, sid, first, "echo marker 42\r")
 	st.until(t, "marker 42\r\n")
@@ -1054,7 +1056,7 @@ func TestSessionsSurviveARestart(t *testing.T) {
 		t.Fatalf("restored revision %v, not above %v", a, b)
 	}
 	// The old scrollback, a marker, then a new shell in the same directory.
-	tk = r2.must("data.connect", map[string]any{"session_id": sid, "block_id": first})["ticket"].(string)
+	tk = r2.must("data.connect", map[string]any{"session_id": sid, "block_id": first, "data_ref_id": "terminal"})["ticket"].(string)
 	st2, _ := openData(t, url2, ticketHello(t, tk))
 	typeText(r2, sid, first, "pwd\r")
 	st2.until(t, work+"\r\n")
@@ -1423,8 +1425,8 @@ func TestTargets(t *testing.T) {
 		t.Fatalf("window position: %v", got)
 	}
 	// A detached block: completed, and where it is.
-	split := c.must("session.new_split", map[string]any{"session_id": sid, "anchor_block_id": secondBlock,
-		"layout": map[string]any{"block": map[string]any{"flavor": shellFlavor, "label": "Loose",
+	split := c.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": secondBlock,
+		"direction": "horizontal", "side": "after", "layout": map[string]any{"block": map[string]any{"flavor": shellFlavor, "label": "Loose",
 			"options": map[string]any{"command": []any{"sleep", "60"}}}}})
 	loose := split["block_ids"].([]any)[0]
 	c.must("session.detach_block", map[string]any{"session_id": sid, "block_id": loose})

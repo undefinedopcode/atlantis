@@ -39,7 +39,7 @@ func cmdEvents(c *cli, args []string) error {
 		return err
 	}
 	defer conn.Close()
-	scope := object{}
+	scope := object{"event_scope": "session"} // Rex requires it
 	if *all {
 		scope["event_scope"] = "all"
 	}

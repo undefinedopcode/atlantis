@@ -79,7 +79,7 @@ func runOrSplit(c *cli, args []string, defaultSplit string) error {
 			share = 1 - share
 		}
 		r, err = c.call(t.conn, "session.new_split", object{"session_id": t.session.ID,
-			"anchor_block_id": str(t.block, "block_id"), "direction": side.direction, "side": side.side,
+			"anchor_id": str(t.block, "block_id"), "direction": side.direction, "side": side.side,
 			"ratio": share, "layout": object{"block": block}, "focus": *focus})
 	}
 	if err != nil {

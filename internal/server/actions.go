@@ -232,6 +232,10 @@ func (h *actionHost) Call(ctx context.Context, method string, payload object) (a
 	if method == "client.action" && !isBlockAction(str(payload, "action")) {
 		return nil, &codedError{"bad_request", "an action can't run another configured action through rex.call; call its function"}
 	}
+	if err := validateRequest(method, payload); err != nil {
+		code, msg := errorCode(err)
+		return nil, &codedError{code, msg}
+	}
 	var out any
 	var err error
 	if asyncMethods[method] {
