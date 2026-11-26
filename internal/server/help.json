@@ -7453,6 +7453,313 @@
     "additionalProperties": false
    },
    "description": "Toggle zoom for a placed block."
+  },
+  {
+   "name": "target.complete",
+   "invoke": {
+    "method": "target.complete"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "kinds": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "prefix": {
+      "type": "string"
+     },
+     "context": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "session_id": {
+        "type": "string"
+       },
+       "block_id": {
+        "type": "string"
+       },
+       "client_id": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     },
+     "scope": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "session": {
+        "type": "string"
+       },
+       "window": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "kinds",
+     "prefix"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "completions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "value": {
+         "type": "string"
+        },
+        "form": {
+         "type": "string"
+        },
+        "target": {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string"
+          },
+          "session_id": {
+           "type": "string"
+          },
+          "window_id": {
+           "type": "string"
+          },
+          "block_id": {
+           "type": "string"
+          },
+          "client_id": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          },
+          "ordinal": {
+           "type": "integer"
+          },
+          "where": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "kind",
+          "label"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "required": [
+        "value",
+        "form",
+        "target"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "completions"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Complete target queries within the supplied scope: labels, window positions, then short ids (atlantis: an id's first 8 hex digits)."
+  },
+  {
+   "name": "target.resolve",
+   "invoke": {
+    "method": "target.resolve"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "kinds": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "queries": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "context": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "session_id": {
+        "type": "string"
+       },
+       "block_id": {
+        "type": "string"
+       },
+       "client_id": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     },
+     "scope": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "session": {
+        "type": "string"
+       },
+       "window": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "kinds",
+     "queries"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "results": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "query": {
+         "type": "string"
+        },
+        "status": {
+         "type": "string"
+        },
+        "target": {
+         "type": [
+          "null",
+          "object"
+         ],
+         "properties": {
+          "kind": {
+           "type": "string"
+          },
+          "session_id": {
+           "type": "string"
+          },
+          "window_id": {
+           "type": "string"
+          },
+          "block_id": {
+           "type": "string"
+          },
+          "client_id": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          },
+          "ordinal": {
+           "type": "integer"
+          },
+          "where": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "kind",
+          "label"
+         ],
+         "additionalProperties": false
+        },
+        "reason": {
+         "type": "string"
+        },
+        "candidates": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string"
+           },
+           "session_id": {
+            "type": "string"
+           },
+           "window_id": {
+            "type": "string"
+           },
+           "block_id": {
+            "type": "string"
+           },
+           "client_id": {
+            "type": "string"
+           },
+           "label": {
+            "type": "string"
+           },
+           "ordinal": {
+            "type": "integer"
+           },
+           "where": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "kind",
+           "label"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       "required": [
+        "query",
+        "status"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "results"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Resolve labels, ids or positions to sessions, windows, blocks or clients: a whole id, a label (any case), a window's position, then 4-32 hex digits of an id (its end, or in atlantis its start). An empty query is the context's own or the default."
   }
  ],
  "block_types": [

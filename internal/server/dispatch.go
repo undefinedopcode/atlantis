@@ -65,6 +65,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		return object{"clients": s.clientListLocked()}, nil
 	case "client.inspect":
 		return s.inspectClientLocked(a)
+	case "target.resolve", "target.complete":
+		return s.targetRequestLocked(method, a)
 	case "client.keymap":
 		return s.keymapLocked(c, a)
 	case "client.reply":

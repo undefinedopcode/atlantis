@@ -258,6 +258,31 @@ connection, a reconnection) and `client_left {client_id}`, the client as
 whose connection was lost (kept a while, so it can come back); its
 declared actions apart. An unknown id is `not_found`.
 
+`target.resolve {kinds, queries, context?, scope?}` and `target.complete
+{kinds, prefix, context?, scope?}` find sessions, windows, blocks or
+clients (`client` alone) by what people call them, following tuxosaurus's
+rules (its tests are the reference; atlantis's own test has its cases):
+
+- A query matches, best rank only: a whole id (then nothing else), a label
+  in any case, a window's position (1 first), 4 to 32 hex digits of an id
+  without dashes, its end (as Rex shows ids) or its start (atlantis's
+  short ids). One match is `resolved {target}`, more `ambiguous
+  {candidates}`, none `not_found`.
+- An empty query is the default: the context's own client, block, window
+  or session; else per session the focused block of the active window (or
+  of the context block's window); for clients, the apps connected; for
+  sessions, all. Without `session` among the kinds, the context's session
+  narrows the pool.
+- `scope.session` (and `scope.window`, for blocks) narrows the pool and
+  must resolve to one ("" is its default); if not, every query answers
+  what it matched, and nothing completes. A scope with `session` among the
+  kinds, or `scope.window` with windows or clients, is `bad_request`.
+- A target is `{kind, session_id?, window_id?, block_id?, client_id?,
+  label, ordinal? (windows), where? ("window 2", "detached", "of LABEL"
+  across sessions, a client's app)}`. Completions are `{value, form,
+  target}`, per kind: labels, positions, then ids (atlantis: an id's first
+  8 hex digits), each sorted, those starting with `prefix` (any case).
+
 The terminal's `list_dir {path?, prefix?, limit?, files?}` lists a
 directory for completing paths: a relative path is the terminal's
 directory's (its foreground program's), `~` is home; directories only

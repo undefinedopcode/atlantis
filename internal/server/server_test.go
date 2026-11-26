@@ -1328,3 +1328,135 @@ func TestInspectHelpAndListDir(t *testing.T) {
 		}
 	}
 }
+
+// target.resolve and target.complete: tuxosaurus's cases, and atlantis's
+// short ids (the start of an id).
+func TestTargets(t *testing.T) {
+	_, url := start(t)
+	c := connect(t, url, nil)
+	window := func(label string) map[string]any {
+		return map[string]any{"window_label": label, "layout": map[string]any{"block": map[string]any{"flavor": shellFlavor,
+			"options": map[string]any{"command": []any{"sleep", "60"}}}}}
+	}
+	created := c.must("session.create", map[string]any{"label": "resolve-alpha", "initial_windows": []any{window("first"), window("second")}})
+	sid := created["session_id"].(string)
+	c.must("session.attach", map[string]any{"session_id": sid})
+	digits := strings.ReplaceAll(strings.TrimPrefix(sid, "session:"), "-", "")
+	for _, q := range []string{"RESOLVE-ALPHA", sid, digits[len(digits)-6:], digits[:8]} {
+		res := c.must("target.resolve", map[string]any{"kinds": []any{"session"}, "queries": []any{q}})["results"].([]any)[0].(map[string]any)
+		if res["status"] != "resolved" || res["target"].(map[string]any)["session_id"] != sid {
+			t.Fatalf("session query %q: %v", q, res)
+		}
+	}
+	windows := created["initial_windows"].([]any)
+	windowID := windows[0].(map[string]any)["window_id"]
+	firstBlock := windows[0].(map[string]any)["block_ids"].([]any)[0]
+	secondWindow := windows[1].(map[string]any)["window_id"]
+	secondBlock := windows[1].(map[string]any)["block_ids"].([]any)[0]
+	resolve := func(kinds []any, query string, ctx, scope map[string]any) map[string]any {
+		a := map[string]any{"kinds": kinds, "queries": []any{query}}
+		if ctx != nil {
+			a["context"] = ctx
+		}
+		if scope != nil {
+			a["scope"] = scope
+		}
+		return c.must("target.resolve", a)["results"].([]any)[0].(map[string]any)
+	}
+	if got := resolve([]any{"window"}, "1", nil, map[string]any{"session": sid}); got["status"] != "resolved" ||
+		got["target"].(map[string]any)["window_id"] != windowID {
+		t.Fatalf("window position: %v", got)
+	}
+	// A detached block: completed, and where it is.
+	split := c.must("session.new_split", map[string]any{"session_id": sid, "anchor_block_id": secondBlock,
+		"layout": map[string]any{"block": map[string]any{"flavor": shellFlavor, "label": "Loose",
+			"options": map[string]any{"command": []any{"sleep", "60"}}}}})
+	loose := split["block_ids"].([]any)[0]
+	c.must("session.detach_block", map[string]any{"session_id": sid, "block_id": loose})
+	comp := c.must("target.complete", map[string]any{"kinds": []any{"block"}, "prefix": " lo ", "scope": map[string]any{"session": sid}})["completions"].([]any)
+	if len(comp) != 1 {
+		t.Fatalf("detached completion: %v", comp)
+	}
+	if one := comp[0].(map[string]any); one["value"] != "Loose" || one["form"] != "label" ||
+		one["target"].(map[string]any)["block_id"] != loose || one["target"].(map[string]any)["where"] != "detached" {
+		t.Fatalf("detached completion: %v", one)
+	}
+	// Completion forms: labels, positions, then short ids.
+	comp = c.must("target.complete", map[string]any{"kinds": []any{"window"}, "prefix": "", "scope": map[string]any{"session": sid}})["completions"].([]any)
+	var forms []string
+	for _, x := range comp {
+		forms = append(forms, x.(map[string]any)["form"].(string)+"="+x.(map[string]any)["value"].(string))
+	}
+	if len(forms) != 6 || forms[0] != "label=first" || forms[2] != "ordinal=1" || !strings.HasPrefix(forms[4], "id=") || len(forms[4]) != 11 {
+		t.Fatalf("window completions: %v", forms)
+	}
+
+	clientID := c.welcome["client"].(map[string]any)["id"]
+	c.must("client.set_label", map[string]any{"label": "target-client"})
+	if got := resolve([]any{"client"}, "TARGET-CLIENT", nil, nil); got["status"] != "resolved" ||
+		got["target"].(map[string]any)["client_id"] != clientID {
+		t.Fatalf("client by label: %v", got)
+	}
+	for _, kinds := range [][]any{{}, {"bad"}, {"session", "session"}, {"client", "block"}} {
+		if _, e := c.call("target.complete", map[string]any{"kinds": kinds, "prefix": ""}); e["code"] != "bad_request" {
+			t.Fatalf("kinds %v accepted: %v", kinds, e)
+		}
+	}
+	if _, e := c.call("target.resolve", map[string]any{"kinds": []any{"session"}, "queries": []any{}}); e["code"] != "bad_request" {
+		t.Fatalf("no queries: %v", e)
+	}
+	if _, e := c.call("target.resolve", map[string]any{"kinds": []any{"session"}, "queries": []any{"x"},
+		"scope": map[string]any{"session": sid}}); e["code"] != "bad_request" {
+		t.Fatalf("a scope for sessions: %v", e)
+	}
+
+	second := c.must("session.create", map[string]any{"label": "resolve-beta", "initial_windows": []any{window("first")}})
+	secondID := second["session_id"].(string)
+	c.must("session.attach", map[string]any{"session_id": secondID})
+	for _, kind := range []string{"session", "window", "block"} {
+		if got := resolve([]any{kind}, "", nil, nil); got["status"] != "ambiguous" {
+			t.Fatalf("default %s across sessions: %v", kind, got)
+		}
+	}
+	for _, it := range []struct {
+		kinds      []any
+		query      string
+		ctx, scope map[string]any
+		key        string
+		want       any
+	}{
+		{[]any{"session"}, "", map[string]any{"session_id": sid}, nil, "session_id", sid},
+		{[]any{"window"}, "", map[string]any{"session_id": sid, "block_id": firstBlock}, nil, "window_id", windowID},
+		{[]any{"block"}, "", map[string]any{"session_id": sid}, map[string]any{"window": "second"}, "block_id", secondBlock},
+		{[]any{"block", "session", "window"}, "", map[string]any{"session_id": sid, "block_id": firstBlock}, nil, "block_id", firstBlock},
+		{[]any{"window"}, "second", map[string]any{"session_id": sid}, nil, "window_id", secondWindow},
+		{[]any{"client"}, "", map[string]any{"client_id": clientID}, nil, "client_id", clientID},
+	} {
+		got := resolve(it.kinds, it.query, it.ctx, it.scope)
+		if got["status"] != "resolved" || got["target"].(map[string]any)[it.key] != it.want {
+			t.Fatalf("default/scoped %+v: %v", it, got)
+		}
+	}
+	// The test's client is an app, so the default client is it; a command
+	// line would not be.
+	if got := resolve([]any{"window"}, "first", nil, nil); got["status"] != "ambiguous" || len(got["candidates"].([]any)) != 2 {
+		t.Fatalf("a label in two sessions: %v", got)
+	}
+	if got := resolve([]any{"block"}, "", nil, map[string]any{"session": "absent"}); got["status"] != "not_found" {
+		t.Fatalf("a missing session scope: %v", got)
+	}
+	for _, scope := range []map[string]any{{"session": "absent"}, {"window": "first"}} {
+		if got := c.must("target.complete", map[string]any{"kinds": []any{"block"}, "prefix": "", "scope": scope})["completions"].([]any); len(got) != 0 {
+			t.Fatalf("an unresolved scope completed: %v", got)
+		}
+	}
+	// A whole id matches only by id, never a label; a label beats a position.
+	c.must("session.set_window_label", map[string]any{"session_id": sid, "window_id": windowID, "label": secondID})
+	if got := resolve([]any{"window"}, secondID, map[string]any{"session_id": sid}, nil); got["status"] != "not_found" {
+		t.Fatalf("a whole id matched a label: %v", got)
+	}
+	c.must("session.set_window_label", map[string]any{"session_id": sid, "window_id": windowID, "label": "2"})
+	if got := resolve([]any{"window"}, "2", map[string]any{"session_id": sid}, nil); got["target"].(map[string]any)["window_id"] != windowID {
+		t.Fatalf("a position beat a label: %v", got)
+	}
+}
