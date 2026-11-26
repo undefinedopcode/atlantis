@@ -493,6 +493,14 @@ func TestLayoutAndNavigation(t *testing.T) {
 	if len(v["windows"].([]any)) != 1 {
 		t.Fatal("the emptied window went")
 	}
+	// block.close names the block it closed, as Rex's reply does; the
+	// Rex app fails to read a reply without it.
+	extra := r.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": a, "direction": "vertical",
+		"layout": shell})["block_ids"].([]any)[0].(string)
+	if cl := r.must("block.close", map[string]any{"session_id": sid, "block_id": extra}); cl["block_id"] != extra ||
+		cl["revision"] == nil {
+		t.Fatalf("block.close reply: %v", cl)
+	}
 	if _, e := r.call("session.nonsense", map[string]any{"session_id": sid}); e["code"] != "method_not_found" {
 		t.Fatal("unknown method")
 	}

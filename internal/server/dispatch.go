@@ -353,7 +353,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		s.closeBlocksLocked(v, []string{b.ID})
 		v.RemoveBlock(b.ID)
 		s.afterRemovalLocked(v)
-		return object{"revision": v.Revision}, nil
+		return object{"block_id": b.ID, "revision": v.Revision}, nil
 	case "client.key":
 		t := termOf(b)
 		if t == nil {
