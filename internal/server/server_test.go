@@ -1134,7 +1134,7 @@ func TestProgramResumeAcrossARestart(t *testing.T) {
 	if _, err := exec.LookPath("sha256sum"); err != nil {
 		t.Skip("no sha256sum")
 	}
-	state, dir := t.TempDir(), t.TempDir()
+	state, dir := t.TempDir(), realTempDir(t)
 	script := filepath.Join(dir, "resumer")
 	os.WriteFile(script, []byte(`#!/bin/sh
 b() { printf '%s' "$1" | base64 | tr -d '\n'; }
