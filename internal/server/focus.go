@@ -216,10 +216,6 @@ func (s *Server) transferWindowLocked(c *client, v *model.Session, a object) (an
 	}
 	s.sessionEventLocked(to.ID, "window_created", object{"window_id": w.ID, "label": w.Label})
 	toRev := s.changedLocked(to)["revision"]
-	// The session it left: kept if it has blocks (or held closes) still.
-	if len(v.Blocks) == 0 && !s.holdsInLocked(v) {
-		s.destroyLocked(v)
-		return object{"revision": v.Revision + 1, "to_revision": toRev}, nil
-	}
+	// The session it left stays, windowless if that was its last, as in Rex.
 	return object{"revision": s.changedLocked(v)["revision"], "to_revision": toRev}, nil
 }

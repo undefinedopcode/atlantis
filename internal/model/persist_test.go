@@ -73,8 +73,9 @@ func TestRestoreDropsWhatDoesntHoldTogether(t *testing.T) {
 	if len(got) != 2 || len(r.Blocks) != 2 || r.Windows[0].Focused != got[0] || r.Windows[0].ID != w.ID {
 		t.Fatalf("blocks %v / %v, focus %s", got, r.Blocks, r.Windows[0].Focused)
 	}
+	// Nothing left in it: back windowless, as a session lasts until destroyed.
 	saved.Blocks = nil
-	if _, err := saved.Restore(); err == nil {
-		t.Fatal("an empty session restored")
+	if e, err := saved.Restore(); err != nil || len(e.Windows) != 0 || e.Active != "" {
+		t.Fatalf("an empty session: %v %v", e, err)
 	}
 }

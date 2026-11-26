@@ -9,7 +9,8 @@ var catShell = map[string]any{"block": map[string]any{"flavor": shellFlavor, "op
 
 func windowsOf(r *rex, sid string) []map[string]any {
 	var out []map[string]any
-	for _, w := range r.must("session.view", map[string]any{"session_id": sid})["windows"].([]any) {
+	ws, _ := r.must("session.view", map[string]any{"session_id": sid})["windows"].([]any) // left out when none
+	for _, w := range ws {
 		out = append(out, w.(map[string]any))
 	}
 	return out
@@ -112,7 +113,7 @@ func TestUndoClose(t *testing.T) {
 	// Its place gone (the pane beside it closed): back in a new window.
 	r.must("block.close", map[string]any{"session_id": sid, "block_id": b, "undoable": true})
 	r.must("block.close", map[string]any{"session_id": sid, "block_id": a})
-	if v := r.must("session.view", map[string]any{"session_id": sid}); len(v["windows"].([]any)) != 0 {
+	if v := r.must("session.view", map[string]any{"session_id": sid}); v["windows"] != nil {
 		t.Fatalf("a session holding a close stays, emptied: %v", v)
 	}
 	un = r.must("client.undo_close", map[string]any{})

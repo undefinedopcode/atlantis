@@ -105,23 +105,8 @@ func (s *Server) freeLocked(h *held) {
 		}
 		return
 	}
-	// A session kept only for what it held ends with the last of it.
-	if s.session(h.v.ID) == h.v && len(h.v.Blocks) == 0 && !s.holdsInLocked(h.v) {
-		s.destroyLocked(h.v)
-	}
-}
-
-// holdsInLocked: closes in a session are still held, so it lives on even
-// with no blocks of its own left.
-func (s *Server) holdsInLocked(v *model.Session) bool {
-	for _, list := range s.undo {
-		for _, h := range list {
-			if h.v == v && h.kind != heldSession {
-				return true
-			}
-		}
-	}
-	return false
+	// A session emptied by the close stays (as Rex keeps it) when the close
+	// can no longer be undone.
 }
 
 // freeHoldsLocked frees the held closes that match.
@@ -204,10 +189,6 @@ func (s *Server) closeWindowLocked(c *client, v *model.Session, windowID string,
 		return nil, err
 	}
 	s.closeBlocksLocked(v, ids)
-	if len(v.Blocks) == 0 && !s.holdsInLocked(v) {
-		s.destroyLocked(v)
-		return object{"revision": v.Revision + 1}, nil
-	}
 	return s.changedLocked(v), nil
 }
 

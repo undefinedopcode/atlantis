@@ -435,11 +435,14 @@ func TestWindowCommands(t *testing.T) {
 	if got := len(list(ts.jsonOf(t, "window", "ls"), "windows")); got != 2 {
 		t.Fatalf("other's windows: %d", got)
 	}
-	// Closing the last window ends the session.
+	// Closing the last window leaves the session, windowless, as Rex does.
 	t.Setenv("REX_SESSION", "")
 	ts.ok(t, "window", "close", "-s", "work", "zwei")
-	if got := strings.Join(ts.labels(t), ","); got != "other" {
+	if got := strings.Join(ts.labels(t), ","); got != "work,other" {
 		t.Fatalf("sessions after closing the last window: %s", got)
+	}
+	if got := len(list(ts.jsonOf(t, "window", "ls", "-s", "work"), "windows")); got != 0 {
+		t.Fatalf("windows left: %d", got)
 	}
 }
 
@@ -577,7 +580,7 @@ func TestEventsAndWait(t *testing.T) {
 		t.Fatalf("events ended with %d: %s", code, text)
 	}
 	for _, want := range []string{"session_created", "child_exited {\"block_id\":\"" + block + "\",\"exit_code\":7}",
-		"block_closed", "session_destroyed"} {
+		"block_closed"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("events lack %q:\n%s", want, text)
 		}

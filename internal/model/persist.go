@@ -2,7 +2,6 @@ package model
 
 import (
 	"errors"
-	"fmt"
 )
 
 // Saved is a session's structure, for keeping across restarts: its windows,
@@ -157,12 +156,14 @@ func (sv Saved) Restore() (*Session, error) {
 		nw.fixZooms()
 		s.Windows = append(s.Windows, nw)
 	}
-	if len(s.Windows) == 0 {
-		return nil, fmt.Errorf("session %s has nothing left to restore", sv.ID)
-	}
+	// A session with no windows comes back with none: a session lasts until
+	// it is destroyed, emptied or not, as in Rex.
 	s.Active = sv.Active
 	if s.Window(s.Active) == nil {
-		s.Active = s.Windows[0].ID
+		s.Active = ""
+		if len(s.Windows) > 0 {
+			s.Active = s.Windows[0].ID
+		}
 	}
 	return s, nil
 }

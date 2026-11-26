@@ -84,7 +84,10 @@ func (s *Session) View(hostID string, rev int) map[string]any {
 		}
 		windows = append(windows, wo)
 	}
-	v := map[string]any{"session_id": s.ID, "label": s.Label, "revision": s.Revision, "windows": windows}
+	v := map[string]any{"session_id": s.ID, "label": s.Label, "revision": s.Revision}
+	if len(windows) > 0 { // left out for a windowless session, as Rex does
+		v["windows"] = windows
+	}
 	if w := s.ActiveWindow(); w != nil {
 		v["active_window_id"] = w.ID
 		v["focused_window"] = focusedWindow

@@ -186,9 +186,8 @@ func (s *Server) RestoreSessions() (int, error) {
 				v.RemoveBlock(id)
 			}
 		}
-		if len(v.Blocks) == 0 {
-			continue
-		}
+		// Kept with no blocks, as before the restart: a session lasts until
+		// session.destroy.
 		s.sessions = append(s.sessions, v)
 		n++
 	}

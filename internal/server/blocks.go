@@ -151,7 +151,8 @@ func closeImpl(b *model.Block) {
 }
 
 // blockExited: the program has ended. Unless kept, its block goes, and with
-// it any window left empty; a session left with no blocks ends too.
+// it any window left empty. A session left with no blocks stays, as Rex
+// keeps it, until session.destroy.
 func (s *Server) blockExited(blockID string, code int, keep bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -173,13 +174,9 @@ func (s *Server) blockExited(blockID string, code int, keep bool) {
 	s.afterRemovalLocked(v)
 }
 
-// afterRemovalLocked ends a session with no blocks left, or announces its
-// change.
+// afterRemovalLocked announces a session's change. One left with no blocks
+// lives on, windowless, as Rex keeps it: only session.destroy ends a session.
 func (s *Server) afterRemovalLocked(v *model.Session) {
-	if len(v.Blocks) == 0 && !s.holdsInLocked(v) {
-		s.destroyLocked(v)
-		return
-	}
 	s.changedLocked(v)
 }
 

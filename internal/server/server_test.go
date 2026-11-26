@@ -405,7 +405,8 @@ func TestSessionTerminalAndStream(t *testing.T) {
 		t.Logf("process %v", proc)
 	}
 
-	// The shell exits: the stream ends with 4000 and the session goes.
+	// The shell exits: the stream ends with 4000; the session stays,
+	// windowless, as Rex keeps it, until session.destroy.
 	typeText(r, sid, block, "exit\r")
 	r.event("block_closed")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -419,8 +420,15 @@ func TestSessionTerminalAndStream(t *testing.T) {
 			break
 		}
 	}
+	if v := r.must("session.view", map[string]any{"session_id": sid}); v["windows"] != nil && len(v["windows"].([]any)) != 0 {
+		t.Fatalf("emptied session: %v", v)
+	}
+	r.must("session.destroy", map[string]any{"session_id": sid})
 	if ev := r.event("session_destroyed"); ev["session_id"] != sid {
 		t.Fatal("session destroyed")
+	}
+	if _, e := r.call("session.destroy", map[string]any{"session_id": sid}); e["code"] != "session_not_found" {
+		t.Fatalf("destroyed twice: %v", e)
 	}
 }
 
