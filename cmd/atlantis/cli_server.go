@@ -3,9 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/client"
@@ -310,4 +312,221 @@ func cmdVersion(c *cli, args []string) error {
 		fmt.Fprintf(c.out, "server   %s (api %s) at %s\n", str(v, "rex_version"), num(v["api_revision"]), str(v, "endpoint"))
 	}
 	return nil
+}
+
+// flagValue: the value of a server flag (--name V, --name=V, -name V)
+// among args, else def.
+func flagValue(args []string, name, def string) string {
+	for i, a := range args {
+		bare := strings.TrimLeft(a, "-")
+		if bare == name && i+1 < len(args) && strings.HasPrefix(a, "-") {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(bare, name+"="); ok && strings.HasPrefix(a, "-") {
+			return v
+		}
+	}
+	return def
+}
+
+// serveBoolFlags: atlantis serve's flags that take no value.
+var serveBoolFlags = map[string]bool{"allow-anonymous": true, "restore": true, "tailscale": true,
+	"tailscale-members": true, "version": true}
+
+// server start [SERVE-FLAGS...]: a server in the background, unless one
+// is running already (its configuration then stands).
+func cmdServerStart(c *cli, args []string) error {
+	// Its own flags, and the global ones, out; the rest are atlantis serve's.
+	var serveArgs []string
+	asJSON := false
+	maxLog := int64(50 << 20)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		bare := strings.TrimLeft(a, "-")
+		name, value, hasValue := strings.Cut(bare, "=")
+		next := func() (string, error) {
+			if hasValue {
+				return value, nil
+			}
+			if i+1 >= len(args) {
+				return "", usageError{a + " needs a value"}
+			}
+			i++
+			return args[i], nil
+		}
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			return usageError{fmt.Sprintf("server start takes flags (atlantis serve's), not %q", a)}
+		case name == "json":
+			asJSON = !hasValue || value == "true"
+		case name == "log-max-size":
+			v, err := next()
+			if err != nil {
+				return err
+			}
+			if maxLog, err = parseSize(v); err != nil {
+				return usageError{"--log-max-size: " + err.Error()}
+			}
+		case name == "S" || name == "server" || name == "timeout" || name == "C" || name == "client":
+			if _, err := next(); err != nil {
+				return err
+			}
+		case name == "v" || name == "verbose" || name == "autostart":
+		case serveBoolFlags[name] || hasValue:
+			serveArgs = append(serveArgs, a)
+		case name == "h" || name == "help":
+			fmt.Fprintln(c.err, "usage: atlantis server start [--log-max-size SIZE] [--json] [atlantis serve's flags]")
+			serve([]string{"-h"})
+			return nil
+		default: // a serve flag with a value, perhaps ""
+			v, err := next()
+			if err != nil {
+				return err
+			}
+			serveArgs = append(serveArgs, "--"+name, v)
+		}
+	}
+	sock := flagValue(serveArgs, "socket", defaultSocket())
+	stateDir := flagValue(serveArgs, "state-dir", defaultStateDir())
+	if sock == "" {
+		return usageError{"server start needs the Unix socket (to know it started, and to stop it)"}
+	}
+	logPath := filepath.Join(stateDir, "server.log")
+	ep := client.Endpoint{Socket: sock}
+	describe := func(conn *client.Conn, already bool) error {
+		st, _ := c.call(conn, "server.status", nil)
+		if asJSON {
+			return c.printJSON(object{"already_running": already, "pid": st["pid"], "socket": sock, "log": logPath})
+		}
+		if already {
+			fmt.Fprintf(c.out, "already running (pid %s) at %s\n", num(st["pid"]), sock)
+		} else {
+			fmt.Fprintf(c.out, "started (pid %s) at %s; its log: %s\n", num(st["pid"]), sock, logPath)
+		}
+		return nil
+	}
+	if conn, err := client.Dial(c.ctx, ep, client.Options{Timeout: c.timeout}); err == nil {
+		defer conn.Close()
+		return describe(conn, true)
+	}
+	if _, err := startDetached(serveArgs, stateDir, maxLog); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(max(c.timeout, 10*time.Second))
+	for {
+		conn, err := client.Dial(c.ctx, ep, client.Options{Timeout: time.Second})
+		if err == nil {
+			defer conn.Close()
+			return describe(conn, false)
+		}
+		if time.Now().After(deadline) {
+			fmt.Fprintf(c.err, "atlantis server start: no answer at %s; the end of its log (%s):\n", sock, logPath)
+			c.out = c.err
+			showLog(c, logPath, 10, false)
+			return exitError{1}
+		}
+		select {
+		case <-c.ctx.Done():
+			return c.ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// parseSize: 50MiB, 10M, 1G, 4096.
+func parseSize(s string) (int64, error) {
+	units := []struct {
+		suffix string
+		mult   int64
+	}{{"GiB", 1 << 30}, {"MiB", 1 << 20}, {"KiB", 1 << 10}, {"GB", 1e9}, {"MB", 1e6}, {"KB", 1e3},
+		{"G", 1 << 30}, {"M", 1 << 20}, {"K", 1 << 10}, {"B", 1}}
+	mult := int64(1)
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) {
+			s, mult = strings.TrimSuffix(s, u.suffix), u.mult
+			break
+		}
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%q isn't a size", s)
+	}
+	return n * mult, nil
+}
+
+// server logs: the log of a server started in the background.
+func cmdServerLogs(c *cli, args []string) error {
+	fs := c.flags("[-f] [-n N] [--all] [--state-dir DIR]")
+	follow := fs.Bool("follow", false, "keep printing what is added")
+	fs.BoolVar(follow, "f", false, "keep printing what is added")
+	lines := fs.Int("lines", 200, "the last N lines")
+	fs.IntVar(lines, "n", 200, "the last N lines")
+	all := fs.Bool("all", false, "the whole log")
+	stateDir := fs.String("state-dir", defaultStateDir(), "the server's state directory")
+	if words, _, err := parse(fs, args); err != nil {
+		return err
+	} else if len(words) > 0 {
+		return usageError{"server logs takes no arguments"}
+	}
+	path := filepath.Join(*stateDir, "server.log")
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("no log at %s (only a server started in the background, by server start or autostart, logs there)", path)
+	}
+	n := *lines
+	if *all {
+		n = -1
+	}
+	return showLog(c, path, n, *follow)
+}
+
+// showLog prints a file's last n lines (n < 0: all), then, if follow, what
+// is added until interrupted (starting again if it is truncated or
+// replaced, as when a new server moves it aside).
+func showLog(c *cli, path string, n int, follow bool) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	text := string(data)
+	if n >= 0 {
+		all := strings.SplitAfter(text, "\n")
+		if all[len(all)-1] == "" {
+			all = all[:len(all)-1]
+		}
+		if len(all) > n {
+			all = all[len(all)-n:]
+		}
+		text = strings.Join(all, "")
+	}
+	io.WriteString(c.out, text)
+	if !follow {
+		return nil
+	}
+	offset := int64(len(data))
+	fi0, _ := os.Stat(path)
+	for {
+		select {
+		case <-c.ctx.Done():
+			return nil
+		case <-time.After(250 * time.Millisecond):
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if fi.Size() < offset || (fi0 != nil && !os.SameFile(fi, fi0)) {
+			offset, fi0 = 0, fi
+		}
+		if fi.Size() == offset {
+			continue
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		f.Seek(offset, io.SeekStart)
+		m, _ := io.Copy(c.out, f)
+		f.Close()
+		offset += m
+	}
 }

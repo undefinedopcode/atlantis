@@ -94,6 +94,16 @@ A CLIENT is an id, a label or an app's name.
 | `actions` | the server's: its configuration's (`lua`) and the terminal's (`block`), with their keys. `-C CLIENT`: that client's |
 | `keymap [--request FILE\|-]` | the merged keymap, as a client gets it: `KEYS MODE ACTION ARGS SOURCE`, modes, diagnostics. `--request` sends a client's `client.keymap` request (its actions and default bindings), to see exactly what it gets; exit 1 if the configuration has errors |
 
+## Events, waiting, the API
+
+| | |
+|---|---|
+| `events` | what happens on the server, a line each, until interrupted: sessions made, renamed, moved and ended, keymaps and hosts changed, Tailscale. `-s SESSION` adds that session's (its views, blocks, terminals' titles, directories, bells, exits); `--all` every session's, and apps joining, changing and leaving. `--json`: NDJSON, each event as sent. Exit 1 if the server goes |
+| `wait TARGET` | until a block's program ends (`wait`'s status is the program's; 1 if the block closed first), or a window or session goes (0). TARGET is an id (`block:…`, or a unique part), label or position; ambiguous ones are refused. `-s SESSION` narrows it, `--for DURATION` gives up (exit 1), `--json` says how it ended |
+| `api call METHOD [ARGS]` | any control method. ARGS is a JSON object, `@FILE` or `-` (standard input). `-s SESSION` adds `session_id` and attaches first, as session methods need. The answer as JSON (indented on a terminal); an error as `{"error": …}` on standard error, exit 1 |
+| `api list` | every method, terminal methods too, from the server's catalogue (`help.all`); `-q` names only |
+| `api describe METHOD` | a method's description and input and output schemas (`format` finds `com.superlogical.terminal.format`) |
+
 ## The server
 
 | | |
@@ -102,7 +112,9 @@ A CLIENT is an id, a label or an app's name.
 | `server stop` | stops it: programs end, sessions are saved for the next start (unless `--restore=false`) |
 | `server stop --discard` | and saved sessions are removed; with no server running, removes `<--state-dir>/sessions.json` |
 | `server stop --if-idle` | only with no sessions and no other clients (command lines aside); exit 1 otherwise |
-| `server run [flags]` | `atlantis serve` |
+| `server run [flags]` | `atlantis serve`, in the foreground |
+| `server start [flags]` | `atlantis serve [flags]` in the background (its own session, so closing the terminal doesn't stop it), unless one is answering on the socket already (exit 0 either way; its configuration stands). Its log is `<state>/server.log`, moved to `server.log.1` first when over `--log-max-size` (50MiB) |
+| `server logs` | that log: the last `-n` lines (200), `--all`, `-f` to follow |
 | `version` | this program's and the server's |
 
 ## The configuration

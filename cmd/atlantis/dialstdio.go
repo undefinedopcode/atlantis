@@ -81,30 +81,44 @@ func socketPath(endpoint string) (string, error) {
 	return endpoint, nil
 }
 
-// startServer runs atlantis in the background, in a session of its own so
-// the ssh connection's end doesn't take it down, with its log in the state
-// directory.
+// startServer runs atlantis in the background on a socket only, for
+// dial-stdio and the command line's autostart.
 func startServer(sock string) error {
+	_, err := startDetached([]string{"--socket", sock, "--listen", ""}, defaultStateDir(), 0)
+	return err
+}
+
+// startDetached runs "atlantis serve ARGS" in the background, in a session
+// of its own so the terminal (or ssh connection) ending doesn't take it
+// down, with its log in the state directory: server.log, moved aside to
+// server.log.1 first if it is over maxLog bytes (0: no limit).
+func startDetached(args []string, stateDir string, maxLog int64) (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	state := defaultStateDir()
-	if err := os.MkdirAll(state, 0o700); err != nil {
-		return err
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return 0, err
 	}
-	logf, err := os.OpenFile(filepath.Join(state, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logPath := filepath.Join(stateDir, "server.log")
+	if fi, err := os.Stat(logPath); err == nil && maxLog > 0 && fi.Size() > maxLog {
+		os.Rename(logPath, logPath+".1")
+	}
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer logf.Close()
-	cmd := exec.Command(exe, "serve", "--socket", sock, "--listen", "")
+	cmd := exec.Command(exe, append([]string{"serve"}, args...)...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return err
+		return 0, err
 	}
-	return cmd.Process.Release()
+	pid := cmd.Process.Pid
+	// Reaped if it dies while this process still runs (a bad flag, say).
+	go cmd.Wait()
+	return pid, nil
 }
 
 func waitDial(sock string, d time.Duration) (net.Conn, error) {

@@ -198,6 +198,17 @@ nothing). atlantis keeps sessions (`--restore`, on by default), in
   back: a block that ran something else returns as a shell. A crash
   loses at most 5 s of layout changes, and the scrollback.
 
+`help.all` (and `GET /api/help`) is the API catalogue: each method's input
+and output schemas and description, and the terminal's block methods. Its
+schemas come from tuxosaurus (MIT License, Copyright (c) 2026 Wes Grimes),
+filtered to what atlantis implements, with atlantis's own added; a test
+checks that each is implemented.
+
+Clients listening to everything (`event_scope: "all"`) hear
+`client_joined {client}`, `client_changed {client}` (its label, a lost
+connection, a reconnection) and `client_left {client_id}`, the client as
+`client.list` shows it. Command lines aren't announced.
+
 `client.list` entries have `actions` (name, title, category, kind) once
 the client has declared its own in `client.keymap`. A command line's
 client (`kind: "cli"`) is forgotten when its connection ends; others are

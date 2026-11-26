@@ -539,3 +539,178 @@ func TestClientCommands(t *testing.T) {
 		t.Error("inspect of no such client")
 	}
 }
+
+// runAsync runs a command until cancelled; its output once it has ended.
+func (ts *testServer) runAsync(t *testing.T, args ...string) (stop func() (int, string)) {
+	t.Helper()
+	args = append([]string{"-S", ts.sock}, args...)
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errOut bytes.Buffer
+	done := make(chan int)
+	go func() { done <- runCLIWith(ctx, args, findCommand(args), &out, &errOut) }()
+	return func() (int, string) {
+		cancel()
+		code := <-done
+		return code, out.String() + errOut.String()
+	}
+}
+
+func TestEventsAndWait(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	ts := startTestServer(t, "")
+	stop := ts.runAsync(t, "events", "--all")
+	stopJSON := ts.runAsync(t, "events", "--json")
+	time.Sleep(200 * time.Millisecond) // listening
+	created := ts.jsonOf(t, "new", "job", "--", "sh", "-c", "sleep 0.3; exit 7")
+	block := asSlice(asObject(list(created, "initial_windows")[0])["block_ids"])[0].(string)
+	// wait: the program's status.
+	code, out, _ := ts.run(t, "wait", shortID(block), "--json")
+	if code != 7 || !strings.Contains(out, `"exit_code": 7`) {
+		t.Fatalf("wait for a block: %d %s", code, out)
+	}
+	time.Sleep(200 * time.Millisecond)
+	code, text := stop()
+	if code != 0 {
+		t.Fatalf("events ended with %d: %s", code, text)
+	}
+	for _, want := range []string{"session_created", "child_exited {\"block_id\":\"" + block + "\",\"exit_code\":7}",
+		"block_closed", "session_destroyed"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("events lack %q:\n%s", want, text)
+		}
+	}
+	_, ndjson := stopJSON()
+	for _, line := range strings.Split(strings.TrimSpace(ndjson), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) != nil || m["type"] != "event" {
+			t.Fatalf("events --json: %q", line)
+		}
+	}
+	// Without --all, another session's terminal events aren't heard.
+	if strings.Contains(ndjson, "child_exited") {
+		t.Fatalf("events without --all heard a session's events:\n%s", ndjson)
+	}
+
+	// A window: until it closes. A session: until it ends. --for gives up.
+	ts.ok(t, "new", "keep", "--window", "main")
+	ts.ok(t, "window", "new", "-s", "keep", "extra")
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		ts.run(t, "window", "close", "-s", "keep", "extra")
+	}()
+	if code, out, errOut := ts.run(t, "wait", "extra"); code != 0 {
+		t.Fatalf("wait for a window: %d %s %s", code, out, errOut)
+	}
+	if code, _, errOut := ts.run(t, "wait", "keep", "--for", "200ms"); code != 1 || !strings.Contains(errOut, "still there") {
+		t.Fatalf("wait --for: %d %s", code, errOut)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		ts.run(t, "kill", "keep")
+	}()
+	if code, _, _ := ts.run(t, "wait", "keep"); code != 0 {
+		t.Fatalf("wait for a session: %d", code)
+	}
+	if code, _, _ := ts.run(t, "wait", "nothing"); code != 1 {
+		t.Fatal("wait for nothing")
+	}
+}
+
+func TestAPICommands(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	ts := startTestServer(t, "")
+	ts.ok(t, "new", "api")
+	var listed map[string]any
+	if err := json.Unmarshal([]byte(ts.ok(t, "api", "call", "session.list")), &listed); err != nil ||
+		len(list(listed, "sessions")) != 1 {
+		t.Fatalf("api call session.list: %v %v", listed, err)
+	}
+	// -s: the session's id added, and the connection attached.
+	var view map[string]any
+	json.Unmarshal([]byte(ts.ok(t, "api", "call", "-s", "api", "session.view")), &view)
+	if str(view, "label") != "api" {
+		t.Fatalf("api call -s: %v", view)
+	}
+	args := filepath.Join(t.TempDir(), "args.json")
+	os.WriteFile(args, []byte(`{"label": "from file"}`), 0o600)
+	ts.ok(t, "api", "call", "-s", "api", "session.set_label", "@"+args)
+	if got := strings.Join(ts.labels(t), ","); got != "from file" {
+		t.Fatalf("after set_label from a file: %s", got)
+	}
+	if code, _, errOut := ts.run(t, "api", "call", "no.such"); code != 1 || !strings.Contains(errOut, "method_not_found") {
+		t.Fatalf("api call no.such: %d %s", code, errOut)
+	}
+	if code, _, _ := ts.run(t, "api", "call", "session.list", "[1]"); code != 2 {
+		t.Fatal("ARGS not an object")
+	}
+	names := strings.Fields(ts.ok(t, "api", "list", "-q"))
+	for _, want := range []string{"session.create", "server.stop", "help.all", "com.superlogical.terminal.format"} {
+		if !slicesContains(names, want) {
+			t.Fatalf("api list lacks %s", want)
+		}
+	}
+	if out := ts.ok(t, "api", "describe", "format"); !strings.Contains(out, "com.superlogical.terminal.format") ||
+		!strings.Contains(out, "unwrap") {
+		t.Fatalf("api describe format: %s", out)
+	}
+	if out := ts.ok(t, "api", "describe", "server.stop"); !strings.Contains(out, "discard") || !strings.Contains(out, "Local callers only") {
+		t.Fatalf("api describe server.stop: %s", out)
+	}
+	if code, _, errOut := ts.run(t, "api", "describe", "session.zoom"); code != 1 || !strings.Contains(errOut, "session.zoom_block") {
+		t.Fatalf("describe a near miss: %d %s", code, errOut)
+	}
+}
+
+func slicesContains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestServerStartPieces(t *testing.T) {
+	args := []string{"--listen", "", "--socket=/run/x.sock", "-state-dir", "/var/x"}
+	if flagValue(args, "socket", "d") != "/run/x.sock" || flagValue(args, "state-dir", "d") != "/var/x" ||
+		flagValue(args, "listen", "d") != "" || flagValue(args, "config", "d") != "d" {
+		t.Fatal("flagValue")
+	}
+	for in, want := range map[string]int64{"50MiB": 50 << 20, "10M": 10 << 20, "1G": 1 << 30, "4096": 4096, "2KB": 2000} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("%s: %d %v", in, got, err)
+		}
+	}
+	if _, err := parseSize("lots"); err == nil {
+		t.Error("lots")
+	}
+	// logs: the last lines, then what is added.
+	dir := t.TempDir()
+	log := filepath.Join(dir, "server.log")
+	os.WriteFile(log, []byte("one\ntwo\nthree\n"), 0o600)
+	var out bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &cli{out: &out, err: &out, ctx: ctx}
+	done := make(chan struct{})
+	go func() { showLog(c, log, 2, true); close(done) }()
+	time.Sleep(100 * time.Millisecond)
+	f, _ := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("four\n")
+	f.Close()
+	time.Sleep(400 * time.Millisecond)
+	cancel()
+	<-done
+	if out.String() != "two\nthree\nfour\n" {
+		t.Fatalf("logs -f: %q", out.String())
+	}
+	var code int
+	var stdout, stderr bytes.Buffer
+	code = runCLIWith(context.Background(), []string{"server", "logs", "--state-dir", dir, "-n", "1"}, 0, &stdout, &stderr)
+	if code != 0 || stdout.String() != "four\n" {
+		t.Fatalf("server logs -n 1: %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if code := runCLIWith(context.Background(), []string{"server", "start", "stray"}, 0, &stdout, &stderr); code != 2 {
+		t.Fatal("server start with an argument")
+	}
+}

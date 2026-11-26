@@ -1,0 +1,8002 @@
+{
+ "_source": "Method schemas from tuxosaurus (github.com/wesleygrimes/tuxosaurus, MIT License, Copyright (c) 2026 Wes Grimes), filtered to what atlantis implements, with atlantis's own methods added.",
+ "http": {
+  "help_path": "/api/help",
+  "control_path": "/api/control",
+  "data_path": "/api/data"
+ },
+ "methods": [
+  {
+   "name": "block.close",
+   "invoke": {
+    "method": "block.close"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": "string"
+     },
+     "keep_last": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "block_id": {
+      "type": "string"
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "block_id",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Close a block and remove its layout placement."
+  },
+  {
+   "name": "block.event",
+   "invoke": {
+    "method": "block.event"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "event": {
+      "type": "object",
+      "properties": {
+       "payload": true,
+       "type": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id",
+     "event"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "Send an input event to a block."
+  },
+  {
+   "name": "block.method",
+   "invoke": {
+    "method": "block.method"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "method": {
+      "type": "string"
+     },
+     "args": true
+    },
+    "required": [
+     "session_id",
+     "block_id",
+     "method"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Invoke a method exposed by a block."
+  },
+  {
+   "name": "block_creator.list",
+   "invoke": {
+    "method": "block_creator.list"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "creators": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "host_id": {
+         "type": "string"
+        },
+        "flavors": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "flavor": {
+            "type": "string"
+           },
+           "title": {
+            "type": "string"
+           },
+           "description": {
+            "type": "string"
+           },
+           "options_schema": true
+          },
+          "required": [
+           "name",
+           "flavor",
+           "title",
+           "description"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "api": {
+         "type": "object",
+         "properties": {
+          "events": {
+           "type": "object",
+           "additionalProperties": true
+          },
+          "methods": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "object",
+            "properties": {
+             "description": {
+              "type": "string"
+             },
+             "input_schema": true,
+             "output_schema": true,
+             "actions": {
+              "type": [
+               "null",
+               "array"
+              ],
+              "items": {
+               "type": "object",
+               "properties": {
+                "name": {
+                 "type": "string"
+                },
+                "title": {
+                 "type": "string"
+                },
+                "description": {
+                 "type": "string"
+                },
+                "category": {
+                 "type": "string"
+                },
+                "keywords": {
+                 "type": "string"
+                },
+                "args": true,
+                "repeats": {
+                 "type": "boolean"
+                }
+               },
+               "required": [
+                "name",
+                "title"
+               ],
+               "additionalProperties": false
+              }
+             }
+            },
+            "additionalProperties": false
+           }
+          }
+         },
+         "additionalProperties": false
+        },
+        "features": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "required": [
+        "name",
+        "title",
+        "description",
+        "flavors",
+        "api"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "creators"
+    ],
+    "additionalProperties": false
+   },
+   "description": "List block creators, flavors, options and APIs."
+  },
+  {
+   "name": "client.action",
+   "invoke": {
+    "method": "client.action"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string"
+     },
+     "args": true,
+     "origin": {
+      "type": "string"
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "servers": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name",
+        "id"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "server": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "result": true,
+     "client_actions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "action": {
+         "type": "string"
+        },
+        "args": true
+       },
+       "required": [
+        "action"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "ordered_after": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "client_actions"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Run a configured action in the supplied context."
+  },
+  {
+   "name": "client.key",
+   "invoke": {
+    "method": "client.key"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "key": {
+      "type": "object",
+      "properties": {
+       "key": {
+        "type": "string",
+        "description": "Physical key, named after the W3C UI Events KeyboardEvent code in snake_case. A key outside the list below is named \"unidentified\".",
+        "enum": [
+         "unidentified",
+         "backquote",
+         "backslash",
+         "bracket_left",
+         "bracket_right",
+         "comma",
+         "digit_0",
+         "digit_1",
+         "digit_2",
+         "digit_3",
+         "digit_4",
+         "digit_5",
+         "digit_6",
+         "digit_7",
+         "digit_8",
+         "digit_9",
+         "equal",
+         "intl_backslash",
+         "intl_ro",
+         "intl_yen",
+         "key_a",
+         "key_b",
+         "key_c",
+         "key_d",
+         "key_e",
+         "key_f",
+         "key_g",
+         "key_h",
+         "key_i",
+         "key_j",
+         "key_k",
+         "key_l",
+         "key_m",
+         "key_n",
+         "key_o",
+         "key_p",
+         "key_q",
+         "key_r",
+         "key_s",
+         "key_t",
+         "key_u",
+         "key_v",
+         "key_w",
+         "key_x",
+         "key_y",
+         "key_z",
+         "minus",
+         "period",
+         "quote",
+         "semicolon",
+         "slash",
+         "alt_left",
+         "alt_right",
+         "backspace",
+         "caps_lock",
+         "context_menu",
+         "control_left",
+         "control_right",
+         "enter",
+         "meta_left",
+         "meta_right",
+         "shift_left",
+         "shift_right",
+         "space",
+         "tab",
+         "convert",
+         "kana_mode",
+         "non_convert",
+         "delete",
+         "end",
+         "help",
+         "home",
+         "insert",
+         "page_down",
+         "page_up",
+         "arrow_down",
+         "arrow_left",
+         "arrow_right",
+         "arrow_up",
+         "num_lock",
+         "numpad_0",
+         "numpad_1",
+         "numpad_2",
+         "numpad_3",
+         "numpad_4",
+         "numpad_5",
+         "numpad_6",
+         "numpad_7",
+         "numpad_8",
+         "numpad_9",
+         "numpad_add",
+         "numpad_backspace",
+         "numpad_clear",
+         "numpad_clear_entry",
+         "numpad_comma",
+         "numpad_decimal",
+         "numpad_divide",
+         "numpad_enter",
+         "numpad_equal",
+         "numpad_memory_add",
+         "numpad_memory_clear",
+         "numpad_memory_recall",
+         "numpad_memory_store",
+         "numpad_memory_subtract",
+         "numpad_multiply",
+         "numpad_paren_left",
+         "numpad_paren_right",
+         "numpad_subtract",
+         "numpad_separator",
+         "numpad_up",
+         "numpad_down",
+         "numpad_right",
+         "numpad_left",
+         "numpad_begin",
+         "numpad_home",
+         "numpad_end",
+         "numpad_insert",
+         "numpad_delete",
+         "numpad_page_up",
+         "numpad_page_down",
+         "escape",
+         "f1",
+         "f2",
+         "f3",
+         "f4",
+         "f5",
+         "f6",
+         "f7",
+         "f8",
+         "f9",
+         "f10",
+         "f11",
+         "f12",
+         "f13",
+         "f14",
+         "f15",
+         "f16",
+         "f17",
+         "f18",
+         "f19",
+         "f20",
+         "f21",
+         "f22",
+         "f23",
+         "f24",
+         "f25",
+         "fn",
+         "fn_lock",
+         "print_screen",
+         "scroll_lock",
+         "pause",
+         "browser_back",
+         "browser_favorites",
+         "browser_forward",
+         "browser_home",
+         "browser_refresh",
+         "browser_search",
+         "browser_stop",
+         "eject",
+         "launch_app_1",
+         "launch_app_2",
+         "launch_mail",
+         "media_play_pause",
+         "media_select",
+         "media_stop",
+         "media_track_next",
+         "media_track_previous",
+         "power",
+         "sleep",
+         "audio_volume_down",
+         "audio_volume_mute",
+         "audio_volume_up",
+         "wake_up",
+         "copy",
+         "cut",
+         "paste"
+        ]
+       },
+       "mods": {
+        "type": "string",
+        "description": "Active modifiers joined with \"+\" in the order \"shift\", \"ctrl\", \"alt\", \"super\", \"caps_lock\", \"num_lock\", \"shift_side\", \"ctrl_side\", \"alt_side\", \"super_side\". The empty string means no modifier is active."
+       },
+       "consumed_mods": {
+        "type": "string",
+        "description": "Active modifiers joined with \"+\" in the order \"shift\", \"ctrl\", \"alt\", \"super\", \"caps_lock\", \"num_lock\", \"shift_side\", \"ctrl_side\", \"alt_side\", \"super_side\". The empty string means no modifier is active."
+       },
+       "text": {
+        "type": "string"
+       },
+       "unshifted_codepoint": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647
+       },
+       "composing": {
+        "type": "boolean"
+       },
+       "action": {
+        "type": "string",
+        "description": "Whether the key was pressed, released, or is repeating while held down.",
+        "enum": [
+         "press",
+         "release",
+         "repeat"
+        ]
+       }
+      },
+      "required": [
+       "key",
+       "mods",
+       "consumed_mods",
+       "text",
+       "unshifted_codepoint",
+       "composing",
+       "action"
+      ],
+      "additionalProperties": false
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "prefix": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "session_id",
+     "key"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "handled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "handled"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Dispatch a key through the client script and focused block."
+  },
+  {
+   "name": "client.keymap",
+   "invoke": {
+    "method": "client.keymap"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "actions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "category": {
+         "type": "string"
+        },
+        "keywords": {
+         "type": "string"
+        },
+        "args": true,
+        "repeats": {
+         "type": "boolean"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "server_actions": {
+      "type": "string"
+     },
+     "defaults": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "bindings": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "keys": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "action": {
+            "type": "string"
+           },
+           "args": true,
+           "source": {
+            "type": "string"
+           },
+           "mode": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "keys",
+           "action"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "removals": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "keys": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "action": {
+            "type": "string"
+           },
+           "mode": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "keys"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "overrides": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "bindings": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "keys": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "action": {
+            "type": "string"
+           },
+           "args": true,
+           "source": {
+            "type": "string"
+           },
+           "mode": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "keys",
+           "action"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "removals": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "keys": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "action": {
+            "type": "string"
+           },
+           "mode": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "keys"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "bindings": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "keys": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "action": {
+         "type": "string"
+        },
+        "args": true,
+        "source": {
+         "type": "string"
+        },
+        "mode": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "keys",
+        "action"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "diagnostics": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "severity": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "action": {
+         "type": "string"
+        },
+        "key": {
+         "type": "string"
+        },
+        "mode": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "severity",
+        "message"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "actions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "category": {
+         "type": "string"
+        },
+        "keywords": {
+         "type": "string"
+        },
+        "args": true,
+        "repeats": {
+         "type": "boolean"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "modes": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "exclusive": {
+         "type": "boolean"
+        },
+        "blocked": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       "required": [
+        "name",
+        "exclusive"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "config": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "exists": {
+        "type": "boolean"
+       },
+       "generation": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "instance_id": {
+        "type": "string"
+       },
+       "hash": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path",
+       "exists",
+       "generation",
+       "instance_id",
+       "hash"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "bindings",
+     "diagnostics",
+     "config"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Resolve shortcut layers, modes and available actions."
+  },
+  {
+   "name": "client.list",
+   "invoke": {
+    "method": "client.list"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "kinds": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "clients": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "client_id": {
+         "type": "object",
+         "properties": {},
+         "additionalProperties": false
+        },
+        "info": {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string"
+          },
+          "platform": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "version": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": false
+        },
+        "principal": {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string"
+          },
+          "transport": {
+           "type": "string"
+          },
+          "display": {
+           "type": "string"
+          },
+          "remote_addr": {
+           "type": "string"
+          },
+          "uid": {
+           "type": [
+            "null",
+            "integer"
+           ]
+          },
+          "gid": {
+           "type": [
+            "null",
+            "integer"
+           ]
+          },
+          "pid": {
+           "type": [
+            "null",
+            "integer"
+           ]
+          },
+          "sid": {
+           "type": "string"
+          },
+          "user_id": {
+           "type": "string"
+          },
+          "login_name": {
+           "type": "string"
+          },
+          "node": {
+           "type": "string"
+          },
+          "tags": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "path": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "kind",
+          "transport",
+          "display"
+         ],
+         "additionalProperties": false
+        },
+        "connected_at": {
+         "type": "string"
+        },
+        "connection_state": {
+         "type": "string"
+        },
+        "connection_lost_at": {
+         "type": [
+          "null",
+          "string"
+         ]
+        },
+        "session_ids": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "required": [
+        "client_id",
+        "principal",
+        "connected_at"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "clients"
+    ],
+    "additionalProperties": false
+   },
+   "description": "List connected and reconnecting clients."
+  },
+  {
+   "name": "client.perform",
+   "invoke": {
+    "method": "client.perform"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "client_id": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     },
+     "action": {
+      "type": "string"
+     },
+     "args": true,
+     "origin": {
+      "type": "string"
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "timeout_ms": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "client_id",
+     "action"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "result": true,
+     "performed_by": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "performed_by"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Ask a client to perform an action and wait for its reply."
+  },
+  {
+   "name": "client.reply",
+   "invoke": {
+    "method": "client.reply"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "call_id": {
+      "type": "string"
+     },
+     "result": true,
+     "error": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "call_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "Answer a pending request owned by this client."
+  },
+  {
+   "name": "client.set_label",
+   "invoke": {
+    "method": "client.set_label"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "label"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "Set or clear the calling client's label."
+  },
+  {
+   "name": "data.connect",
+   "invoke": {
+    "method": "data.connect"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "data_ref_id": {
+      "type": "string"
+     },
+     "subprotocol": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id",
+     "data_ref_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "ticket": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 255
+      },
+      "minItems": 16,
+      "maxItems": 16
+     },
+     "expires_in_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+     }
+    },
+    "required": [
+     "ticket",
+     "expires_in_ms"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Issue a single-use ticket for a block data stream."
+  },
+  {
+   "name": "help.all",
+   "invoke": {
+    "method": "help.all"
+   },
+   "description": "Return the control and block API catalog.",
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "hosts.list",
+   "invoke": {
+    "method": "hosts.list"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "hosts": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "endpoints": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "icon": {
+         "type": "string"
+        },
+        "host_id": {
+         "type": "string"
+        },
+        "added_from": {
+         "type": "string"
+        },
+        "updated_at": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "label",
+        "endpoints"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "hash": {
+      "type": "string"
+     },
+     "diagnostics": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "severity": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "action": {
+         "type": "string"
+        },
+        "key": {
+         "type": "string"
+        },
+        "mode": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "severity",
+        "message"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "hosts",
+     "hash"
+    ],
+    "additionalProperties": false
+   },
+   "description": "List configured and saved remote hosts."
+  },
+  {
+   "name": "hosts.put",
+   "invoke": {
+    "method": "hosts.put"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       },
+       "endpoints": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "icon": {
+        "type": "string"
+       },
+       "host_id": {
+        "type": "string"
+       },
+       "added_from": {
+        "type": "string"
+       },
+       "updated_at": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "endpoints"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "host"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       },
+       "endpoints": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "icon": {
+        "type": "string"
+       },
+       "host_id": {
+        "type": "string"
+       },
+       "added_from": {
+        "type": "string"
+       },
+       "updated_at": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "endpoints"
+      ],
+      "additionalProperties": false
+     },
+     "hash": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "host",
+     "hash"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Save or replace a remote host record."
+  },
+  {
+   "name": "hosts.remove",
+   "invoke": {
+    "method": "hosts.remove"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "removed": {
+      "type": "boolean"
+     },
+     "hash": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "removed",
+     "hash"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Remove a saved host and hide a matching configured host."
+  },
+  {
+   "name": "server.config_reload",
+   "invoke": {
+    "method": "server.config_reload"
+   },
+   "local": true,
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "generation": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "diagnostics": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "severity": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "action": {
+         "type": "string"
+        },
+        "key": {
+         "type": "string"
+        },
+        "mode": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "severity",
+        "message"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "generation",
+     "diagnostics"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Reload Lua configuration, retaining it if loading fails."
+  },
+  {
+   "name": "server.status",
+   "invoke": {
+    "method": "server.status"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "pid": {
+      "type": "integer"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "host_id": {
+      "type": "string"
+     },
+     "started_at": {
+      "type": "string"
+     },
+     "exit_empty": {
+      "type": "boolean"
+     },
+     "session_count": {
+      "type": "integer"
+     },
+     "tailscale": {
+      "type": "object",
+      "properties": {
+       "error": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       },
+       "dns_name": {
+        "type": "string"
+       },
+       "auth_url": {
+        "type": "string"
+       },
+       "account": {
+        "type": "object",
+        "properties": {
+         "login_name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "login_name"
+        ],
+        "additionalProperties": false
+       },
+       "tailnet_name": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "https": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "state",
+       "allow_tailnet_members"
+      ],
+      "additionalProperties": false
+     },
+     "config": {
+      "type": "object",
+      "properties": {
+       "generation": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "hash": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "generation",
+       "hash"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "pid",
+     "instance_id",
+     "started_at",
+     "exit_empty",
+     "session_count",
+     "config"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return server identity, session count and runtime status."
+  },
+  {
+   "name": "server.stop",
+   "invoke": {
+    "method": "server.stop"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "if_idle": {
+      "type": "boolean"
+     },
+     "discard": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "Stop the server: its programs end and its sessions are saved for the next start (atlantis: Unix socket only). if_idle: only with no sessions and no other clients, else conflict. discard (atlantis): keep no sessions.",
+   "local": true
+  },
+  {
+   "name": "server.tailscale.disable",
+   "invoke": {
+    "method": "server.tailscale.disable"
+   },
+   "local": true,
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "tailscale": {
+      "type": "object",
+      "properties": {
+       "error": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       },
+       "dns_name": {
+        "type": "string"
+       },
+       "auth_url": {
+        "type": "string"
+       },
+       "account": {
+        "type": "object",
+        "properties": {
+         "login_name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "login_name"
+        ],
+        "additionalProperties": false
+       },
+       "tailnet_name": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "https": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "state",
+       "allow_tailnet_members"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "tailscale"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Stop the embedded Tailscale listener. Requires local administration."
+  },
+  {
+   "name": "server.tailscale.enable",
+   "invoke": {
+    "method": "server.tailscale.enable"
+   },
+   "local": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "hostname": {
+      "type": "string"
+     },
+     "allow_tailnet_members": {
+      "type": "boolean"
+     },
+     "auth_key": {
+      "type": "string"
+     },
+     "advertise_tags": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "allow_tailnet_members"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "tailscale": {
+      "type": "object",
+      "properties": {
+       "error": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       },
+       "dns_name": {
+        "type": "string"
+       },
+       "auth_url": {
+        "type": "string"
+       },
+       "account": {
+        "type": "object",
+        "properties": {
+         "login_name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "login_name"
+        ],
+        "additionalProperties": false
+       },
+       "tailnet_name": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "https": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "state",
+       "allow_tailnet_members"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "tailscale"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Start the embedded Tailscale node. Requires local administration."
+  },
+  {
+   "name": "server.tailscale.login",
+   "invoke": {
+    "method": "server.tailscale.login"
+   },
+   "local": true,
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "tailscale": {
+      "type": "object",
+      "properties": {
+       "error": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       },
+       "dns_name": {
+        "type": "string"
+       },
+       "auth_url": {
+        "type": "string"
+       },
+       "account": {
+        "type": "object",
+        "properties": {
+         "login_name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "login_name"
+        ],
+        "additionalProperties": false
+       },
+       "tailnet_name": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "https": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "state",
+       "allow_tailnet_members"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "tailscale"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Start Tailscale authorization. Requires local administration."
+  },
+  {
+   "name": "server.tailscale.logout",
+   "invoke": {
+    "method": "server.tailscale.logout"
+   },
+   "local": true,
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "tailscale": {
+      "type": "object",
+      "properties": {
+       "error": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       },
+       "dns_name": {
+        "type": "string"
+       },
+       "auth_url": {
+        "type": "string"
+       },
+       "account": {
+        "type": "object",
+        "properties": {
+         "login_name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "login_name"
+        ],
+        "additionalProperties": false
+       },
+       "tailnet_name": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "https": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "state",
+       "allow_tailnet_members"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "tailscale"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Sign the embedded node out of Tailscale. Requires local administration."
+  },
+  {
+   "name": "server.tailscale.rename",
+   "invoke": {
+    "method": "server.tailscale.rename"
+   },
+   "local": true,
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "hostname": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "hostname"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "tailscale": {
+      "type": "object",
+      "properties": {
+       "error": {
+        "type": "string"
+       },
+       "state": {
+        "type": "string"
+       },
+       "dns_name": {
+        "type": "string"
+       },
+       "auth_url": {
+        "type": "string"
+       },
+       "account": {
+        "type": "object",
+        "properties": {
+         "login_name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "login_name"
+        ],
+        "additionalProperties": false
+       },
+       "tailnet_name": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "https": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "state",
+       "allow_tailnet_members"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "tailscale"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Rename the embedded Tailscale device. Requires local administration."
+  },
+  {
+   "name": "server.tailscale.status",
+   "invoke": {
+    "method": "server.tailscale.status"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "The server's Tailscale node: state, name, login URL."
+  },
+  {
+   "name": "server.version",
+   "invoke": {
+    "method": "server.version"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "rex_version": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "commit": {
+      "type": "string"
+     },
+     "built_at": {
+      "type": [
+       "null",
+       "string"
+      ]
+     },
+     "dirty": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "rex_version",
+     "platform",
+     "dirty"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return the server version and platform."
+  },
+  {
+   "name": "server.whoami",
+   "invoke": {
+    "method": "server.whoami"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "principal": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "transport": {
+        "type": "string"
+       },
+       "display": {
+        "type": "string"
+       },
+       "remote_addr": {
+        "type": "string"
+       },
+       "uid": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "gid": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "pid": {
+        "type": [
+         "null",
+         "integer"
+        ]
+       },
+       "sid": {
+        "type": "string"
+       },
+       "user_id": {
+        "type": "string"
+       },
+       "login_name": {
+        "type": "string"
+       },
+       "node": {
+        "type": "string"
+       },
+       "tags": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "path": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "kind",
+       "transport",
+       "display"
+      ],
+      "additionalProperties": false
+     },
+     "account": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "principal"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return the connection principal and server account."
+  },
+  {
+   "name": "session.attach",
+   "invoke": {
+    "method": "session.attach"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "client_id": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     },
+     "view": {
+      "type": "object",
+      "properties": {
+       "revision": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "session_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "label": {
+        "type": "string"
+       },
+       "active_window_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "focused_window": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "window_id": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "label": {
+          "type": "string"
+         },
+         "active": {
+          "type": "boolean"
+         },
+         "focused_block_id": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "zoomed_block_id": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "layers": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "object",
+           "properties": {
+            "layer_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "kind": {
+             "type": "string"
+            },
+            "bounds": {
+             "type": "object",
+             "properties": {
+              "x": {
+               "type": "number"
+              },
+              "y": {
+               "type": "number"
+              },
+              "w": {
+               "type": "number"
+              },
+              "h": {
+               "type": "number"
+              }
+             },
+             "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+             ],
+             "additionalProperties": false
+            },
+            "layout": {
+             "type": [
+              "object",
+              "null"
+             ],
+             "properties": {
+              "block_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "focused": {
+               "type": "boolean"
+              },
+              "rect": {
+               "type": "object",
+               "properties": {
+                "h": {
+                 "type": "number"
+                },
+                "w": {
+                 "type": "number"
+                },
+                "x": {
+                 "type": "number"
+                },
+                "y": {
+                 "type": "number"
+                }
+               },
+               "required": [
+                "x",
+                "y",
+                "w",
+                "h"
+               ]
+              },
+              "split": {
+               "type": [
+                "object",
+                "null"
+               ],
+               "properties": {
+                "after": {
+                 "$ref": "#view-layout-node"
+                },
+                "before": {
+                 "$ref": "#view-layout-node"
+                },
+                "direction": {
+                 "type": "string",
+                 "enum": [
+                  "horizontal",
+                  "vertical"
+                 ]
+                },
+                "ratio": {
+                 "type": "number"
+                },
+                "split_id": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                }
+               },
+               "required": [
+                "split_id",
+                "direction",
+                "ratio",
+                "before",
+                "after"
+               ]
+              }
+             },
+             "$anchor": "view-layout-node",
+             "required": [
+              "rect"
+             ]
+            },
+            "blocks": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "object",
+              "properties": {
+               "block_id": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "label": {
+                "type": "string"
+               },
+               "creator_name": {
+                "type": "string"
+               },
+               "flavor": {
+                "type": "string"
+               },
+               "host_id": {
+                "type": "string"
+               },
+               "rect": {
+                "type": "object",
+                "properties": {
+                 "x": {
+                  "type": "number"
+                 },
+                 "y": {
+                  "type": "number"
+                 },
+                 "w": {
+                  "type": "number"
+                 },
+                 "h": {
+                  "type": "number"
+                 }
+                },
+                "required": [
+                 "x",
+                 "y",
+                 "w",
+                 "h"
+                ],
+                "additionalProperties": false
+               }
+              },
+              "required": [
+               "block_id",
+               "label",
+               "rect"
+              ],
+              "additionalProperties": false
+             }
+            }
+           },
+           "required": [
+            "layer_id",
+            "kind",
+            "bounds",
+            "layout",
+            "blocks"
+           ],
+           "additionalProperties": false
+          }
+         }
+        },
+        "required": [
+         "window_id",
+         "label",
+         "layers"
+        ],
+        "additionalProperties": false
+       },
+       "windows": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "window_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "label": {
+           "type": "string"
+          },
+          "active": {
+           "type": "boolean"
+          },
+          "focused_block_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "zoomed_block_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "layers": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "layer_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "kind": {
+              "type": "string"
+             },
+             "bounds": {
+              "type": "object",
+              "properties": {
+               "x": {
+                "type": "number"
+               },
+               "y": {
+                "type": "number"
+               },
+               "w": {
+                "type": "number"
+               },
+               "h": {
+                "type": "number"
+               }
+              },
+              "required": [
+               "x",
+               "y",
+               "w",
+               "h"
+              ],
+              "additionalProperties": false
+             },
+             "layout": {
+              "type": [
+               "object",
+               "null"
+              ],
+              "properties": {
+               "block_id": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "focused": {
+                "type": "boolean"
+               },
+               "rect": {
+                "type": "object",
+                "properties": {
+                 "h": {
+                  "type": "number"
+                 },
+                 "w": {
+                  "type": "number"
+                 },
+                 "x": {
+                  "type": "number"
+                 },
+                 "y": {
+                  "type": "number"
+                 }
+                },
+                "required": [
+                 "x",
+                 "y",
+                 "w",
+                 "h"
+                ]
+               },
+               "split": {
+                "type": [
+                 "object",
+                 "null"
+                ],
+                "properties": {
+                 "after": {
+                  "$ref": "#view-layout-node"
+                 },
+                 "before": {
+                  "$ref": "#view-layout-node"
+                 },
+                 "direction": {
+                  "type": "string",
+                  "enum": [
+                   "horizontal",
+                   "vertical"
+                  ]
+                 },
+                 "ratio": {
+                  "type": "number"
+                 },
+                 "split_id": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 }
+                },
+                "required": [
+                 "split_id",
+                 "direction",
+                 "ratio",
+                 "before",
+                 "after"
+                ]
+               }
+              },
+              "$anchor": "view-layout-node",
+              "required": [
+               "rect"
+              ]
+             },
+             "blocks": {
+              "type": [
+               "null",
+               "array"
+              ],
+              "items": {
+               "type": "object",
+               "properties": {
+                "block_id": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                },
+                "label": {
+                 "type": "string"
+                },
+                "creator_name": {
+                 "type": "string"
+                },
+                "flavor": {
+                 "type": "string"
+                },
+                "host_id": {
+                 "type": "string"
+                },
+                "rect": {
+                 "type": "object",
+                 "properties": {
+                  "x": {
+                   "type": "number"
+                  },
+                  "y": {
+                   "type": "number"
+                  },
+                  "w": {
+                   "type": "number"
+                  },
+                  "h": {
+                   "type": "number"
+                  }
+                 },
+                 "required": [
+                  "x",
+                  "y",
+                  "w",
+                  "h"
+                 ],
+                 "additionalProperties": false
+                }
+               },
+               "required": [
+                "block_id",
+                "label",
+                "rect"
+               ],
+               "additionalProperties": false
+              }
+             }
+            },
+            "required": [
+             "layer_id",
+             "kind",
+             "bounds",
+             "layout",
+             "blocks"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "window_id",
+          "label",
+          "layers"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "revision",
+       "session_id",
+       "label",
+       "focused_window"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "client_id",
+     "view"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Attach this control stream to a session and return its view."
+  },
+  {
+   "name": "session.attach_all",
+   "invoke": {
+    "method": "session.attach_all"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "event_scope": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "event_scope"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "sessions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "session_id": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "session_id",
+        "label"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "sessions"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Subscribe to session discovery events and list sessions."
+  },
+  {
+   "name": "session.bootstrap",
+   "invoke": {
+    "method": "session.bootstrap"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "event_scope": {
+      "type": "string"
+     },
+     "preferred_session_id": {
+      "type": "string"
+     },
+     "attach_session_ids": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "event_scope"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "client_id": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     },
+     "server_status": {
+      "type": "object",
+      "properties": {
+       "pid": {
+        "type": "integer"
+       },
+       "instance_id": {
+        "type": "string"
+       },
+       "host_id": {
+        "type": "string"
+       },
+       "started_at": {
+        "type": "string"
+       },
+       "exit_empty": {
+        "type": "boolean"
+       },
+       "session_count": {
+        "type": "integer"
+       },
+       "tailscale": {
+        "type": "object",
+        "properties": {
+         "error": {
+          "type": "string"
+         },
+         "state": {
+          "type": "string"
+         },
+         "dns_name": {
+          "type": "string"
+         },
+         "auth_url": {
+          "type": "string"
+         },
+         "account": {
+          "type": "object",
+          "properties": {
+           "login_name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "login_name"
+          ],
+          "additionalProperties": false
+         },
+         "tailnet_name": {
+          "type": "string"
+         },
+         "allow_tailnet_members": {
+          "type": "boolean"
+         },
+         "tags": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         },
+         "https": {
+          "type": "object",
+          "properties": {
+           "state": {
+            "type": "string"
+           },
+           "url": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "state"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "required": [
+         "state",
+         "allow_tailnet_members"
+        ],
+        "additionalProperties": false
+       },
+       "config": {
+        "type": "object",
+        "properties": {
+         "generation": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "hash": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "generation",
+         "hash"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "pid",
+       "instance_id",
+       "started_at",
+       "exit_empty",
+       "session_count",
+       "config"
+      ],
+      "additionalProperties": false
+     },
+     "attach_all": {
+      "type": "object",
+      "properties": {
+       "sessions": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "session_id": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "session_id",
+          "label"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "sessions"
+      ],
+      "additionalProperties": false
+     },
+     "selected_session": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "session": {
+        "type": "object",
+        "properties": {
+         "session_id": {
+          "type": "string"
+         },
+         "label": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "session_id",
+         "label"
+        ],
+        "additionalProperties": false
+       },
+       "attachment": {
+        "type": "object",
+        "properties": {
+         "client_id": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+         },
+         "view": {
+          "type": "object",
+          "properties": {
+           "revision": {
+            "type": "integer",
+            "minimum": 0
+           },
+           "session_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "label": {
+            "type": "string"
+           },
+           "active_window_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "focused_window": {
+            "type": [
+             "null",
+             "object"
+            ],
+            "properties": {
+             "window_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "label": {
+              "type": "string"
+             },
+             "active": {
+              "type": "boolean"
+             },
+             "focused_block_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "zoomed_block_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "layers": {
+              "type": [
+               "null",
+               "array"
+              ],
+              "items": {
+               "type": "object",
+               "properties": {
+                "layer_id": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                },
+                "kind": {
+                 "type": "string"
+                },
+                "bounds": {
+                 "type": "object",
+                 "properties": {
+                  "x": {
+                   "type": "number"
+                  },
+                  "y": {
+                   "type": "number"
+                  },
+                  "w": {
+                   "type": "number"
+                  },
+                  "h": {
+                   "type": "number"
+                  }
+                 },
+                 "required": [
+                  "x",
+                  "y",
+                  "w",
+                  "h"
+                 ],
+                 "additionalProperties": false
+                },
+                "layout": {
+                 "type": [
+                  "object",
+                  "null"
+                 ],
+                 "properties": {
+                  "block_id": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  },
+                  "focused": {
+                   "type": "boolean"
+                  },
+                  "rect": {
+                   "type": "object",
+                   "properties": {
+                    "h": {
+                     "type": "number"
+                    },
+                    "w": {
+                     "type": "number"
+                    },
+                    "x": {
+                     "type": "number"
+                    },
+                    "y": {
+                     "type": "number"
+                    }
+                   },
+                   "required": [
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                   ]
+                  },
+                  "split": {
+                   "type": [
+                    "object",
+                    "null"
+                   ],
+                   "properties": {
+                    "after": {
+                     "$ref": "#view-layout-node"
+                    },
+                    "before": {
+                     "$ref": "#view-layout-node"
+                    },
+                    "direction": {
+                     "type": "string",
+                     "enum": [
+                      "horizontal",
+                      "vertical"
+                     ]
+                    },
+                    "ratio": {
+                     "type": "number"
+                    },
+                    "split_id": {
+                     "type": [
+                      "string",
+                      "null"
+                     ]
+                    }
+                   },
+                   "required": [
+                    "split_id",
+                    "direction",
+                    "ratio",
+                    "before",
+                    "after"
+                   ]
+                  }
+                 },
+                 "$anchor": "view-layout-node",
+                 "required": [
+                  "rect"
+                 ]
+                },
+                "blocks": {
+                 "type": [
+                  "null",
+                  "array"
+                 ],
+                 "items": {
+                  "type": "object",
+                  "properties": {
+                   "block_id": {
+                    "type": [
+                     "string",
+                     "null"
+                    ]
+                   },
+                   "label": {
+                    "type": "string"
+                   },
+                   "creator_name": {
+                    "type": "string"
+                   },
+                   "flavor": {
+                    "type": "string"
+                   },
+                   "host_id": {
+                    "type": "string"
+                   },
+                   "rect": {
+                    "type": "object",
+                    "properties": {
+                     "x": {
+                      "type": "number"
+                     },
+                     "y": {
+                      "type": "number"
+                     },
+                     "w": {
+                      "type": "number"
+                     },
+                     "h": {
+                      "type": "number"
+                     }
+                    },
+                    "required": [
+                     "x",
+                     "y",
+                     "w",
+                     "h"
+                    ],
+                    "additionalProperties": false
+                   }
+                  },
+                  "required": [
+                   "block_id",
+                   "label",
+                   "rect"
+                  ],
+                  "additionalProperties": false
+                 }
+                }
+               },
+               "required": [
+                "layer_id",
+                "kind",
+                "bounds",
+                "layout",
+                "blocks"
+               ],
+               "additionalProperties": false
+              }
+             }
+            },
+            "required": [
+             "window_id",
+             "label",
+             "layers"
+            ],
+            "additionalProperties": false
+           },
+           "windows": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "object",
+             "properties": {
+              "window_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "label": {
+               "type": "string"
+              },
+              "active": {
+               "type": "boolean"
+              },
+              "focused_block_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "zoomed_block_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "layers": {
+               "type": [
+                "null",
+                "array"
+               ],
+               "items": {
+                "type": "object",
+                "properties": {
+                 "layer_id": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "kind": {
+                  "type": "string"
+                 },
+                 "bounds": {
+                  "type": "object",
+                  "properties": {
+                   "x": {
+                    "type": "number"
+                   },
+                   "y": {
+                    "type": "number"
+                   },
+                   "w": {
+                    "type": "number"
+                   },
+                   "h": {
+                    "type": "number"
+                   }
+                  },
+                  "required": [
+                   "x",
+                   "y",
+                   "w",
+                   "h"
+                  ],
+                  "additionalProperties": false
+                 },
+                 "layout": {
+                  "type": [
+                   "object",
+                   "null"
+                  ],
+                  "properties": {
+                   "block_id": {
+                    "type": [
+                     "string",
+                     "null"
+                    ]
+                   },
+                   "focused": {
+                    "type": "boolean"
+                   },
+                   "rect": {
+                    "type": "object",
+                    "properties": {
+                     "h": {
+                      "type": "number"
+                     },
+                     "w": {
+                      "type": "number"
+                     },
+                     "x": {
+                      "type": "number"
+                     },
+                     "y": {
+                      "type": "number"
+                     }
+                    },
+                    "required": [
+                     "x",
+                     "y",
+                     "w",
+                     "h"
+                    ]
+                   },
+                   "split": {
+                    "type": [
+                     "object",
+                     "null"
+                    ],
+                    "properties": {
+                     "after": {
+                      "$ref": "#view-layout-node"
+                     },
+                     "before": {
+                      "$ref": "#view-layout-node"
+                     },
+                     "direction": {
+                      "type": "string",
+                      "enum": [
+                       "horizontal",
+                       "vertical"
+                      ]
+                     },
+                     "ratio": {
+                      "type": "number"
+                     },
+                     "split_id": {
+                      "type": [
+                       "string",
+                       "null"
+                      ]
+                     }
+                    },
+                    "required": [
+                     "split_id",
+                     "direction",
+                     "ratio",
+                     "before",
+                     "after"
+                    ]
+                   }
+                  },
+                  "$anchor": "view-layout-node",
+                  "required": [
+                   "rect"
+                  ]
+                 },
+                 "blocks": {
+                  "type": [
+                   "null",
+                   "array"
+                  ],
+                  "items": {
+                   "type": "object",
+                   "properties": {
+                    "block_id": {
+                     "type": [
+                      "string",
+                      "null"
+                     ]
+                    },
+                    "label": {
+                     "type": "string"
+                    },
+                    "creator_name": {
+                     "type": "string"
+                    },
+                    "flavor": {
+                     "type": "string"
+                    },
+                    "host_id": {
+                     "type": "string"
+                    },
+                    "rect": {
+                     "type": "object",
+                     "properties": {
+                      "x": {
+                       "type": "number"
+                      },
+                      "y": {
+                       "type": "number"
+                      },
+                      "w": {
+                       "type": "number"
+                      },
+                      "h": {
+                       "type": "number"
+                      }
+                     },
+                     "required": [
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                     ],
+                     "additionalProperties": false
+                    }
+                   },
+                   "required": [
+                    "block_id",
+                    "label",
+                    "rect"
+                   ],
+                   "additionalProperties": false
+                  }
+                 }
+                },
+                "required": [
+                 "layer_id",
+                 "kind",
+                 "bounds",
+                 "layout",
+                 "blocks"
+                ],
+                "additionalProperties": false
+               }
+              }
+             },
+             "required": [
+              "window_id",
+              "label",
+              "layers"
+             ],
+             "additionalProperties": false
+            }
+           }
+          },
+          "required": [
+           "revision",
+           "session_id",
+           "label",
+           "focused_window"
+          ],
+          "additionalProperties": false
+         }
+        },
+        "required": [
+         "client_id",
+         "view"
+        ],
+        "additionalProperties": false
+       },
+       "view": {
+        "type": "object",
+        "properties": {
+         "revision": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "session_id": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "label": {
+          "type": "string"
+         },
+         "active_window_id": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "focused_window": {
+          "type": [
+           "null",
+           "object"
+          ],
+          "properties": {
+           "window_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "label": {
+            "type": "string"
+           },
+           "active": {
+            "type": "boolean"
+           },
+           "focused_block_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "zoomed_block_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "layers": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "object",
+             "properties": {
+              "layer_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "kind": {
+               "type": "string"
+              },
+              "bounds": {
+               "type": "object",
+               "properties": {
+                "x": {
+                 "type": "number"
+                },
+                "y": {
+                 "type": "number"
+                },
+                "w": {
+                 "type": "number"
+                },
+                "h": {
+                 "type": "number"
+                }
+               },
+               "required": [
+                "x",
+                "y",
+                "w",
+                "h"
+               ],
+               "additionalProperties": false
+              },
+              "layout": {
+               "type": [
+                "object",
+                "null"
+               ],
+               "properties": {
+                "block_id": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                },
+                "focused": {
+                 "type": "boolean"
+                },
+                "rect": {
+                 "type": "object",
+                 "properties": {
+                  "h": {
+                   "type": "number"
+                  },
+                  "w": {
+                   "type": "number"
+                  },
+                  "x": {
+                   "type": "number"
+                  },
+                  "y": {
+                   "type": "number"
+                  }
+                 },
+                 "required": [
+                  "x",
+                  "y",
+                  "w",
+                  "h"
+                 ]
+                },
+                "split": {
+                 "type": [
+                  "object",
+                  "null"
+                 ],
+                 "properties": {
+                  "after": {
+                   "$ref": "#view-layout-node"
+                  },
+                  "before": {
+                   "$ref": "#view-layout-node"
+                  },
+                  "direction": {
+                   "type": "string",
+                   "enum": [
+                    "horizontal",
+                    "vertical"
+                   ]
+                  },
+                  "ratio": {
+                   "type": "number"
+                  },
+                  "split_id": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  }
+                 },
+                 "required": [
+                  "split_id",
+                  "direction",
+                  "ratio",
+                  "before",
+                  "after"
+                 ]
+                }
+               },
+               "$anchor": "view-layout-node",
+               "required": [
+                "rect"
+               ]
+              },
+              "blocks": {
+               "type": [
+                "null",
+                "array"
+               ],
+               "items": {
+                "type": "object",
+                "properties": {
+                 "block_id": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "label": {
+                  "type": "string"
+                 },
+                 "creator_name": {
+                  "type": "string"
+                 },
+                 "flavor": {
+                  "type": "string"
+                 },
+                 "host_id": {
+                  "type": "string"
+                 },
+                 "rect": {
+                  "type": "object",
+                  "properties": {
+                   "x": {
+                    "type": "number"
+                   },
+                   "y": {
+                    "type": "number"
+                   },
+                   "w": {
+                    "type": "number"
+                   },
+                   "h": {
+                    "type": "number"
+                   }
+                  },
+                  "required": [
+                   "x",
+                   "y",
+                   "w",
+                   "h"
+                  ],
+                  "additionalProperties": false
+                 }
+                },
+                "required": [
+                 "block_id",
+                 "label",
+                 "rect"
+                ],
+                "additionalProperties": false
+               }
+              }
+             },
+             "required": [
+              "layer_id",
+              "kind",
+              "bounds",
+              "layout",
+              "blocks"
+             ],
+             "additionalProperties": false
+            }
+           }
+          },
+          "required": [
+           "window_id",
+           "label",
+           "layers"
+          ],
+          "additionalProperties": false
+         },
+         "windows": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "object",
+           "properties": {
+            "window_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "label": {
+             "type": "string"
+            },
+            "active": {
+             "type": "boolean"
+            },
+            "focused_block_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "zoomed_block_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "layers": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "object",
+              "properties": {
+               "layer_id": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "kind": {
+                "type": "string"
+               },
+               "bounds": {
+                "type": "object",
+                "properties": {
+                 "x": {
+                  "type": "number"
+                 },
+                 "y": {
+                  "type": "number"
+                 },
+                 "w": {
+                  "type": "number"
+                 },
+                 "h": {
+                  "type": "number"
+                 }
+                },
+                "required": [
+                 "x",
+                 "y",
+                 "w",
+                 "h"
+                ],
+                "additionalProperties": false
+               },
+               "layout": {
+                "type": [
+                 "object",
+                 "null"
+                ],
+                "properties": {
+                 "block_id": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "focused": {
+                  "type": "boolean"
+                 },
+                 "rect": {
+                  "type": "object",
+                  "properties": {
+                   "h": {
+                    "type": "number"
+                   },
+                   "w": {
+                    "type": "number"
+                   },
+                   "x": {
+                    "type": "number"
+                   },
+                   "y": {
+                    "type": "number"
+                   }
+                  },
+                  "required": [
+                   "x",
+                   "y",
+                   "w",
+                   "h"
+                  ]
+                 },
+                 "split": {
+                  "type": [
+                   "object",
+                   "null"
+                  ],
+                  "properties": {
+                   "after": {
+                    "$ref": "#view-layout-node"
+                   },
+                   "before": {
+                    "$ref": "#view-layout-node"
+                   },
+                   "direction": {
+                    "type": "string",
+                    "enum": [
+                     "horizontal",
+                     "vertical"
+                    ]
+                   },
+                   "ratio": {
+                    "type": "number"
+                   },
+                   "split_id": {
+                    "type": [
+                     "string",
+                     "null"
+                    ]
+                   }
+                  },
+                  "required": [
+                   "split_id",
+                   "direction",
+                   "ratio",
+                   "before",
+                   "after"
+                  ]
+                 }
+                },
+                "$anchor": "view-layout-node",
+                "required": [
+                 "rect"
+                ]
+               },
+               "blocks": {
+                "type": [
+                 "null",
+                 "array"
+                ],
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "block_id": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  },
+                  "label": {
+                   "type": "string"
+                  },
+                  "creator_name": {
+                   "type": "string"
+                  },
+                  "flavor": {
+                   "type": "string"
+                  },
+                  "host_id": {
+                   "type": "string"
+                  },
+                  "rect": {
+                   "type": "object",
+                   "properties": {
+                    "x": {
+                     "type": "number"
+                    },
+                    "y": {
+                     "type": "number"
+                    },
+                    "w": {
+                     "type": "number"
+                    },
+                    "h": {
+                     "type": "number"
+                    }
+                   },
+                   "required": [
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                   ],
+                   "additionalProperties": false
+                  }
+                 },
+                 "required": [
+                  "block_id",
+                  "label",
+                  "rect"
+                 ],
+                 "additionalProperties": false
+                }
+               }
+              },
+              "required": [
+               "layer_id",
+               "kind",
+               "bounds",
+               "layout",
+               "blocks"
+              ],
+              "additionalProperties": false
+             }
+            }
+           },
+           "required": [
+            "window_id",
+            "label",
+            "layers"
+           ],
+           "additionalProperties": false
+          }
+         }
+        },
+        "required": [
+         "revision",
+         "session_id",
+         "label",
+         "focused_window"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "session",
+       "attachment",
+       "view"
+      ],
+      "additionalProperties": false
+     },
+     "attached_sessions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "session": {
+         "type": "object",
+         "properties": {
+          "session_id": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "session_id",
+          "label"
+         ],
+         "additionalProperties": false
+        },
+        "view": {
+         "type": "object",
+         "properties": {
+          "revision": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "session_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "label": {
+           "type": "string"
+          },
+          "active_window_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "focused_window": {
+           "type": [
+            "null",
+            "object"
+           ],
+           "properties": {
+            "window_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "label": {
+             "type": "string"
+            },
+            "active": {
+             "type": "boolean"
+            },
+            "focused_block_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "zoomed_block_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "layers": {
+             "type": [
+              "null",
+              "array"
+             ],
+             "items": {
+              "type": "object",
+              "properties": {
+               "layer_id": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "kind": {
+                "type": "string"
+               },
+               "bounds": {
+                "type": "object",
+                "properties": {
+                 "x": {
+                  "type": "number"
+                 },
+                 "y": {
+                  "type": "number"
+                 },
+                 "w": {
+                  "type": "number"
+                 },
+                 "h": {
+                  "type": "number"
+                 }
+                },
+                "required": [
+                 "x",
+                 "y",
+                 "w",
+                 "h"
+                ],
+                "additionalProperties": false
+               },
+               "layout": {
+                "type": [
+                 "object",
+                 "null"
+                ],
+                "properties": {
+                 "block_id": {
+                  "type": [
+                   "string",
+                   "null"
+                  ]
+                 },
+                 "focused": {
+                  "type": "boolean"
+                 },
+                 "rect": {
+                  "type": "object",
+                  "properties": {
+                   "h": {
+                    "type": "number"
+                   },
+                   "w": {
+                    "type": "number"
+                   },
+                   "x": {
+                    "type": "number"
+                   },
+                   "y": {
+                    "type": "number"
+                   }
+                  },
+                  "required": [
+                   "x",
+                   "y",
+                   "w",
+                   "h"
+                  ]
+                 },
+                 "split": {
+                  "type": [
+                   "object",
+                   "null"
+                  ],
+                  "properties": {
+                   "after": {
+                    "$ref": "#view-layout-node"
+                   },
+                   "before": {
+                    "$ref": "#view-layout-node"
+                   },
+                   "direction": {
+                    "type": "string",
+                    "enum": [
+                     "horizontal",
+                     "vertical"
+                    ]
+                   },
+                   "ratio": {
+                    "type": "number"
+                   },
+                   "split_id": {
+                    "type": [
+                     "string",
+                     "null"
+                    ]
+                   }
+                  },
+                  "required": [
+                   "split_id",
+                   "direction",
+                   "ratio",
+                   "before",
+                   "after"
+                  ]
+                 }
+                },
+                "$anchor": "view-layout-node",
+                "required": [
+                 "rect"
+                ]
+               },
+               "blocks": {
+                "type": [
+                 "null",
+                 "array"
+                ],
+                "items": {
+                 "type": "object",
+                 "properties": {
+                  "block_id": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  },
+                  "label": {
+                   "type": "string"
+                  },
+                  "creator_name": {
+                   "type": "string"
+                  },
+                  "flavor": {
+                   "type": "string"
+                  },
+                  "host_id": {
+                   "type": "string"
+                  },
+                  "rect": {
+                   "type": "object",
+                   "properties": {
+                    "x": {
+                     "type": "number"
+                    },
+                    "y": {
+                     "type": "number"
+                    },
+                    "w": {
+                     "type": "number"
+                    },
+                    "h": {
+                     "type": "number"
+                    }
+                   },
+                   "required": [
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                   ],
+                   "additionalProperties": false
+                  }
+                 },
+                 "required": [
+                  "block_id",
+                  "label",
+                  "rect"
+                 ],
+                 "additionalProperties": false
+                }
+               }
+              },
+              "required": [
+               "layer_id",
+               "kind",
+               "bounds",
+               "layout",
+               "blocks"
+              ],
+              "additionalProperties": false
+             }
+            }
+           },
+           "required": [
+            "window_id",
+            "label",
+            "layers"
+           ],
+           "additionalProperties": false
+          },
+          "windows": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "window_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "label": {
+              "type": "string"
+             },
+             "active": {
+              "type": "boolean"
+             },
+             "focused_block_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "zoomed_block_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "layers": {
+              "type": [
+               "null",
+               "array"
+              ],
+              "items": {
+               "type": "object",
+               "properties": {
+                "layer_id": {
+                 "type": [
+                  "string",
+                  "null"
+                 ]
+                },
+                "kind": {
+                 "type": "string"
+                },
+                "bounds": {
+                 "type": "object",
+                 "properties": {
+                  "x": {
+                   "type": "number"
+                  },
+                  "y": {
+                   "type": "number"
+                  },
+                  "w": {
+                   "type": "number"
+                  },
+                  "h": {
+                   "type": "number"
+                  }
+                 },
+                 "required": [
+                  "x",
+                  "y",
+                  "w",
+                  "h"
+                 ],
+                 "additionalProperties": false
+                },
+                "layout": {
+                 "type": [
+                  "object",
+                  "null"
+                 ],
+                 "properties": {
+                  "block_id": {
+                   "type": [
+                    "string",
+                    "null"
+                   ]
+                  },
+                  "focused": {
+                   "type": "boolean"
+                  },
+                  "rect": {
+                   "type": "object",
+                   "properties": {
+                    "h": {
+                     "type": "number"
+                    },
+                    "w": {
+                     "type": "number"
+                    },
+                    "x": {
+                     "type": "number"
+                    },
+                    "y": {
+                     "type": "number"
+                    }
+                   },
+                   "required": [
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                   ]
+                  },
+                  "split": {
+                   "type": [
+                    "object",
+                    "null"
+                   ],
+                   "properties": {
+                    "after": {
+                     "$ref": "#view-layout-node"
+                    },
+                    "before": {
+                     "$ref": "#view-layout-node"
+                    },
+                    "direction": {
+                     "type": "string",
+                     "enum": [
+                      "horizontal",
+                      "vertical"
+                     ]
+                    },
+                    "ratio": {
+                     "type": "number"
+                    },
+                    "split_id": {
+                     "type": [
+                      "string",
+                      "null"
+                     ]
+                    }
+                   },
+                   "required": [
+                    "split_id",
+                    "direction",
+                    "ratio",
+                    "before",
+                    "after"
+                   ]
+                  }
+                 },
+                 "$anchor": "view-layout-node",
+                 "required": [
+                  "rect"
+                 ]
+                },
+                "blocks": {
+                 "type": [
+                  "null",
+                  "array"
+                 ],
+                 "items": {
+                  "type": "object",
+                  "properties": {
+                   "block_id": {
+                    "type": [
+                     "string",
+                     "null"
+                    ]
+                   },
+                   "label": {
+                    "type": "string"
+                   },
+                   "creator_name": {
+                    "type": "string"
+                   },
+                   "flavor": {
+                    "type": "string"
+                   },
+                   "host_id": {
+                    "type": "string"
+                   },
+                   "rect": {
+                    "type": "object",
+                    "properties": {
+                     "x": {
+                      "type": "number"
+                     },
+                     "y": {
+                      "type": "number"
+                     },
+                     "w": {
+                      "type": "number"
+                     },
+                     "h": {
+                      "type": "number"
+                     }
+                    },
+                    "required": [
+                     "x",
+                     "y",
+                     "w",
+                     "h"
+                    ],
+                    "additionalProperties": false
+                   }
+                  },
+                  "required": [
+                   "block_id",
+                   "label",
+                   "rect"
+                  ],
+                  "additionalProperties": false
+                 }
+                }
+               },
+               "required": [
+                "layer_id",
+                "kind",
+                "bounds",
+                "layout",
+                "blocks"
+               ],
+               "additionalProperties": false
+              }
+             }
+            },
+            "required": [
+             "window_id",
+             "label",
+             "layers"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "revision",
+          "session_id",
+          "label",
+          "focused_window"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "required": [
+        "session",
+        "view"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "client_id",
+     "server_status",
+     "attach_all",
+     "selected_session"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Initialize subscriptions, select a session and attach requested sessions."
+  },
+  {
+   "name": "session.close_layer",
+   "invoke": {
+    "method": "session.close_layer"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "layer_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Close a layer and its blocks."
+  },
+  {
+   "name": "session.close_window",
+   "invoke": {
+    "method": "session.close_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Close a window and its blocks."
+  },
+  {
+   "name": "session.create",
+   "invoke": {
+    "method": "session.create"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string"
+     },
+     "initial_windows": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "window_label": {
+         "type": "string"
+        },
+        "layout": {
+         "type": [
+          "null",
+          "object"
+         ]
+        }
+       },
+       "additionalProperties": false
+      }
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "initial_windows": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "window_id": {
+         "type": "string"
+        },
+        "block_ids": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "string"
+         }
+        },
+        "revision": {
+         "type": "integer",
+         "minimum": 0
+        }
+       },
+       "required": [
+        "window_id",
+        "block_ids",
+        "revision"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Create a session with optional initial windows."
+  },
+  {
+   "name": "session.describe_block",
+   "invoke": {
+    "method": "session.describe_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "block": {
+      "type": "object",
+      "properties": {
+       "block_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "label": {
+        "type": "string"
+       },
+       "creator_name": {
+        "type": "string"
+       },
+       "flavor": {
+        "type": "string"
+       },
+       "host_id": {
+        "type": "string"
+       },
+       "placement": {
+        "type": "string"
+       },
+       "window_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "block_id",
+       "label",
+       "placement"
+      ],
+      "additionalProperties": false
+     },
+     "api": {
+      "type": "object",
+      "properties": {
+       "events": {
+        "type": "object",
+        "additionalProperties": true
+       },
+       "methods": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "object",
+         "properties": {
+          "description": {
+           "type": "string"
+          },
+          "input_schema": true,
+          "output_schema": true,
+          "actions": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "name": {
+              "type": "string"
+             },
+             "title": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "category": {
+              "type": "string"
+             },
+             "keywords": {
+              "type": "string"
+             },
+             "args": true,
+             "repeats": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "name",
+             "title"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "additionalProperties": false
+        }
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "block"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return block metadata and its API."
+  },
+  {
+   "name": "session.destroy",
+   "invoke": {
+    "method": "session.destroy"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "End a session and close all of its blocks."
+  },
+  {
+   "name": "session.detach",
+   "invoke": {
+    "method": "session.detach"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "Detach this control stream from a session."
+  },
+  {
+   "name": "session.detach_block",
+   "invoke": {
+    "method": "session.detach_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Remove a block from its layout while keeping it alive."
+  },
+  {
+   "name": "session.float_block",
+   "invoke": {
+    "method": "session.float_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "bounds": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number"
+       },
+       "y": {
+        "type": "number"
+       },
+       "w": {
+        "type": "number"
+       },
+       "h": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "w",
+       "h"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id",
+     "bounds"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "layer_id",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Place a block in a floating layer."
+  },
+  {
+   "name": "session.focus_block",
+   "invoke": {
+    "method": "session.focus_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus a placed block."
+  },
+  {
+   "name": "session.focus_direction",
+   "invoke": {
+    "method": "session.focus_direction"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "direction": {
+      "type": "string",
+      "enum": [
+       "left",
+       "right",
+       "up",
+       "down"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "direction"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus the next pane in a spatial direction."
+  },
+  {
+   "name": "session.focus_next_pane",
+   "invoke": {
+    "method": "session.focus_next_pane"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "wrap": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus the next pane in layout order."
+  },
+  {
+   "name": "session.focus_next_window",
+   "invoke": {
+    "method": "session.focus_next_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "wrap": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus the next window in session order."
+  },
+  {
+   "name": "session.focus_previous_pane",
+   "invoke": {
+    "method": "session.focus_previous_pane"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "wrap": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus the previous pane in layout order."
+  },
+  {
+   "name": "session.focus_previous_window",
+   "invoke": {
+    "method": "session.focus_previous_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "wrap": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus the previous window in session order."
+  },
+  {
+   "name": "session.focus_window",
+   "invoke": {
+    "method": "session.focus_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "window_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Focus a session window."
+  },
+  {
+   "name": "session.list",
+   "invoke": {
+    "method": "session.list"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "sessions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "session_id": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "session_id",
+        "label"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "sessions"
+    ],
+    "additionalProperties": false
+   },
+   "description": "List live sessions."
+  },
+  {
+   "name": "session.list_blocks",
+   "invoke": {
+    "method": "session.list_blocks"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "blocks": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "block_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "label": {
+         "type": "string"
+        },
+        "creator_name": {
+         "type": "string"
+        },
+        "flavor": {
+         "type": "string"
+        },
+        "host_id": {
+         "type": "string"
+        },
+        "placement": {
+         "type": "string"
+        },
+        "window_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "required": [
+        "block_id",
+        "label",
+        "placement"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "blocks"
+    ],
+    "additionalProperties": false
+   },
+   "description": "List placed and detached blocks in a session."
+  },
+  {
+   "name": "session.list_clients",
+   "invoke": {
+    "method": "session.list_clients"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "clients": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "client_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "principal": {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string"
+          },
+          "transport": {
+           "type": "string"
+          },
+          "display": {
+           "type": "string"
+          },
+          "remote_addr": {
+           "type": "string"
+          },
+          "uid": {
+           "type": [
+            "null",
+            "integer"
+           ]
+          },
+          "gid": {
+           "type": [
+            "null",
+            "integer"
+           ]
+          },
+          "pid": {
+           "type": [
+            "null",
+            "integer"
+           ]
+          },
+          "sid": {
+           "type": "string"
+          },
+          "user_id": {
+           "type": "string"
+          },
+          "login_name": {
+           "type": "string"
+          },
+          "node": {
+           "type": "string"
+          },
+          "tags": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          },
+          "path": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "kind",
+          "transport",
+          "display"
+         ],
+         "additionalProperties": false
+        },
+        "info": {
+         "type": "object",
+         "properties": {
+          "kind": {
+           "type": "string"
+          },
+          "platform": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "version": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": false
+        },
+        "connected_at": {
+         "type": "string"
+        },
+        "connection_state": {
+         "type": "string"
+        },
+        "connection_lost_at": {
+         "type": [
+          "null",
+          "string"
+         ]
+        }
+       },
+       "required": [
+        "client_id",
+        "principal",
+        "connected_at"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "clients"
+    ],
+    "additionalProperties": false
+   },
+   "description": "List control clients attached to a session."
+  },
+  {
+   "name": "session.lower_layer",
+   "invoke": {
+    "method": "session.lower_layer"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "relative_layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "layer_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Move a floating layer down in stacking order."
+  },
+  {
+   "name": "session.move",
+   "invoke": {
+    "method": "session.move"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "before_session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "description": "Reorder sessions: put session_id before before_session_id (or last)."
+  },
+  {
+   "name": "session.move_block",
+   "invoke": {
+    "method": "session.move_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "anchor_block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "direction": {
+      "type": [
+       "null",
+       "string"
+      ],
+      "enum": [
+       "horizontal",
+       "vertical"
+      ]
+     },
+     "side": {
+      "type": [
+       "null",
+       "string"
+      ],
+      "enum": [
+       "before",
+       "after"
+      ]
+     },
+     "ratio": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id",
+     "anchor_block_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "created_split_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "removed_split_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "created_split_id",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Move a block to another layout location."
+  },
+  {
+   "name": "session.move_window",
+   "invoke": {
+    "method": "session.move_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "before_window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "window_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Reorder a session window."
+  },
+  {
+   "name": "session.new_block",
+   "invoke": {
+    "method": "session.new_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "flavor": {
+      "type": "string"
+     },
+     "options": true,
+     "label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id",
+     "flavor"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "block_id",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Create a detached block."
+  },
+  {
+   "name": "session.new_layer",
+   "invoke": {
+    "method": "session.new_layer"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "bounds": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number"
+       },
+       "y": {
+        "type": "number"
+       },
+       "w": {
+        "type": "number"
+       },
+       "h": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "w",
+       "h"
+      ],
+      "additionalProperties": false
+     },
+     "layout": {
+      "type": [
+       "null",
+       "object"
+      ]
+     },
+     "focus": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id",
+     "bounds",
+     "layout"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "block_ids": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "layer_id",
+     "block_ids",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Create a floating layer with a block layout."
+  },
+  {
+   "name": "session.new_split",
+   "invoke": {
+    "method": "session.new_split"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "anchor_block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "direction": {
+      "type": "string",
+      "enum": [
+       "horizontal",
+       "vertical"
+      ]
+     },
+     "side": {
+      "type": "string",
+      "enum": [
+       "before",
+       "after"
+      ]
+     },
+     "ratio": {
+      "type": "number"
+     },
+     "layout": {
+      "type": [
+       "null",
+       "object"
+      ]
+     },
+     "focus": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id",
+     "direction",
+     "side",
+     "layout"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "anchor_block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "block_ids": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "split_ids": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "anchor_block_id",
+     "block_ids",
+     "split_ids",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Split a pane and create the requested blocks."
+  },
+  {
+   "name": "session.new_window",
+   "invoke": {
+    "method": "session.new_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_label": {
+      "type": "string"
+     },
+     "layout": {
+      "type": [
+       "null",
+       "object"
+      ]
+     },
+     "focus": {
+      "type": [
+       "null",
+       "boolean"
+      ]
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "block_ids": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "window_id",
+     "block_ids",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Create a window with the requested block layout."
+  },
+  {
+   "name": "session.own_block",
+   "invoke": {
+    "method": "session.own_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     },
+     "block_ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "mode": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Take the size of blocks (mode take): this client sizes them."
+  },
+  {
+   "name": "session.raise_layer",
+   "invoke": {
+    "method": "session.raise_layer"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "relative_layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "layer_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Move a floating layer up in stacking order."
+  },
+  {
+   "name": "session.resize_layer",
+   "invoke": {
+    "method": "session.resize_layer"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "layer_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "bounds": {
+      "type": "object",
+      "properties": {
+       "x": {
+        "type": "number"
+       },
+       "y": {
+        "type": "number"
+       },
+       "w": {
+        "type": "number"
+       },
+       "h": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "w",
+       "h"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "session_id",
+     "layer_id",
+     "bounds"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Change a floating layer's bounds."
+  },
+  {
+   "name": "session.resize_pane",
+   "invoke": {
+    "method": "session.resize_pane"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "direction": {
+      "type": "string",
+      "enum": [
+       "horizontal",
+       "vertical"
+      ]
+     },
+     "before_block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "after_block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ratio": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "session_id",
+     "direction",
+     "before_block_id",
+     "after_block_id",
+     "ratio"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Adjust a tiled split ratio."
+  },
+  {
+   "name": "session.set_block_label",
+   "invoke": {
+    "method": "session.set_block_label"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Change a block label."
+  },
+  {
+   "name": "session.set_label",
+   "invoke": {
+    "method": "session.set_label"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Change a session label."
+  },
+  {
+   "name": "session.set_layer_state",
+   "invoke": {
+    "method": "session.set_layer_state"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "layer_id": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     },
+     "focus": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id",
+     "layer_id",
+     "state"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Set a floating layer's state (normal, minimized, maximized), optionally focusing it."
+  },
+  {
+   "name": "session.set_window_label",
+   "invoke": {
+    "method": "session.set_window_label"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id",
+     "window_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Change a window label."
+  },
+  {
+   "name": "session.swap_blocks",
+   "invoke": {
+    "method": "session.swap_blocks"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "other_block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "block_id",
+     "other_block_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Exchange two blocks' layout positions."
+  },
+  {
+   "name": "session.view",
+   "invoke": {
+    "method": "session.view"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "session_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "label": {
+      "type": "string"
+     },
+     "active_window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "focused_window": {
+      "type": [
+       "null",
+       "object"
+      ],
+      "properties": {
+       "window_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "label": {
+        "type": "string"
+       },
+       "active": {
+        "type": "boolean"
+       },
+       "focused_block_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "zoomed_block_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "layers": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "layer_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "kind": {
+           "type": "string"
+          },
+          "bounds": {
+           "type": "object",
+           "properties": {
+            "x": {
+             "type": "number"
+            },
+            "y": {
+             "type": "number"
+            },
+            "w": {
+             "type": "number"
+            },
+            "h": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+           ],
+           "additionalProperties": false
+          },
+          "layout": {
+           "type": [
+            "object",
+            "null"
+           ],
+           "properties": {
+            "block_id": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "focused": {
+             "type": "boolean"
+            },
+            "rect": {
+             "type": "object",
+             "properties": {
+              "h": {
+               "type": "number"
+              },
+              "w": {
+               "type": "number"
+              },
+              "x": {
+               "type": "number"
+              },
+              "y": {
+               "type": "number"
+              }
+             },
+             "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+             ]
+            },
+            "split": {
+             "type": [
+              "object",
+              "null"
+             ],
+             "properties": {
+              "after": {
+               "$ref": "#view-layout-node"
+              },
+              "before": {
+               "$ref": "#view-layout-node"
+              },
+              "direction": {
+               "type": "string",
+               "enum": [
+                "horizontal",
+                "vertical"
+               ]
+              },
+              "ratio": {
+               "type": "number"
+              },
+              "split_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              }
+             },
+             "required": [
+              "split_id",
+              "direction",
+              "ratio",
+              "before",
+              "after"
+             ]
+            }
+           },
+           "$anchor": "view-layout-node",
+           "required": [
+            "rect"
+           ]
+          },
+          "blocks": {
+           "type": [
+            "null",
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "block_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "label": {
+              "type": "string"
+             },
+             "creator_name": {
+              "type": "string"
+             },
+             "flavor": {
+              "type": "string"
+             },
+             "host_id": {
+              "type": "string"
+             },
+             "rect": {
+              "type": "object",
+              "properties": {
+               "x": {
+                "type": "number"
+               },
+               "y": {
+                "type": "number"
+               },
+               "w": {
+                "type": "number"
+               },
+               "h": {
+                "type": "number"
+               }
+              },
+              "required": [
+               "x",
+               "y",
+               "w",
+               "h"
+              ],
+              "additionalProperties": false
+             }
+            },
+            "required": [
+             "block_id",
+             "label",
+             "rect"
+            ],
+            "additionalProperties": false
+           }
+          }
+         },
+         "required": [
+          "layer_id",
+          "kind",
+          "bounds",
+          "layout",
+          "blocks"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "window_id",
+       "label",
+       "layers"
+      ],
+      "additionalProperties": false
+     },
+     "windows": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "window_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "label": {
+         "type": "string"
+        },
+        "active": {
+         "type": "boolean"
+        },
+        "focused_block_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "zoomed_block_id": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "layers": {
+         "type": [
+          "null",
+          "array"
+         ],
+         "items": {
+          "type": "object",
+          "properties": {
+           "layer_id": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "kind": {
+            "type": "string"
+           },
+           "bounds": {
+            "type": "object",
+            "properties": {
+             "x": {
+              "type": "number"
+             },
+             "y": {
+              "type": "number"
+             },
+             "w": {
+              "type": "number"
+             },
+             "h": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "x",
+             "y",
+             "w",
+             "h"
+            ],
+            "additionalProperties": false
+           },
+           "layout": {
+            "type": [
+             "object",
+             "null"
+            ],
+            "properties": {
+             "block_id": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "focused": {
+              "type": "boolean"
+             },
+             "rect": {
+              "type": "object",
+              "properties": {
+               "h": {
+                "type": "number"
+               },
+               "w": {
+                "type": "number"
+               },
+               "x": {
+                "type": "number"
+               },
+               "y": {
+                "type": "number"
+               }
+              },
+              "required": [
+               "x",
+               "y",
+               "w",
+               "h"
+              ]
+             },
+             "split": {
+              "type": [
+               "object",
+               "null"
+              ],
+              "properties": {
+               "after": {
+                "$ref": "#view-layout-node"
+               },
+               "before": {
+                "$ref": "#view-layout-node"
+               },
+               "direction": {
+                "type": "string",
+                "enum": [
+                 "horizontal",
+                 "vertical"
+                ]
+               },
+               "ratio": {
+                "type": "number"
+               },
+               "split_id": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               }
+              },
+              "required": [
+               "split_id",
+               "direction",
+               "ratio",
+               "before",
+               "after"
+              ]
+             }
+            },
+            "$anchor": "view-layout-node",
+            "required": [
+             "rect"
+            ]
+           },
+           "blocks": {
+            "type": [
+             "null",
+             "array"
+            ],
+            "items": {
+             "type": "object",
+             "properties": {
+              "block_id": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "label": {
+               "type": "string"
+              },
+              "creator_name": {
+               "type": "string"
+              },
+              "flavor": {
+               "type": "string"
+              },
+              "host_id": {
+               "type": "string"
+              },
+              "rect": {
+               "type": "object",
+               "properties": {
+                "x": {
+                 "type": "number"
+                },
+                "y": {
+                 "type": "number"
+                },
+                "w": {
+                 "type": "number"
+                },
+                "h": {
+                 "type": "number"
+                }
+               },
+               "required": [
+                "x",
+                "y",
+                "w",
+                "h"
+               ],
+               "additionalProperties": false
+              }
+             },
+             "required": [
+              "block_id",
+              "label",
+              "rect"
+             ],
+             "additionalProperties": false
+            }
+           }
+          },
+          "required": [
+           "layer_id",
+           "kind",
+           "bounds",
+           "layout",
+           "blocks"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       "required": [
+        "window_id",
+        "label",
+        "layers"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "revision",
+     "session_id",
+     "label",
+     "focused_window"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return windows, layers, layouts and focus for a session."
+  },
+  {
+   "name": "session.zoom_block",
+   "invoke": {
+    "method": "session.zoom_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "zoom": {
+      "type": [
+       "null",
+       "boolean"
+      ]
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "block_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "zoomed": {
+      "type": "boolean"
+     },
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "block_id",
+     "zoomed",
+     "revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Toggle zoom for a placed block."
+  }
+ ],
+ "block_types": [
+  {
+   "creator": "com.superlogical.terminal",
+   "flavors": [
+    "com.superlogical.terminal.shell"
+   ],
+   "methods": [
+    {
+     "name": "clear",
+     "invoke": {
+      "method": "com.superlogical.terminal.clear"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "description": "Terminal clear operation.",
+     "actions": [
+      {
+       "name": "clear",
+       "title": "Clear Terminal",
+       "description": "Clear the screen and scrollback.",
+       "category": "Pane",
+       "keywords": "terminal clear screen scrollback erase cmd+k ctrl+l"
+      }
+     ]
+    },
+    {
+     "name": "download_begin",
+     "invoke": {
+      "method": "com.superlogical.terminal.download_begin"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "ref": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path",
+       "ref"
+      ],
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "size": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "ticket": {
+        "type": "string"
+       },
+       "expires_in_ms": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Start a file download (a path from the terminal's directory, or ~); receive the bytes on /api/data with the ticket."
+    },
+    {
+     "name": "format",
+     "invoke": {
+      "method": "com.superlogical.terminal.format"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "format": {
+        "type": "string"
+       },
+       "trim": {
+        "type": "boolean"
+       },
+       "unwrap": {
+        "type": "boolean"
+       },
+       "extra_charsets": {
+        "type": "boolean"
+       },
+       "extra_cursor": {
+        "type": "boolean"
+       },
+       "extra_hyperlink": {
+        "type": "boolean"
+       },
+       "extra_keyboard": {
+        "type": "boolean"
+       },
+       "extra_kitty_keyboard": {
+        "type": "boolean"
+       },
+       "extra_modes": {
+        "type": "boolean"
+       },
+       "extra_palette": {
+        "type": "boolean"
+       },
+       "extra_protection": {
+        "type": "boolean"
+       },
+       "extra_pwd": {
+        "type": "boolean"
+       },
+       "extra_scrolling_region": {
+        "type": "boolean"
+       },
+       "extra_style": {
+        "type": "boolean"
+       },
+       "extra_tabstops": {
+        "type": "boolean"
+       }
+      },
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "content": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "content"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Terminal format operation."
+    },
+    {
+     "name": "process",
+     "invoke": {
+      "method": "com.superlogical.terminal.process"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "last_exit": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "exit_code": {
+          "type": "integer"
+         },
+         "error": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "exit_code"
+        ],
+        "additionalProperties": false
+       },
+       "child": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "pid": {
+          "type": "integer"
+         },
+         "user_id": {
+          "type": "integer"
+         },
+         "user": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
+         "path": {
+          "type": "string"
+         },
+         "invoked_path": {
+          "type": "string"
+         },
+         "argv0": {
+          "type": "string"
+         },
+         "script": {
+          "type": "string"
+         },
+         "cwd": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "pid",
+         "user_id",
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "foreground": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "pid": {
+          "type": "integer"
+         },
+         "user_id": {
+          "type": "integer"
+         },
+         "user": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
+         "path": {
+          "type": "string"
+         },
+         "invoked_path": {
+          "type": "string"
+         },
+         "argv0": {
+          "type": "string"
+         },
+         "script": {
+          "type": "string"
+         },
+         "cwd": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "pid",
+         "user_id",
+         "name"
+        ],
+        "additionalProperties": false
+       },
+       "ancestors": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "pid": {
+           "type": "integer"
+          },
+          "user_id": {
+           "type": "integer"
+          },
+          "user": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "path": {
+           "type": "string"
+          },
+          "invoked_path": {
+           "type": "string"
+          },
+          "argv0": {
+           "type": "string"
+          },
+          "script": {
+           "type": "string"
+          },
+          "cwd": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "pid",
+          "user_id",
+          "name"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "home": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "last_exit"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Terminal process operation."
+    },
+    {
+     "name": "program_status",
+     "invoke": {
+      "method": "com.superlogical.terminal.program_status"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "records": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "state": {
+           "type": "string"
+          },
+          "kind": {
+           "type": "string"
+          },
+          "progress": {
+           "type": [
+            "null",
+            "integer"
+           ],
+           "minimum": 0,
+           "maximum": 255
+          },
+          "app": {
+           "type": "string"
+          },
+          "effective_app": {
+           "type": "string"
+          },
+          "title": {
+           "type": "string"
+          },
+          "msg": {
+           "type": "string"
+          },
+          "updated_at": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "owner": {
+           "type": [
+            "null",
+            "object"
+           ],
+           "properties": {
+            "pid": {
+             "type": "integer"
+            },
+            "name": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "pid",
+            "name"
+           ],
+           "additionalProperties": false
+          }
+         },
+         "required": [
+          "state",
+          "updated_at"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "records"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Terminal program_status operation."
+    },
+    {
+     "name": "pwd",
+     "invoke": {
+      "method": "com.superlogical.terminal.pwd"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "pwd": {
+        "type": "string"
+       },
+       "owner": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "pid": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "pid",
+         "name"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Terminal pwd operation."
+    },
+    {
+     "name": "reset",
+     "invoke": {
+      "method": "com.superlogical.terminal.reset"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "description": "Terminal reset operation.",
+     "actions": [
+      {
+       "name": "reset",
+       "title": "Reset Terminal",
+       "description": "Reset the terminal screen, scrollback, and emulator state.",
+       "category": "Pane",
+       "keywords": "terminal reset clear scrollback emulator can ris"
+      }
+     ]
+    },
+    {
+     "name": "resize",
+     "invoke": {
+      "method": "com.superlogical.terminal.resize"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "columns": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "rows": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "cell_width_px": {
+        "type": [
+         "null",
+         "integer"
+        ],
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "cell_height_px": {
+        "type": [
+         "null",
+         "integer"
+        ],
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "mode": {
+        "type": "string",
+        "description": "With advisory, record a desired size and resize only for the owner or an unowned block, claiming ownership if unowned. With take, resize and make the caller owner. Empty or omitted means take. With release, remove the desired size and, if owner, promote the newest remaining advisory. Supplied dimensions are ignored for release. Without a caller, every mode resizes without changing ownership and requires valid dimensions.",
+        "enum": [
+         "",
+         "advisory",
+         "take",
+         "release"
+        ]
+       }
+      },
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "description": "Terminal resize operation."
+    },
+    {
+     "name": "set_theme",
+     "invoke": {
+      "method": "com.superlogical.terminal.set_theme"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "foreground": {
+        "type": "string"
+       },
+       "background": {
+        "type": "string"
+       },
+       "cursor": {
+        "type": "string"
+       },
+       "palette": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "scheme": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "description": "Terminal set_theme operation."
+    },
+    {
+     "name": "size",
+     "invoke": {
+      "method": "com.superlogical.terminal.size"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "columns": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "rows": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "cell_width_px": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "cell_height_px": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "owner": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "desired": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "client_id": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "columns": {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 4294967295
+          },
+          "rows": {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 4294967295
+          },
+          "updated_at": {
+           "type": "string",
+           "format": "date-time"
+          }
+         },
+         "required": [
+          "client_id",
+          "columns",
+          "rows",
+          "updated_at"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "columns",
+       "rows",
+       "cell_width_px",
+       "cell_height_px",
+       "owner",
+       "desired"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Terminal size operation."
+    },
+    {
+     "name": "title",
+     "invoke": {
+      "method": "com.superlogical.terminal.title"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "owner": {
+        "type": [
+         "null",
+         "object"
+        ],
+        "properties": {
+         "pid": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "pid",
+         "name"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "title"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Terminal title operation."
+    },
+    {
+     "name": "upload_begin",
+     "invoke": {
+      "method": "com.superlogical.terminal.upload_begin"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "size": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "batch": {
+        "type": "string"
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "index": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "ref",
+       "name",
+       "size"
+      ],
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "ticket": {
+        "type": "string"
+       },
+       "expires_in_ms": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Start a file upload into the terminal's uploads directory; send the bytes on /api/data with the ticket."
+    },
+    {
+     "name": "write",
+     "invoke": {
+      "method": "com.superlogical.terminal.write"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "data": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "data"
+      ],
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "bytes_written": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "bytes_written"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Terminal write operation."
+    }
+   ]
+  }
+ ]
+}

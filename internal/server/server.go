@@ -114,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/control", s.control)
 	mux.HandleFunc("GET /api/data", s.data)
+	mux.HandleFunc("GET /api/help", serveHelp)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}` + "\n"))
@@ -294,6 +295,13 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if resumed {
 		cw["resumed"] = true
 	}
+	if c.info["kind"] != "cli" {
+		event := "client_joined"
+		if resumed {
+			event = "client_changed"
+		}
+		s.clientEventLocked(event, object{"client": s.clientEntryLocked(c)})
+	}
 	welcome := object{"type": "welcome", "protocol": controlProtocol,
 		"api_revision": rev, "api_server_revision": apiRevision, "api_min_revision": apiMinRevision,
 		"server": object{"name": "atlantis", "version": Version, "host_id": s.hostID, "instance_id": s.instanceID},
@@ -314,6 +322,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			c.lostAt = time.Now()
 			if c.info["kind"] == "cli" {
 				delete(s.clients, c.token)
+			} else {
+				s.clientEventLocked("client_changed", object{"client": s.clientEntryLocked(c)})
 			}
 		}
 		s.mu.Unlock()
@@ -429,6 +439,9 @@ func (s *Server) expireClientsLocked() {
 	for token, c := range s.clients {
 		if c.conn == nil && time.Since(c.lostAt) > resumeWindow {
 			delete(s.clients, token)
+			if c.info["kind"] != "cli" {
+				s.clientEventLocked("client_left", object{"client_id": c.id})
+			}
 		}
 	}
 }

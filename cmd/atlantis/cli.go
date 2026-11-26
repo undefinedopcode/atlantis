@@ -11,6 +11,8 @@ package main
 //	atlantis window ls|new|inspect|focus|rename|close|move
 //	atlantis capture | send | send-key           (block capture|send|send-key)
 //	atlantis client ls|inspect, actions, keymap
+//	atlantis events | wait | api call|list|describe
+//	atlantis server start|logs
 //	atlantis version
 //
 // Flags may come before or after a command's arguments; "--" ends them.
@@ -93,10 +95,17 @@ func commands() map[string]*command {
 			"inspect": {summary: "a client, its sessions and actions: inspect [CLIENT]", run: cmdClientInspect},
 		}},
 		"actions": {summary: "the server's actions (-C CLIENT: a client's)", run: cmdActions},
-		"keymap":  {summary: "the keymap a client gets: keymap [--request FILE]", run: cmdKeymap},
-		"new":     sessionNew,
-		"ls":      sessionLs,
-		"kill":    sessionKill,
+		"events":  {summary: "what happens on the server, until interrupted: events [-s SESSION] [--all] [--json]", run: cmdEvents},
+		"wait":    {summary: "until a block's program ends (its status), or a window or session goes: wait TARGET", run: cmdWait},
+		"api": {summary: "the control API itself", sub: map[string]*command{
+			"call":     {summary: "call a method: call METHOD [ARGS|@FILE|-] [-s SESSION]", run: cmdAPICall},
+			"list":     {summary: "every method, block methods too", run: cmdAPIList},
+			"describe": {summary: "a method's description and schemas: describe METHOD", run: cmdAPIDescribe},
+		}},
+		"keymap": {summary: "the keymap a client gets: keymap [--request FILE]", run: cmdKeymap},
+		"new":    sessionNew,
+		"ls":     sessionLs,
+		"kill":   sessionKill,
 		"session": {summary: "sessions", sub: map[string]*command{
 			"new":     sessionNew,
 			"ls":      sessionLs,
@@ -107,6 +116,8 @@ func commands() map[string]*command {
 		}},
 		"server": {summary: "the server", sub: map[string]*command{
 			"run":    {summary: "run a server in the foreground (as atlantis serve)", run: nil},
+			"start":  {summary: "start a server in the background, unless one is running: start [serve's flags]", run: cmdServerStart},
+			"logs":   {summary: "a background server's log: logs [-f] [-n N] [--all]", run: cmdServerLogs},
 			"status": {summary: "the server's status", run: cmdServerStatus},
 			"stop":   {summary: "stop the server: stop [--discard] [--if-idle]", run: cmdServerStop},
 		}},

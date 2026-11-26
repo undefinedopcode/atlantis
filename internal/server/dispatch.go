@@ -33,6 +33,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		return s.tailscaleRequest(c, method, a)
 	case "server.stop":
 		return s.stopLocked(c, a)
+	case "help.all":
+		return help(), nil
 	case "server.whoami":
 		return object{"principal": c.principal, "client_id": c.id}, nil
 	case "session.list":
@@ -57,6 +59,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		} else {
 			c.info["label"] = label
 		}
+		s.clientEventLocked("client_changed", object{"client": s.clientEntryLocked(c)})
 		return object{}, nil
 	case "client.list":
 		return object{"clients": s.clientListLocked()}, nil
@@ -77,6 +80,11 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell"}}}}}, nil
 	}
 
+	// The rest are about a session (and perhaps a block in it).
+	if !strings.HasPrefix(method, "session.") && !strings.HasPrefix(method, "block.") &&
+		!strings.HasPrefix(method, terminalCreator+".") && method != "data.connect" && method != "client.key" {
+		return nil, &apiError{"method_not_found", "method not implemented: " + method}
+	}
 	v := s.session(str(a, "session_id"))
 	if v == nil {
 		return nil, &apiError{"session_not_found", "session not found"}
@@ -637,6 +645,14 @@ func (s *Server) describeLocked(v *model.Session, b *model.Block) object {
 func (s *Server) clientListLocked() []any {
 	out := []any{}
 	for _, c := range s.clients {
+		out = append(out, s.clientEntryLocked(c))
+	}
+	return out
+}
+
+// clientEntryLocked: a client as client.list and the client events show it.
+func (s *Server) clientEntryLocked(c *client) object {
+	{
 		state := "connected"
 		if c.conn == nil {
 			state = "lost"
@@ -650,9 +666,19 @@ func (s *Server) clientListLocked() []any {
 		if c.actionList != nil {
 			o["actions"] = c.actionList
 		}
-		out = append(out, o)
+		return o
 	}
-	return out
+}
+
+// clientEventLocked tells clients listening to everything (event_scope
+// "all") that a client joined, changed or left. Command lines come and go
+// too often to be worth telling.
+func (s *Server) clientEventLocked(kind string, payload object) {
+	for _, o := range s.clients {
+		if o.conn != nil && o.listening && o.all {
+			s.sendLocked(o, kind, payload)
+		}
+	}
 }
 
 // parseBounds reads {x,y,w,h} or [x,y,w,h] (rexia's spelling).

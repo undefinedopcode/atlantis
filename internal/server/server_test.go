@@ -1036,3 +1036,90 @@ func TestSessionsSurviveARestart(t *testing.T) {
 		t.Fatalf("saved %s: %v", data, err)
 	}
 }
+
+// The catalogue lists only what is implemented: no method in it is
+// method_not_found, nor any of its terminal methods.
+func TestHelpCatalogue(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	cat := r.must("help.all", map[string]any{})
+	methods, _ := cat["methods"].([]any)
+	if len(methods) < 60 {
+		t.Fatalf("%d methods", len(methods))
+	}
+	created := r.must("session.create", map[string]any{"label": "help"})
+	sid := created["session_id"].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	skip := map[string]bool{"session.destroy": true, "server.stop": true, "session.detach": true,
+		"client.perform": true, "data.connect": true}
+	for _, raw := range methods {
+		m := raw.(map[string]any)
+		name := m["name"].(string)
+		if m["input_schema"] == nil || m["description"] == nil {
+			t.Errorf("%s: no schema or description", name)
+		}
+		if skip[name] {
+			continue
+		}
+		// Arguments that are no use, but enough to reach the method.
+		_, e := r.call(name, map[string]any{"session_id": sid, "block_id": "block:none"})
+		if e["code"] == "method_not_found" {
+			t.Errorf("%s is catalogued but not implemented: %v", name, e)
+		}
+	}
+	types := cat["block_types"].([]any)
+	for _, raw := range types[0].(map[string]any)["methods"].([]any) {
+		m := raw.(map[string]any)
+		method := m["invoke"].(map[string]any)["method"].(string)
+		_, e := r.call(method, map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{"bogus": 1}})
+		if e["code"] == "method_not_found" {
+			t.Errorf("%s is catalogued but not implemented", method)
+		}
+	}
+	resp, err := http.Get(strings.Replace(url, "ws", "http", 1) + "/api/help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var served map[string]any
+	if json.NewDecoder(resp.Body).Decode(&served) != nil || len(served["methods"].([]any)) != len(methods) {
+		t.Fatal("/api/help")
+	}
+}
+
+// Clients listening to everything hear others join, change and leave;
+// command lines aren't announced.
+func TestClientEvents(t *testing.T) {
+	_, url := start(t)
+	watcher := connect(t, url, nil)
+	watcher.must("session.attach_all", map[string]any{"event_scope": "all"})
+	app := connect(t, url, nil)
+	appID := app.welcome["client"].(map[string]any)["id"]
+	if c := watcher.event("client_joined")["client"].(map[string]any); c["client_id"] != appID {
+		t.Fatalf("joined %v", c)
+	}
+	app.must("client.set_label", map[string]any{"label": "laptop"})
+	if c := watcher.event("client_changed")["client"].(map[string]any); c["info"].(map[string]any)["label"] != "laptop" {
+		t.Fatalf("changed %v", c)
+	}
+	cli := dial(t, url, "/api/control", controlProtocol)
+	r := &rex{t: t, conn: cli}
+	r.write(map[string]any{"type": "hello", "api_revision": 18, "api_min_revision": 8,
+		"client": map[string]any{"name": "atlantis", "kind": "cli"}})
+	r.read()
+	r.must("session.list", map[string]any{})
+	cli.Close(websocket.StatusNormalClosure, "")
+	app.conn.Close(websocket.StatusNormalClosure, "")
+	// The app's connection is lost (it may come back); the command line is
+	// never mentioned.
+	c := watcher.event("client_changed")["client"].(map[string]any)
+	if c["client_id"] != appID || c["connection_state"] != "lost" {
+		t.Fatalf("lost: %v", c)
+	}
+	for _, m := range watcher.events {
+		if strings.Contains(fmt.Sprint(m), "\"cli\"") || strings.Contains(fmt.Sprint(m), "kind:cli") {
+			t.Fatalf("a command line announced: %v", m)
+		}
+	}
+}

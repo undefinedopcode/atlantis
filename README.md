@@ -30,6 +30,8 @@ bin/atlantis ls                     # sessions; new, kill, session rename|move|i
 bin/atlantis window ls              # window new|inspect|focus|rename|close|move
 bin/atlantis capture                # a terminal's text; send, send-key
 bin/atlantis client ls              # client inspect, actions, keymap
+bin/atlantis events --all           # wait, api call|list|describe
+bin/atlantis server start           # in the background; server logs -f
 bin/atlantis server status          # server stop [--discard], config check|reload
 ```
 
