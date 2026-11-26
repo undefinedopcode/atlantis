@@ -18,9 +18,11 @@ unless told otherwise. `atlantis block ls` lists the session's terminals
 `$REX_BLOCK` you are outside atlantis: `atlantis ls` lists sessions, and you
 name one with `-s SESSION`.
 
-Sessions, windows and blocks are named by id (or a unique part of it, as the
-lists show), label, or position (1 is first). Give the terminals you open a
-`--label`, and use it after; or keep the short id they print.
+Sessions, windows and blocks are named by id (or its first 8 hex digits, as
+the lists show), label (any case), or a tab's position (1 is first). A name
+that fits more than one is refused with the choices. Give the terminals you
+open a `--label` (one not already used), and use it after; or keep the short
+id they print.
 
 ## Recipes
 

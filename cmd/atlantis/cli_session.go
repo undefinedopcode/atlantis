@@ -212,7 +212,7 @@ func cmdKill(c *cli, args []string) error {
 	// All found before any goes: positions and labels shift.
 	var targets []sessionRef
 	for _, w := range words {
-		s, err := resolveSession(sessions, w)
+		s, err := c.findSession(conn, sessions, w)
 		if err != nil {
 			return err
 		}
@@ -314,7 +314,7 @@ func (c *cli) session(words []string, i int) (*client.Conn, sessionRef, error) {
 	if i < len(words) {
 		ref = words[i]
 	}
-	s, err := resolveSession(sessions, ref)
+	s, err := c.findSession(conn, sessions, ref)
 	if err != nil {
 		conn.Close()
 		return nil, sessionRef{}, err
@@ -381,7 +381,9 @@ func cmdSessionMove(c *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	beforeID, err := placeBefore(sessions, s.ID, *before, *after, *index, "session")
+	beforeID, err := placeBefore(sessions, s.ID, *before, *after, *index, "session", func(ref string) (sessionRef, error) {
+		return c.findSession(conn, sessions, ref)
+	})
 	if err != nil {
 		return err
 	}

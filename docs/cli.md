@@ -35,12 +35,23 @@ Anywhere on the line, before or after the command's own arguments:
 
 `--` ends the flags: what follows is a command to run.
 
+## Names
+
+Sessions, windows, blocks and clients are found by the server's rules
+(`target.resolve`, as every client has them; docs/protocol.md), best
+first: a whole id (`block:…`, or without its `block:`), a label in any
+case, a window's position (1 is the first tab), then 4 to 32 hex digits
+of an id, its start (as the lists show ids) or its end. A name that fits
+more than one is refused, with what it could be. Only if the server
+finds nothing does the command line also try a session's or block's
+position in its list, and a client's app name. (Against a server
+without `target.resolve`, those rules and exact labels alone.)
+
 ## Sessions
 
-A SESSION is an id (whole, or a unique start or end of it, as `ls` shows
-them), a label, or a position in the list (1 is first). Left out, it is the
-session the command runs in (`$REX_SESSION`, set in every shell atlantis
-starts), else the only one there is.
+A SESSION is named as above. Left out, it is the session the command runs
+in (`$REX_SESSION`, set in every shell atlantis starts), else the only one
+there is.
 
 | | |
 |---|---|
@@ -55,9 +66,8 @@ starts), else the only one there is.
 
 ## Windows
 
-A WINDOW is an id, a label or a position (1 is the first tab), in the
-session `-s` names (else as above). Left out: the window the command runs
-in, else the active one.
+A WINDOW is named as above, in the session `-s` names (else as above). Left
+out: the window the command runs in, else the active one.
 
 | | |
 |---|---|

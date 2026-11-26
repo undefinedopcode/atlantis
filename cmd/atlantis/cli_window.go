@@ -64,8 +64,23 @@ func (c *cli) target(tf targetFlags, windowRef string, wantBlock bool) (*target,
 	}
 	blockRef := deref(tf.block)
 	if deref(tf.session) == "" && blockRef != "" {
-		// A block anywhere: the first session that has it (by id).
+		// A block anywhere: the server looks in every session.
+		if bt, err := c.resolveTarget(conn, []string{"block"}, blockRef, nil); err == nil {
+			for _, s := range sessions {
+				if s.ID == str(bt, "session_id") {
+					if r, err := c.call(conn, "session.attach", object{"session_id": s.ID}); err == nil {
+						t.session, t.view = s, asObject(r["view"])
+					}
+				}
+			}
+		} else if code := client.Code(err); code != "block_not_found" && code != "method_not_found" {
+			return fail(err)
+		}
+		// Else the command line's own: the first session that has it.
 		for _, s := range sessions {
+			if t.view != nil {
+				break
+			}
 			r, err := c.call(conn, "session.attach", object{"session_id": s.ID})
 			if err != nil {
 				continue
@@ -79,7 +94,7 @@ func (c *cli) target(tf targetFlags, windowRef string, wantBlock bool) (*target,
 			return fail(&client.Error{Code: "block_not_found", Message: fmt.Sprintf("no block %q in any session", blockRef)})
 		}
 	} else {
-		if t.session, err = resolveSession(sessions, deref(tf.session)); err != nil {
+		if t.session, err = c.findSession(conn, sessions, deref(tf.session)); err != nil {
 			return fail(err)
 		}
 		r, err := c.call(conn, "session.attach", object{"session_id": t.session.ID})
@@ -95,7 +110,7 @@ func (c *cli) target(tf targetFlags, windowRef string, wantBlock bool) (*target,
 	}
 	switch {
 	case windowRef != "":
-		w, err := resolveRef("window", windowRefs(windows), windowRef)
+		w, err := c.lookup(conn, "window", windowRefs(windows), windowRef, sessionScope(t.session.ID))
 		if err != nil {
 			return fail(err)
 		}
@@ -120,7 +135,11 @@ func (c *cli) target(tf targetFlags, windowRef string, wantBlock bool) (*target,
 	}
 	switch {
 	case blockRef != "":
-		b, err := resolveRef("block", blockRefs(t.view, t.window), blockRef)
+		scope := sessionScope(t.session.ID)
+		if t.window != nil {
+			scope = windowScope(t.session.ID, str(t.window, "window_id"))
+		}
+		b, err := c.lookup(conn, "block", blockRefs(t.view, t.window), blockRef, scope)
 		if err != nil {
 			return fail(err)
 		}
@@ -488,7 +507,7 @@ func cmdWindowClose(c *cli, args []string) error {
 	windows := list(t.view, "windows")
 	var ids []string
 	for _, w := range words {
-		ref, err := resolveRef("window", windowRefs(windows), w)
+		ref, err := c.lookup(t.conn, "window", windowRefs(windows), w, sessionScope(t.session.ID))
 		if err != nil {
 			return err
 		}
@@ -534,7 +553,9 @@ func cmdWindowMove(c *cli, args []string) error {
 	}
 	refs := windowRefs(list(t.view, "windows"))
 	id := str(t.window, "window_id")
-	beforeID, err := placeBefore(refs, id, *before, *after, *index, "window")
+	beforeID, err := placeBefore(refs, id, *before, *after, *index, "window", func(ref string) (sessionRef, error) {
+		return c.lookup(t.conn, "window", refs, ref, sessionScope(t.session.ID))
+	})
 	if err != nil {
 		return err
 	}
@@ -558,7 +579,8 @@ func countSet(set ...bool) int {
 
 // placeBefore: for moving item id to --before/--after/--index among items,
 // the id it goes before ("" for last).
-func placeBefore(items []sessionRef, id, before, after string, index int, kind string) (string, error) {
+func placeBefore(items []sessionRef, id, before, after string, index int, kind string,
+	find func(ref string) (sessionRef, error)) (string, error) {
 	var others []sessionRef
 	for _, o := range items {
 		if o.ID != id {
@@ -567,7 +589,7 @@ func placeBefore(items []sessionRef, id, before, after string, index int, kind s
 	}
 	at := len(others)
 	if before != "" || after != "" {
-		anchor, err := resolveRef(kind, items, before+after)
+		anchor, err := find(before + after)
 		if err != nil {
 			return "", err
 		}

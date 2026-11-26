@@ -28,8 +28,28 @@ func listClients(c *cli, conn *client.Conn) ([]object, error) {
 	return list(r, "clients"), nil
 }
 
-// findClient: by id, label or name, among the clients connected (this
-// command line aside).
+// findClient: a client by the server's rules (target.resolve: id, label,
+// part of an id), else by the command line's: its label or app name, among
+// the clients connected (this command line aside).
+func (c *cli) findClient(conn *client.Conn, clients []object, ref string) (object, error) {
+	if isBareUUID(ref) {
+		ref = "client:" + ref
+	}
+	t, err := c.resolveTarget(conn, []string{"client"}, ref, nil)
+	switch code := client.Code(err); {
+	case err == nil:
+		for _, cl := range clients {
+			if str(cl, "client_id") == str(t, "client_id") {
+				return cl, nil
+			}
+		}
+	case code != "client_not_found" && code != "method_not_found":
+		return nil, err
+	}
+	return findClient(clients, conn.ClientID(), ref)
+}
+
+// findClient: the command line's own rules.
 func findClient(clients []object, self, ref string) (object, error) {
 	var refs []sessionRef
 	var shown []object
@@ -134,7 +154,7 @@ func cmdClientInspect(c *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	cl, err := findClient(clients, conn.ClientID(), ref)
+	cl, err := c.findClient(conn, clients, ref)
 	if err != nil {
 		return err
 	}
@@ -200,7 +220,7 @@ func cmdActions(c *cli, args []string) error {
 		if err != nil {
 			return err
 		}
-		cl, err := findClient(clients, conn.ClientID(), c.clientRef)
+		cl, err := c.findClient(conn, clients, c.clientRef)
 		if err != nil {
 			return err
 		}

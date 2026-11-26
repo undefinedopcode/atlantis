@@ -21,7 +21,7 @@ import (
 var skillGuide string
 
 const (
-	skillVersion = "1"
+	skillVersion = "2"
 	skillMarker  = "installed by atlantis skill setup"
 	skillName    = "atlantis"
 )

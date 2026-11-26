@@ -872,3 +872,44 @@ func TestResumeHelper(t *testing.T) {
 		t.Fatalf("a program not found: %d", code)
 	}
 }
+
+// Names go by the server's rules (target.resolve), with the command line's
+// positions and app names only when the server finds nothing.
+func TestServerRules(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	ts := startTestServer(t, "")
+	ts.ok(t, "new", "Work", "--window", "Main")
+	ts.ok(t, "new", "play", "--window", "main")
+	// Labels in any case (the command line's own rules were exact).
+	if out := ts.ok(t, "window", "ls", "-s", "WORK", "-q"); len(strings.Fields(out)) != 1 {
+		t.Fatalf("a session by label, any case: %q", out)
+	}
+	ts.ok(t, "split", "-s", "work", "--label", "Logs", "--focus=false", "--", "sleep", "30")
+	// A block named without a session: the server looks everywhere.
+	if code, _, errOut := ts.run(t, "capture", "-b", "logs"); code != 0 {
+		t.Fatalf("a block by label, anywhere: %s", errOut)
+	}
+	if code, _, _ := ts.run(t, "capture", "-b", "nothing"); code != 1 {
+		t.Fatal("a block that isn't there")
+	}
+	// Ambiguous: refused, with the candidates and where they are.
+	code, _, errOut := ts.run(t, "window", "inspect", "-s", "play", "main")
+	if code != 0 {
+		t.Fatalf("a window in its session: %s", errOut)
+	}
+	code, _, errOut = ts.run(t, "wait", "main", "--for", "100ms")
+	if code != 1 || !strings.Contains(errOut, "could be") || !strings.Contains(errOut, `"Main"`) || !strings.Contains(errOut, `"main"`) {
+		t.Fatalf("an ambiguous name: %d %s", code, errOut)
+	}
+	// The command line's additions: a session's position.
+	if out := ts.ok(t, "window", "ls", "-s", "2", "-q"); len(strings.Fields(out)) != 1 {
+		t.Fatalf("a session by position: %q", out)
+	}
+	// An id without its kind.
+	sessions := ts.jsonOf(t, "ls")
+	id := str(asObject(asSlice(sessions["sessions"])[0]), "session_id")
+	if out := ts.ok(t, "window", "ls", "-s", strings.TrimPrefix(id, "session:"), "-q"); len(strings.Fields(out)) != 1 {
+		t.Fatalf("a bare id: %q", out)
+	}
+}

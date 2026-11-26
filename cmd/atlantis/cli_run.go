@@ -271,7 +271,7 @@ func cmdBlockClose(c *cli, args []string) error {
 		return err
 	}
 	if ref := deref(tf.session); ref != "" {
-		s, err := resolveSession(sessions, ref)
+		s, err := c.findSession(conn, sessions, ref)
 		if err != nil {
 			return err
 		}
@@ -288,7 +288,7 @@ func cmdBlockClose(c *cli, args []string) error {
 	for _, w := range words {
 		var found []target
 		for _, s := range sessions {
-			if b, err := resolveRef("block", blockRefs(views[s.ID], nil), w); err == nil {
+			if b, err := c.lookup(conn, "block", blockRefs(views[s.ID], nil), w, sessionScope(s.ID)); err == nil {
 				found = append(found, target{s.ID, b.ID})
 			}
 		}

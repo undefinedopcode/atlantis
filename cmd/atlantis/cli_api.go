@@ -51,7 +51,7 @@ func cmdEvents(c *cli, args []string) error {
 		if err != nil {
 			return err
 		}
-		s, err := resolveSession(sessions, ref)
+		s, err := c.findSession(conn, sessions, ref)
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func cmdWait(c *cli, args []string) error {
 		return err
 	}
 	if ref := deref(tf.session); ref != "" {
-		s, err := resolveSession(sessions, ref)
+		s, err := c.findSession(conn, sessions, ref)
 		if err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func cmdWait(c *cli, args []string) error {
 			views[s.ID] = asObject(r["view"])
 		}
 	}
-	kind, sessionID, id, label, err := findTarget(sessions, views, words[0])
+	kind, sessionID, id, label, err := c.findAnyTarget(conn, sessions, views, words[0], deref(tf.session) != "")
 	if err != nil {
 		return err
 	}
@@ -231,6 +231,25 @@ func exitStatus(code int) int {
 	return code % 256
 }
 
+// findAnyTarget: a block, window or session (with -s, a block or window
+// in it) by the server's rules; if it finds nothing, the command line's.
+func (c *cli) findAnyTarget(conn *client.Conn, sessions []sessionRef, views map[string]object, ref string,
+	scoped bool) (kind, sessionID, id, label string, err error) {
+	kinds, scope := []string{"block", "window", "session"}, object(nil)
+	if scoped {
+		kinds, scope = []string{"block", "window"}, sessionScope(sessions[0].ID)
+	}
+	t, err := c.resolveTarget(conn, kinds, ref, scope)
+	switch code := client.Code(err); {
+	case err == nil:
+		kind = str(t, "kind")
+		return kind, str(t, "session_id"), str(t, kind+"_id"), str(t, "label"), nil
+	case code != kinds[0]+"_not_found" && code != "method_not_found":
+		return "", "", "", "", err
+	}
+	return findTarget(sessions, views, ref)
+}
+
 // findTarget: a block, window or session by id, label or position; an id
 // with its kind ("block:…") says which it is.
 func findTarget(sessions []sessionRef, views map[string]object, ref string) (kind, sessionID, id, label string, err error) {
@@ -313,7 +332,7 @@ func cmdAPICall(c *cli, args []string) error {
 		if err != nil {
 			return err
 		}
-		s, err := resolveSession(sessions, ref)
+		s, err := c.findSession(conn, sessions, ref)
 		if err != nil {
 			return err
 		}
