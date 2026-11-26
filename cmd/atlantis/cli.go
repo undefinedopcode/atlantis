@@ -139,7 +139,12 @@ func commands() map[string]*command {
 			"reload": {summary: "have the server read its configuration again", run: cmdConfigReload},
 		}},
 		"version": {summary: "atlantis's version, and the server's", run: cmdVersion},
-		"help":    {summary: "this", run: nil},
+		"completion": {summary: "a shell completion script: completion bash|zsh|fish", sub: map[string]*command{
+			"bash": {summary: "for bash: source <(atlantis completion bash)", run: cmdCompletion("bash")},
+			"zsh":  {summary: "for zsh: atlantis completion zsh > \"${fpath[1]}/_atlantis\"", run: cmdCompletion("zsh")},
+			"fish": {summary: "for fish: atlantis completion fish > ~/.config/fish/completions/atlantis.fish", run: cmdCompletion("fish")},
+		}},
+		"help": {summary: "this", run: nil},
 	}
 }
 

@@ -121,6 +121,28 @@ A CLIENT is an id, a label or an app's name.
 | `api list` | every method, terminal methods too, from the server's catalogue (`help.all`); `-q` names only |
 | `api describe METHOD` | a method's description and input and output schemas (`format` finds `com.superlogical.terminal.format`) |
 
+## Shell completion
+
+`atlantis completion bash|zsh|fish` prints a completion script, as Rex's
+`rex completion` does:
+
+```sh
+source <(atlantis completion bash)                                  # bash (or into a bash-completion directory)
+atlantis completion zsh > "${fpath[1]}/_atlantis"                   # zsh (or source <(…) for one shell)
+atlantis completion fish > ~/.config/fish/completions/atlantis.fish # fish
+```
+
+It completes commands and subcommands, each command's flags (from its own
+flag set), fixed flag values (`--split`, `--format`, `--agent`, …), files
+for paths, the command after `--`, API methods for `api call|describe`, and
+names: sessions, windows, blocks and clients come from the server's
+`target.complete`, so they are names `target.resolve` takes (labels, window
+positions, short ids; whole ids after `session:`, `block:`, …), scoped by
+the `-s`/`-w` already typed. A label more than one target has isn't offered.
+The scripts run `atlantis __complete WORD…`; without a server, names just
+aren't completed (it never starts one). PowerShell and Nushell, which Rex
+also has, aren't done.
+
 ## Coding agents
 
 `atlantis skill setup` gives coding agents a guide (a skill) to these

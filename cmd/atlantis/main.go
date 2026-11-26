@@ -58,6 +58,8 @@ func main() {
 			return
 		case "_resume":
 			os.Exit(resumeHelper(args[1:]))
+		case "__complete":
+			os.Exit(completeMain(args[1:], os.Stdout))
 		}
 	}
 	if at := findCommand(args); at >= 0 {

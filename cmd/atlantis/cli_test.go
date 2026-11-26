@@ -913,3 +913,82 @@ func TestServerRules(t *testing.T) {
 		t.Fatalf("a bare id: %q", out)
 	}
 }
+
+func TestCompletion(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	ts := startTestServer(t, "")
+	ts.ok(t, "new", "Work", "--window", "Main")
+	ts.ok(t, "new", "my proj")
+	ts.ok(t, "split", "-s", "work", "--label", "logs", "--focus=false")
+	values := func(words ...string) []string {
+		var out []string
+		for _, line := range completeWords(append([]string{"-S", ts.sock}, words...)) {
+			v, _, _ := strings.Cut(line, "\t")
+			out = append(out, v)
+		}
+		return out
+	}
+	has := func(got []string, want ...string) bool {
+		for _, w := range want {
+			if !slicesContains(got, w) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range []struct {
+		words []string
+		want  []string
+		not   []string
+	}{
+		{[]string{"wi"}, []string{"window"}, []string{"wait"}},
+		{[]string{"window", "c"}, []string{"close"}, []string{"ls"}},
+		{[]string{"skill", ""}, []string{"setup", "status"}, []string{"hook"}}, // hidden
+		{[]string{"capture", "--fo"}, []string{"--format"}, nil},
+		{[]string{"capture", "--format", ""}, []string{"text", "html", "vt"}, nil},
+		{[]string{"kill", ""}, []string{"Work", "my proj"}, nil},
+		{[]string{"kill", "w"}, []string{"Work"}, []string{"my proj"}},
+		{[]string{"capture", "-s", "work", "-b", ""}, []string{"logs", "shell"}, nil}, // one "shell" in work
+		{[]string{"capture", "-b", "l"}, []string{"logs"}, nil},
+		{[]string{"window", "ls", "-s", "MY"}, []string{"my proj"}, nil},
+		{[]string{"split", "--split", ""}, []string{"right", "below"}, nil},
+		{[]string{"run", "--cwd", ""}, []string{":files"}, nil},
+		{[]string{"run", "--", ""}, []string{":commands"}, nil},
+		{[]string{"run", "--", "vim", ""}, []string{":files"}, nil},
+		{[]string{"api", "describe", "session.zoo"}, []string{"session.zoom_block"}, nil},
+		{[]string{"server", "start", "--state"}, []string{"--state-dir"}, nil},
+		{[]string{"server", "run", "--list"}, []string{"--listen"}, nil},
+		{[]string{"completion", ""}, []string{"bash", "zsh", "fish"}, nil},
+		{[]string{"session", "rename", "Work", ""}, nil, []string{"Work"}}, // the new name: nothing
+	} {
+		got := values(c.words...)
+		if !has(got, c.want...) {
+			t.Errorf("%q: %v, want %v", c.words, got, c.want)
+		}
+		for _, n := range c.not {
+			if slicesContains(got, n) {
+				t.Errorf("%q: %v has %s", c.words, got, n)
+			}
+		}
+	}
+	// A label two blocks share ("shell") isn't offered: it would be refused.
+	if got := values("capture", "-b", "sh"); slicesContains(got, "shell") {
+		t.Errorf("an ambiguous label offered: %v", got)
+	}
+	// Whole ids after "kind:".
+	id := str(asObject(asSlice(ts.jsonOf(t, "ls")["sessions"])[0]), "session_id")
+	if got := values("kill", id[:10]); len(got) != 1 || got[0] != id {
+		t.Errorf("a whole id: %v", got)
+	}
+	// No server: no names, and no error.
+	if got := completeWords([]string{"-S", filepath.Join(t.TempDir(), "none.sock"), "kill", ""}); len(got) != 0 {
+		t.Errorf("without a server: %v", got)
+	}
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		out := ts.ok(t, "completion", shell)
+		if !strings.Contains(out, "atlantis __complete") || strings.Contains(out, "@NAME@") {
+			t.Errorf("completion %s:\n%s", shell, out)
+		}
+	}
+}
