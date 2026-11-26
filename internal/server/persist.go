@@ -62,7 +62,7 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 				}
 			}
 			if scrollback {
-				if text, err := t.Format("vt", true, true); err == nil && text != "" {
+				if text, err := t.Format("vt", term.FormatOptions{Trim: true, Unwrap: true}); err == nil && text != "" {
 					extra["scrollback"] = lastLines(lineEnds(text), maxScrollback)
 				}
 			}

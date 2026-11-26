@@ -1210,6 +1210,19 @@ exec sleep 60
 	if rec := records(shellBlock); len(rec) != 1 || rec[0].(map[string]any)["first"] == true {
 		t.Fatalf("the shell's program's record: %v (%s)", rec, screen(r, shellBlock))
 	}
+	// As Rex describes them.
+	recs := r.must("com.superlogical.terminal.program_resume_records", map[string]any{"session_id": sid,
+		"block_id": firstBlock})["records"].([]any)
+	if len(recs) != 1 {
+		t.Fatalf("program_resume_records: %v", recs)
+	}
+	rec := recs[0].(map[string]any)
+	owner, _ := rec["owner"].(map[string]any)
+	when, _ := time.Parse(time.RFC3339, fmt.Sprint(rec["reported_at"]))
+	if owner == nil || owner["pid"] == nil || rec["program"] != "resumer" || rec["chosen"] != true || rec["trusted"] != true ||
+		fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first"}) || rec["cwd"] != "/tmp" || time.Since(when) > time.Minute {
+		t.Fatalf("program_resume_records: %v", rec)
+	}
 	srv.Close()
 
 	srv2, url2 := startWith(t, opts)
@@ -1593,6 +1606,141 @@ while True:
 	}
 	if out := r.must("com.superlogical.terminal.clipboard_read", args(map[string]any{})); out["id"] != float64(5) || out["data"] != "clip text" {
 		t.Fatalf("after an empty write: %v", out)
+	}
+}
+
+// format with max_bytes and blob_read; modes; input_mode.
+func TestTerminalStreamMethods(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	// Prints lines on "p", turns echo off on "e", and switches to the
+	// alternate screen with bracketed paste on "a" (each sent as a line:
+	// the PTY starts a line at a time).
+	program := `import os, sys, termios, tty
+os.write(1, b"STREAM_READY\r\n")
+while True:
+    command = os.read(0, 1)
+    if command == b"p":
+        os.write(1, b"".join(b"line %04d \xf0\x9f\x99\x82\r\n" % i for i in range(300)) + b"PRINTED\r\n")
+    elif command == b"e":
+        attrs = termios.tcgetattr(0)
+        attrs[3] &= ~(termios.ECHO | termios.ICANON)
+        termios.tcsetattr(0, termios.TCSANOW, attrs)
+        os.write(1, b"ECHO_OFF\r\n")
+    elif command == b"a":
+        os.write(1, b"\x1b[?1049h\x1b[?2004hALT\r\n")
+`
+	_, url := start(t)
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"python3", "-u", "-c", program}}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	args := func(a map[string]any) map[string]any {
+		return map[string]any{"session_id": sid, "block_id": block, "args": a}
+	}
+	call := func(method string, a map[string]any) map[string]any {
+		return r.must("com.superlogical.terminal."+method, args(a))
+	}
+	waitText := func(want string) string {
+		var got string
+		for i := 0; i < 300; i++ {
+			if got = call("format", map[string]any{"format": "text", "trim": true})["content"].(string); strings.Contains(got, want) {
+				return got
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no %q in %q", want, got)
+		return ""
+	}
+	waitText("STREAM_READY")
+
+	if _, e := r.call("com.superlogical.terminal.blob_read", args(map[string]any{})); e["code"] != "not_found" {
+		t.Fatalf("blob_read with nothing kept: %v", e)
+	}
+	call("write", map[string]any{"data": "p\n"})
+	whole := waitText("PRINTED")
+
+	// It fits: all of it, eof.
+	out := call("format", map[string]any{"trim": true, "max_bytes": 1 << 20})
+	if out["content"] != whole || out["eof"] != true || out["id"] != nil || out["total"] != float64(len(whole)) {
+		t.Fatalf("format that fits: %v", out["eof"])
+	}
+	// It doesn't: the first part and an id; blob_read has the rest.
+	out = call("format", map[string]any{"trim": true, "max_bytes": 1000})
+	got := out["content"].(string)
+	id := out["id"]
+	if id == nil || out["eof"] != nil || out["total"] != float64(len(whole)) || len(got) > 1000 || !strings.HasPrefix(whole, got) {
+		t.Fatalf("format in parts: id %v eof %v total %v, %d bytes", id, out["eof"], out["total"], len(got))
+	}
+	for {
+		part := call("blob_read", map[string]any{"id": id, "offset": len(got), "max_bytes": 777})
+		if part["id"] != id || part["total"] != float64(len(whole)) {
+			t.Fatalf("blob_read: %v", part)
+		}
+		data := part["data"].(string)
+		if data == "" && part["eof"] != true {
+			t.Fatal("a part made no progress")
+		}
+		got += data
+		if part["eof"] == true {
+			break
+		}
+	}
+	if got != whole {
+		t.Fatal("the parts don't make the whole")
+	}
+	if part := call("blob_read", map[string]any{"offset": 0}); part["id"] != id {
+		t.Fatalf("blob_read without id reads the newest: %v", part["id"])
+	}
+	for _, bad := range []struct {
+		method string
+		a      map[string]any
+		code   string
+	}{{"blob_read", map[string]any{"id": 99999}, "not_found"}, {"blob_read", map[string]any{"offset": -1}, "bad_request"},
+		{"format", map[string]any{"format": "pdf"}, "bad_request"}, {"format", map[string]any{"max_bytes": -1}, "bad_request"},
+		{"format", map[string]any{"bogus": true}, "bad_request"}} {
+		if _, e := r.call("com.superlogical.terminal."+bad.method, args(bad.a)); e["code"] != bad.code {
+			t.Fatalf("%s %v: %v", bad.method, bad.a, e)
+		}
+	}
+	if vt := call("format", map[string]any{"format": "vt", "extra_modes": true, "extra_cursor": true})["content"].(string); !strings.Contains(vt, "PRINTED") {
+		t.Fatalf("vt with extras: %q", vt)
+	}
+
+	mode := func(modes map[string]any, name string) map[string]any {
+		for _, m := range modes["modes"].([]any) {
+			if m := m.(map[string]any); m["name"] == name {
+				return m
+			}
+		}
+		t.Fatalf("no mode %s", name)
+		return nil
+	}
+	modes := call("modes", map[string]any{})
+	if modes["screen"] != "primary" || mode(modes, "wraparound")["set"] != true || mode(modes, "wraparound")["default"] != true ||
+		mode(modes, "bracketed_paste")["set"] != false || mode(modes, "insert")["ansi"] != true || mode(modes, "cursor_keys")["ansi"] != nil {
+		t.Fatalf("modes at the start: %v", modes)
+	}
+	in := call("input_mode", map[string]any{})
+	if in["echo"] != true || in["canonical"] != true || in["signals"] != true {
+		t.Fatalf("input_mode at the start: %v", in)
+	}
+
+	call("write", map[string]any{"data": "e\n"})
+	waitText("ECHO_OFF")
+	if in := call("input_mode", map[string]any{}); in["echo"] != false || in["canonical"] != false || in["signals"] != true {
+		t.Fatalf("input_mode with echo off: %v", in)
+	}
+	call("write", map[string]any{"data": "a\n"})
+	waitText("ALT")
+	modes = call("modes", map[string]any{})
+	if modes["screen"] != "alternate" || mode(modes, "bracketed_paste")["set"] != true ||
+		mode(modes, "alt_screen_save_cursor_clear_enter")["set"] != true {
+		t.Fatalf("modes on the alternate screen: %v", modes)
 	}
 }
 

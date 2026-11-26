@@ -116,15 +116,20 @@ func (t *Terminal) ClipboardRead(id uint64, offset, maxBytes int) (map[string]an
 		}
 		return nil, &ClipboardError{NotFound: true, Msg: fmt.Sprintf("no clipboard write %d (kept: the last %d, for a minute)", id, clipKeep)}
 	}
+	return readChunk(w.id, w.text, offset, maxBytes), nil
+}
+
+// readChunk: a part of text, as clipboard_read and blob_read reply.
+func readChunk(id uint64, text string, offset, maxBytes int) map[string]any {
 	if maxBytes == 0 {
 		maxBytes = clipEventText
 	}
 	maxBytes = min(maxBytes, clipMaxChunk)
-	offset = min(offset, len(w.text))
-	end := offset + min(max(4, maxBytes), len(w.text)-offset)
-	chunk := w.text[offset:end]
+	offset = min(offset, len(text))
+	end := offset + min(max(4, maxBytes), len(text)-offset)
+	chunk := text[offset:end]
 	n := jsonPrefix(chunk, maxBytes)
-	return map[string]any{"id": w.id, "data": chunk[:n], "total": len(w.text), "eof": offset+n == len(w.text)}, nil
+	return map[string]any{"id": id, "data": chunk[:n], "total": len(text), "eof": offset+n == len(text)}
 }
 
 // jsonPrefix: how much of text, in whole characters, fits budget bytes once

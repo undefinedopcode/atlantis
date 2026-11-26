@@ -73,6 +73,8 @@ type Terminal struct {
 	resumeOrder uint64
 	clip        []clipWrite // clipboard writes kept (clipboard.go)
 	clipID      uint64
+	blobs       []clipWrite // results too large for one reply (blob.go)
+	blobID      uint64
 	prompted    bool      // a shell prompt (OSC 133 A) has been seen
 	lastOutput  time.Time // when the program last wrote
 	outputDone  chan struct{}
@@ -477,27 +479,61 @@ func (t *Terminal) Inject(data []byte) error {
 	return nil
 }
 
-// Format renders the screen as text: "plain" (default), "vt" (with escape
-// sequences) or "html"; trim drops trailing blanks, unwrap joins soft-wrapped
-// lines.
-func (t *Terminal) Format(format string, trim, unwrap bool) (string, error) {
+// FormatOptions are format's: trim drops trailing blanks, unwrap joins
+// soft-wrapped lines, and Extras (vt only) name the state to include
+// beside the screen, as format's extra_* arguments do.
+type FormatOptions struct {
+	Trim, Unwrap bool
+	Extras       map[string]bool
+}
+
+// formatExtras: format's extra_* arguments, by name without the prefix.
+var formatExtras = map[string]func(bool) ghostty.FormatterOption{
+	"charsets":         ghostty.WithFormatterExtraCharsets,
+	"cursor":           ghostty.WithFormatterExtraCursor,
+	"hyperlink":        ghostty.WithFormatterExtraHyperlink,
+	"keyboard":         ghostty.WithFormatterExtraKeyboard,
+	"kitty_keyboard":   ghostty.WithFormatterExtraKittyKeyboard,
+	"modes":            ghostty.WithFormatterExtraModes,
+	"palette":          ghostty.WithFormatterExtraPalette,
+	"protection":       ghostty.WithFormatterExtraProtection,
+	"pwd":              ghostty.WithFormatterExtraPwd,
+	"scrolling_region": ghostty.WithFormatterExtraScrollingRegion,
+	"style":            ghostty.WithFormatterExtraStyle,
+	"tabstops":         ghostty.WithFormatterExtraTabstops,
+}
+
+// FormatExtra: name (without extra_) is one of format's extras.
+func FormatExtra(name string) bool { return formatExtras[name] != nil }
+
+// Format renders the screen and scrollback as "text" (the default; "plain"
+// is taken too), "vt" (escape sequences) or "html".
+func (t *Terminal) Format(format string, o FormatOptions) (string, error) {
 	f := ghostty.FormatterFormatPlain
 	switch format {
-	case "", "plain":
+	case "", "text", "plain":
 	case "vt":
 		f = ghostty.FormatterFormatVT
 	case "html":
 		f = ghostty.FormatterFormatHTML
 	default:
-		return "", inputErr("format must be plain, vt or html")
+		return "", inputErr("unknown format %q, want \"text\", \"html\", or \"vt\"", format)
+	}
+	opts := []ghostty.FormatterOption{ghostty.WithFormatterFormat(f), ghostty.WithFormatterTrim(o.Trim),
+		ghostty.WithFormatterUnwrap(o.Unwrap)}
+	if f == ghostty.FormatterFormatVT {
+		for name, on := range o.Extras {
+			if opt := formatExtras[name]; opt != nil && on {
+				opts = append(opts, opt(true))
+			}
+		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
 		return "", ErrClosed
 	}
-	fm, err := ghostty.NewFormatter(t.vt, ghostty.WithFormatterFormat(f), ghostty.WithFormatterTrim(trim),
-		ghostty.WithFormatterUnwrap(unwrap))
+	fm, err := ghostty.NewFormatter(t.vt, opts...)
 	if err != nil {
 		return "", err
 	}

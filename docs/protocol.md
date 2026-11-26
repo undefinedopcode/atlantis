@@ -116,8 +116,27 @@ so it sees a tiled zoom only while that block has focus.
 Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `block.method`, `client.key`, `data.connect`, and
 `com.superlogical.terminal.*`: `resize`, `size`, `write`, `title`, `pwd`,
-`process`, `format`, `set_theme`, `clear`, `reset`, `program_status`,
-`program_resume` (atlantis's), `list_dir`, `clipboard_read`.
+`process`, `format`, `blob_read`, `modes`, `input_mode`, `set_theme`,
+`clear`, `reset`, `program_status`, `program_resume_records` (and
+`program_resume`, atlantis's older form), `list_dir`, `clipboard_read`.
+
+- `format {format?, trim?, unwrap?, extra_*?, max_bytes?}`: `format` is
+  `text` (the default; `plain` is taken too), `html` or `vt`; the
+  `extra_*` flags (vt only) add state beside the screen: `charsets`,
+  `cursor`, `hyperlink`, `keyboard`, `kitty_keyboard`, `modes`, `palette`,
+  `protection`, `pwd`, `scrolling_region`, `style`, `tabstops`. Without
+  `max_bytes` the reply is `{content}`, or `too_large` past 960 KiB
+  escaped. With it (at most 960 KiB), `{content, total, eof: true}` if it
+  all fits, else `{content, id, total}`: the first part, whole
+  characters, and an id for the rest.
+- `blob_read {id?, offset?, max_bytes?}` reads a kept result (the newest
+  without `id`) as `clipboard_read` reads a copy: `{id, data, total, eof}`.
+  The last eight are kept, about five minutes each, 64 MiB in all.
+- `modes`: `{screen, modes:[{name, number, ansi?, set, default?}]}`,
+  `screen` being `primary` or `alternate`; every mode libghostty tracks,
+  named as Ghostty names them, ANSI modes first.
+- `input_mode`: `{echo, canonical, signals}`, the PTY's line discipline as
+  the program has set it (`echo` off while a password is read).
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
@@ -218,8 +237,14 @@ as root).
 - A record per owner pid; it goes when the owner exits (checked at each
   prompt, OSC 133 A, and whenever records are read), or on `clear`.
 
-`program_resume` answers `{records:[{pid, argv, cwd?, time, first?}]}`,
-most recent first (`first`: the owner is the terminal's first process).
+`program_resume_records` answers `{records:[{owner:{pid, name}, program,
+cwd?, reported_at, chosen?, trusted?, rule?, command}]}`, newest first.
+`chosen` marks the record a restart resumes (the newest, with program
+resume on); atlantis asks no one before resuming a signed record, so with
+program resume on every record is `trusted`, by rule `osc7577_token`.
+`program_resume`, atlantis's own form from before, answers
+`{records:[{pid, argv, cwd?, time, first?}]}` (`first`: the owner is the
+terminal's first process).
 Events: `program_resume_changed {pid, argv, cwd?}` and
 `program_resume_removed {pid, reason}` (`clear`, `rejected`, `exited`).
 

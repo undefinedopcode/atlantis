@@ -8064,6 +8064,56 @@
    ],
    "methods": [
     {
+     "name": "blob_read",
+     "invoke": {
+      "method": "com.superlogical.terminal.blob_read"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "offset": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "max_bytes": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "data": {
+        "type": "string"
+       },
+       "total": {
+        "type": "integer"
+       },
+       "eof": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "id",
+       "data",
+       "total",
+       "eof"
+      ],
+      "additionalProperties": false
+     },
+     "description": "A part of a result too large for one reply, such as format's with max_bytes (the newest if id is 0). Results are kept about five minutes."
+    },
+    {
      "name": "clear",
      "invoke": {
       "method": "com.superlogical.terminal.clear"
@@ -8230,6 +8280,10 @@
        },
        "extra_tabstops": {
         "type": "boolean"
+       },
+       "max_bytes": {
+        "type": "integer",
+        "minimum": 0
        }
       },
       "additionalProperties": false
@@ -8239,6 +8293,16 @@
       "properties": {
        "content": {
         "type": "string"
+       },
+       "id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "total": {
+        "type": "integer"
+       },
+       "eof": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -8246,7 +8310,39 @@
       ],
       "additionalProperties": false
      },
-     "description": "Terminal format operation."
+     "description": "The screen and scrollback as text, html or vt. With max_bytes, a longer result comes back in part, with an id to read the rest with blob_read."
+    },
+    {
+     "name": "input_mode",
+     "invoke": {
+      "method": "com.superlogical.terminal.input_mode"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "echo": {
+        "type": "boolean"
+       },
+       "canonical": {
+        "type": "boolean"
+       },
+       "signals": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "echo",
+       "canonical",
+       "signals"
+      ],
+      "additionalProperties": false
+     },
+     "description": "The PTY's input settings, as the program in it has them: echo, canonical (a line at a time) and signals (Ctrl+C and the like send signals)."
     },
     {
      "name": "list_dir",
@@ -8321,6 +8417,65 @@
       "additionalProperties": false
      },
      "description": "List a directory's entries (directories, and files if asked) for completing paths: relative to the terminal's directory, ~ for home; status ok, missing, not_dir or denied."
+    },
+    {
+     "name": "modes",
+     "invoke": {
+      "method": "com.superlogical.terminal.modes"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "screen": {
+        "type": "string"
+       },
+       "modes": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "number": {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 65535
+          },
+          "ansi": {
+           "type": "boolean"
+          },
+          "set": {
+           "type": "boolean"
+          },
+          "default": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "name",
+          "number",
+          "set"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "screen",
+       "modes"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Which screen is shown (primary or alternate), and every terminal mode with Ghostty's name and number, whether it is on, and whether it is on by default."
     },
     {
      "name": "process",
@@ -8540,6 +8695,86 @@
       "additionalProperties": false
      },
      "description": "atlantis: the terminal's program resume records (OSC 7577), most recent first: how each program asked to be started again. The first is what a restart resumes; first: the owner is the terminal's first process."
+    },
+    {
+     "name": "program_resume_records",
+     "invoke": {
+      "method": "com.superlogical.terminal.program_resume_records"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "records": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "owner": {
+           "type": "object",
+           "properties": {
+            "pid": {
+             "type": "integer"
+            },
+            "name": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "pid",
+            "name"
+           ],
+           "additionalProperties": false
+          },
+          "program": {
+           "type": "string"
+          },
+          "cwd": {
+           "type": "string"
+          },
+          "reported_at": {
+           "type": "string",
+           "format": "date-time"
+          },
+          "chosen": {
+           "type": "boolean"
+          },
+          "trusted": {
+           "type": "boolean"
+          },
+          "rule": {
+           "type": "string"
+          },
+          "untrusted_reason": {
+           "type": "string"
+          },
+          "command": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "owner",
+          "program",
+          "reported_at",
+          "command"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "records"
+      ],
+      "additionalProperties": false
+     },
+     "description": "The commands programs reported (OSC 7577) for starting them again, newest first; chosen marks the one a restart resumes. atlantis trusts a record signed with the terminal's token (rule osc7577_token)."
     },
     {
      "name": "program_status",

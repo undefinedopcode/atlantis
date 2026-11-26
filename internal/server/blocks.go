@@ -266,41 +266,34 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "process":
 		return processInfo(t), nil
 	case "format":
-		trim, _ := args["trim"].(bool)
-		unwrap, _ := args["unwrap"].(bool)
-		content, err := t.Format(str(args, "format"), trim, unwrap)
+		return formatMethod(t, args)
+	case "blob_read":
+		id, offset, maxBytes, err := chunkArgs(args)
 		if err != nil {
 			return nil, err
 		}
-		return object{"content": content}, nil
+		out, err := t.BlobRead(id, offset, maxBytes)
+		return out, chunkError(err)
+	case "modes":
+		return t.Modes()
+	case "input_mode":
+		return t.InputMode()
 	case "set_theme":
 		return object{}, t.SetTheme(args)
 	case "program_status":
 		return t.ProgramStatus(), nil
 	case "clipboard_read":
-		for _, k := range []string{"id", "offset", "max_bytes"} {
-			if v, ok := args[k]; ok {
-				if f, isNum := v.(float64); !isNum || f != float64(int64(f)) {
-					return nil, bad(k + " must be an integer")
-				}
-			}
+		id, offset, maxBytes, err := chunkArgs(args)
+		if err != nil {
+			return nil, err
 		}
-		id, _ := args["id"].(float64)
-		if id < 0 {
-			return nil, bad("id must not be negative")
-		}
-		out, err := t.ClipboardRead(uint64(id), intArg(args, "offset"), intArg(args, "max_bytes"))
-		var ce *term.ClipboardError
-		if errors.As(err, &ce) {
-			if ce.NotFound {
-				return nil, missing(ce.Msg)
-			}
-			return nil, bad(ce.Msg)
-		}
-		return out, err
+		out, err := t.ClipboardRead(id, offset, maxBytes)
+		return out, chunkError(err)
 	case "list_dir":
 		return listDir(t, args)
-	case "program_resume":
+	case "program_resume_records":
+		return object{"records": s.resumeRecords(t)}, nil
+	case "program_resume": // atlantis's name before Rex named it
 		return object{"records": t.ResumeRecords()}, nil
 	case "clear":
 		return object{}, t.Inject([]byte("\x1b[H\x1b[2J\x1b[3J"))
@@ -312,6 +305,120 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		return s.downloadBeginLocked(c, v, b, args)
 	}
 	return nil, &apiError{"method_not_found", "terminal method not implemented: " + method}
+}
+
+// chunkArgs: clipboard_read's and blob_read's id, offset and max_bytes.
+func chunkArgs(args object) (uint64, int, int, error) {
+	for _, k := range []string{"id", "offset", "max_bytes"} {
+		if v, ok := args[k]; ok {
+			if f, isNum := v.(float64); !isNum || f != float64(int64(f)) {
+				return 0, 0, 0, bad(k + " must be an integer")
+			}
+		}
+	}
+	id, _ := args["id"].(float64)
+	if id < 0 {
+		return 0, 0, 0, bad("id must not be negative")
+	}
+	return uint64(id), intArg(args, "offset"), intArg(args, "max_bytes"), nil
+}
+
+func chunkError(err error) error {
+	var ce *term.ClipboardError
+	if errors.As(err, &ce) {
+		if ce.NotFound {
+			return missing(ce.Msg)
+		}
+		return bad(ce.Msg)
+	}
+	return err
+}
+
+// formatMethod is format. With max_bytes, a reply that would be longer
+// holds the first part, and the rest is kept for blob_read; without it,
+// output too large for one reply fails with too_large.
+func formatMethod(t *term.Terminal, args object) (any, error) {
+	o := term.FormatOptions{Extras: map[string]bool{}}
+	for k, v := range args {
+		switch {
+		case k == "format" || k == "max_bytes":
+		case k == "trim" || k == "unwrap" || strings.HasPrefix(k, "extra_") && term.FormatExtra(k[len("extra_"):]):
+			on, ok := v.(bool)
+			if !ok {
+				return nil, bad(k + " must be a boolean")
+			}
+			switch k {
+			case "trim":
+				o.Trim = on
+			case "unwrap":
+				o.Unwrap = on
+			default:
+				o.Extras[k[len("extra_"):]] = on
+			}
+		default:
+			return nil, bad("unknown argument " + k)
+		}
+	}
+	maxBytes := 0
+	if v, ok := args["max_bytes"]; ok {
+		f, isNum := v.(float64)
+		if !isNum || f != float64(int64(f)) || f < 0 {
+			return nil, bad("max_bytes must be a non-negative integer")
+		}
+		maxBytes = min(int(f), term.MaxChunk)
+	}
+	content, err := t.Format(str(args, "format"), o)
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes == 0 {
+		if !term.FitsJSON(content, term.MaxChunk) {
+			return nil, &apiError{"too_large", fmt.Sprintf("the output (%d bytes) is too large for one reply; set max_bytes and read the rest with blob_read", len(content))}
+		}
+		return object{"content": content}, nil
+	}
+	out := object{}
+	if len(content) > 0 {
+		out["total"] = len(content)
+	}
+	if term.FitsJSON(content, maxBytes) {
+		out["content"], out["eof"] = content, true
+		return out, nil
+	}
+	n := term.JSONPrefix(content, maxBytes)
+	out["content"], out["id"] = content[:n], t.KeepBlob(content)
+	return out, nil
+}
+
+// resumeRecords is program_resume_records: the terminal's records, newest
+// first, as Rex describes them. The newest is the one a restart resumes
+// (when program resume is on), and atlantis resumes it without asking:
+// a record is only taken when it is signed with the terminal's token.
+func (s *Server) resumeRecords(t *term.Terminal) []any {
+	out := []any{}
+	for i, r := range t.ResumeRecords() {
+		program := ""
+		if len(r.Argv) > 0 {
+			program = filepath.Base(r.Argv[0])
+		}
+		command := make([]any, len(r.Argv))
+		for j, a := range r.Argv {
+			command[j] = a
+		}
+		rec := object{"owner": object{"pid": r.Pid, "name": proc.Name(r.Pid)}, "program": program,
+			"reported_at": time.Unix(r.Time, 0).UTC().Format(time.RFC3339), "command": command}
+		if r.Cwd != "" {
+			rec["cwd"] = r.Cwd
+		}
+		if s.opts.ProgramResume {
+			if i == 0 {
+				rec["chosen"] = true
+			}
+			rec["trusted"], rec["rule"] = true, "osc7577_token"
+		}
+		out = append(out, rec)
+	}
+	return out
 }
 
 func (s *Server) ownerChangedLocked(v *model.Session, b *model.Block, owner string) {
@@ -409,8 +516,8 @@ func processInfo(t *term.Terminal) object {
 func terminalAPI() object {
 	methods := object{}
 	for _, m := range []string{"resize", "size", "ports", "write", "title", "pwd", "process", "format", "set_theme",
-		"program_status", "clipboard_read", "list_dir", "program_resume", "clear", "reset", "upload_begin",
-		"download_begin"} {
+		"program_status", "clipboard_read", "list_dir", "program_resume_records", "clear", "reset", "upload_begin",
+		"download_begin", "blob_read", "modes", "input_mode"} {
 		methods[m] = object{"input_schema": object{"type": "object"}, "output_schema": object{"type": "object"}}
 	}
 	events := object{}
