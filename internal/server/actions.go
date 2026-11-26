@@ -171,10 +171,16 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 		if b == nil {
 			return nil, bad(name + " needs a terminal block")
 		}
-		if _, err := s.terminalMethod(c, v, b, strings.TrimPrefix(name, terminalCreator+"."), args); err != nil {
+		result, err := s.terminalMethod(c, v, b, strings.TrimPrefix(name, terminalCreator+"."), args)
+		if err != nil {
 			return nil, err
 		}
-		return object{}, nil
+		// As Rex replies: the block method's result, and no actions queued.
+		out := object{"client_actions": []any{}}
+		if result != nil {
+			out["result"] = result
+		}
+		return out, nil
 	}
 	cfg := s.cfg
 	info := object{"client_id": c.id, "origin": origin}
@@ -201,7 +207,10 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 		}
 		return nil, err
 	}
-	out := object{}
+	// client_actions is required. atlantis performs actions queued with
+	// rex.client.queue on the client itself once the action returns, so none
+	// are left for the caller.
+	out := object{"client_actions": []any{}}
 	if result != nil {
 		out["result"] = result
 	}

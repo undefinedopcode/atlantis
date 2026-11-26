@@ -3,6 +3,7 @@ package server
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/model"
@@ -37,7 +38,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "help.all":
 		return help(), nil
 	case "server.whoami":
-		return object{"principal": c.principal, "client_id": c.id}, nil
+		return object{"principal": principalView(c), "client_id": c.id}, nil
 	case "session.list":
 		return object{"sessions": s.listedLocked()}, nil
 	case "session.attach_all":
@@ -75,14 +76,17 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "client.action", "client.perform", "server.config_reload":
 		return nil, &apiError{"internal", method + " can't run here"} // served apart: see asyncMethods
 	case "hosts.list":
-		return object{"hosts": s.hostListLocked()}, nil
+		return object{"hosts": s.hostListLocked(), "hash": s.hostsHashLocked()}, nil
 	case "hosts.put":
 		return s.hostsPutLocked(a)
 	case "hosts.remove":
 		return s.hostsRemoveLocked(a)
 	case "block_creator.list":
 		return object{"creators": []any{object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
-			"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell"}}}}}, nil
+			"description": "A terminal that runs a shell or any other command-line program.",
+			"api":         terminalAPI(),
+			"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell",
+				"description": "A terminal that runs the user's shell, or a command you choose."}}}}}, nil
 	}
 
 	// The rest are about a session (and perhaps a block in it).
@@ -164,10 +168,32 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		s.closeBlocksLocked(v, ids)
 		if len(v.Blocks) == 0 {
 			s.destroyLocked(v)
-			return object{}, nil
+			return object{"revision": v.Revision + 1}, nil
 		}
 		return s.changedLocked(v), nil
-	case "session.new_split", "session.new_block":
+	case "session.new_block":
+		// A detached block, in no window until session.move_block places it;
+		// the view, and so its revision, doesn't change.
+		flavor := str(a, "flavor")
+		if flavor == "" {
+			return nil, bad("flavor is required")
+		}
+		spec := object{"flavor": flavor}
+		for _, k := range []string{"options", "label"} {
+			if x, ok := a[k]; ok {
+				spec[k] = x
+			}
+		}
+		_, ids, err := v.BuildLayout(object{"block": spec}, s.factory)
+		if err != nil || len(ids) != 1 {
+			s.discardLocked(v, ids)
+			if err == nil {
+				err = bad("could not create the block")
+			}
+			return nil, err
+		}
+		return object{"block_id": ids[0], "revision": v.Revision}, nil
+	case "session.new_split":
 		window := str(a, "window_id")
 		anchor := str(a, "anchor_block_id")
 		if anchor == "" {
@@ -270,7 +296,13 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 				return nil, missing("window not found")
 			}
 		}
-		return s.mutate(v)(v.MoveBlock(str(a, "block_id"), anchor, str(a, "direction"), str(a, "side"), ratio))
+		splitID, err := v.MoveBlock(str(a, "block_id"), anchor, str(a, "direction"), str(a, "side"), ratio)
+		if err != nil {
+			return nil, err
+		}
+		r := s.changedLocked(v)
+		r["created_split_id"] = splitID
+		return r, nil
 	case "session.zoom_block":
 		var zoom *bool
 		if z, ok := a["zoom"].(bool); ok {
@@ -508,7 +540,7 @@ func (s *Server) createLocked(a object) (any, error) {
 			s.discardAll(v)
 			return nil, err
 		}
-		initial = append(initial, object{"window_id": w.ID, "block_ids": ids})
+		initial = append(initial, object{"window_id": w.ID, "block_ids": ids, "revision": v.Revision})
 	}
 	s.sessions = append(s.sessions, v)
 	listed := object{"session_id": v.ID, "label": v.Label}
@@ -684,7 +716,11 @@ func (s *Server) clientEntryLocked(c *client) object {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
-		o := object{"client_id": c.id, "info": c.info, "connection_state": state, "attached_session_ids": ids}
+		o := object{"client_id": c.id, "info": c.info, "connection_state": state, "session_ids": ids,
+			"principal": principalView(c), "connected_at": c.connectedAt.UTC().Format(time.RFC3339Nano)}
+		if c.conn == nil {
+			o["connection_lost_at"] = c.lostAt.UTC().Format(time.RFC3339Nano)
+		}
 		if c.actionList != nil {
 			o["actions"] = c.actionList
 		}

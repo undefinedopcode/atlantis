@@ -504,13 +504,13 @@ func (s *Server) sendLocked(c *client, kind string, payload object) {
 func (s *Server) status() object {
 	return object{"api_revision": apiRevision, "api_min_revision": apiMinRevision,
 		"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
-		"session_count": len(s.sessions), "server": "atlantis", "version": Version,
+		"session_count": len(s.sessions), "server": "atlantis", "version": Version, "exit_empty": false,
 		"config": s.configInfoLocked(), "tailscale": s.tailscaleStatus()}
 }
 
 func (s *Server) version() object {
 	return object{"rex_version": "atlantis-" + Version, "api_revision": apiRevision, "api_min_revision": apiMinRevision,
-		"platform": runtime.GOOS + "_" + runtime.GOARCH}
+		"platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false}
 }
 
 // Errors carry Rex codes.

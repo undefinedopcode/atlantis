@@ -61,7 +61,7 @@ Sessions: `session.bootstrap`, `attach_all`, `list`, `create`, `attach`,
 `describe_block`, `list_clients`.
 
 Layout: `new_window`, `close_window`, `focus_window`, `set_window_label`,
-`move_window`, `new_split` (alias `new_block`), `new_layer`, `float_block`,
+`move_window`, `new_split`, `new_block` (a detached block, for `move_block` to place), `new_layer`, `float_block`,
 `detach_block`, `close_layer`, `raise_layer`, `lower_layer`, `resize_layer`,
 `set_layer_state`, `resize_pane`, `swap_blocks`, `move_block`, `zoom_block`,
 `focus_block`, `set_block_label`, `own_block`.

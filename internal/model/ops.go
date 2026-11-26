@@ -456,34 +456,34 @@ func (s *Session) SwapBlocks(a, b string) (bool, error) {
 }
 
 // MoveBlock takes a block from where it is and splits the anchor's leaf with
-// it (in the anchor's window and layer).
-func (s *Session) MoveBlock(blockID, anchor, direction, side string, ratio float64) (bool, error) {
+// it (in the anchor's window and layer). It returns the split it made.
+func (s *Session) MoveBlock(blockID, anchor, direction, side string, ratio float64) (string, error) {
 	if s.Blocks[blockID] == nil {
-		return false, notFound("block not found")
+		return "", notFound("block not found")
 	}
 	if blockID == anchor {
-		return false, badRequest("a block cannot be its own anchor")
+		return "", badRequest("a block cannot be its own anchor")
 	}
 	if direction == "" {
 		direction = "horizontal"
 	}
 	if direction != "horizontal" && direction != "vertical" {
-		return false, badRequest("invalid split direction %q", direction)
+		return "", badRequest("invalid split direction %q", direction)
 	}
 	if side == "" {
 		side = "after"
 	}
 	if side != "before" && side != "after" {
-		return false, badRequest("invalid split side %q", side)
+		return "", badRequest("invalid split side %q", side)
 	}
 	if ratio == 0 {
 		ratio = 0.5
 	}
 	if !validRatio(ratio) {
-		return false, badRequest("ratio must be between zero and one")
+		return "", badRequest("ratio must be between zero and one")
 	}
 	if w, _, _ := s.Placement(anchor); w == nil {
-		return false, notFound("anchor block not found")
+		return "", notFound("anchor block not found")
 	}
 	sw, sl, _ := s.Placement(blockID)
 	wasFocused := sw != nil && sw.Focused == blockID
@@ -504,7 +504,7 @@ func (s *Session) MoveBlock(blockID, anchor, direction, side string, ratio float
 	if wasFocused {
 		s.focus(w, blockID)
 	}
-	return true, nil
+	return sp.ID, nil
 }
 
 // ZoomBlock zooms a block (the window's focused one if none) or unzooms; zoom

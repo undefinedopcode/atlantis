@@ -594,7 +594,7 @@ func TestTailscaleAdminIsLocalOnly(t *testing.T) {
 	u := &rex{t: t, conn: conn}
 	u.write(map[string]any{"type": "hello", "api_revision": 18, "api_min_revision": 8})
 	u.read()
-	if who := u.must("server.whoami", map[string]any{}); who["principal"].(map[string]any)["kind"] != "unix" {
+	if who := u.must("server.whoami", map[string]any{}); who["principal"].(map[string]any)["kind"] != "peer" {
 		t.Fatalf("whoami %v", who)
 	}
 	if _, e := u.call("server.tailscale.enable", map[string]any{"hostname": "bad name"}); e["code"] != "bad_request" {
@@ -1738,8 +1738,9 @@ end}
 		t.Fatalf("type_it: %v", out)
 	}
 	screen := ""
-	// The command typed, then its output: two.
-	for i := 0; i < 300 && strings.Count(screen, "TYPED_BRANCH") < 2; i++ {
+	// Its output, on a line of its own. (Counting matches doesn't do: the
+	// shell can echo typing that comes before its prompt, and again after.)
+	for i := 0; i < 300 && !strings.Contains(screen, "\nTYPED_BRANCH\n"); i++ {
 		screen = r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
 			"args": map[string]any{"trim": true}})["content"].(string) + "\n"
 		time.Sleep(10 * time.Millisecond)
@@ -1885,4 +1886,63 @@ func TestRexAppNeeds(t *testing.T) {
 	if _, e := other.call("session.own_block", map[string]any{"session_id": sid, "block_ids": []any{block}, "mode": "steal"}); e["code"] != "bad_request" {
 		t.Fatalf("an unknown mode: %v", e)
 	}
+}
+
+// Fields Rex's schemas require in replies, which Rex's app won't decode
+// a reply without.
+func TestRexRequiredReplyFields(t *testing.T) {
+	_, url := startWith(t, Options{})
+	c := connect(t, url, nil)
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"sh"}}}}
+	created := c.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})
+	sid := created["session_id"].(string)
+	win := created["initial_windows"].([]any)[0].(map[string]any)
+	first := win["block_ids"].([]any)[0].(string)
+	if win["revision"] == nil {
+		t.Fatalf("session.create window: %v", win)
+	}
+	c.must("session.attach", map[string]any{"session_id": sid})
+
+	need := func(method string, got map[string]any, keys ...string) {
+		t.Helper()
+		for _, k := range keys {
+			if _, ok := got[k]; !ok {
+				t.Errorf("%s: no %s in %v", method, k, got)
+			}
+		}
+	}
+	need("server.version", c.must("server.version", map[string]any{}), "rex_version", "platform", "dirty")
+	need("server.status", c.must("server.status", map[string]any{}), "pid", "instance_id", "started_at", "exit_empty",
+		"session_count", "config")
+	need("hosts.list", c.must("hosts.list", map[string]any{}), "hosts", "hash")
+	who := c.must("server.whoami", map[string]any{})
+	need("server.whoami principal", who["principal"].(map[string]any), "kind", "transport", "display")
+	for _, method := range []string{"client.list", "session.list_clients"} {
+		cl := c.must(method, map[string]any{"session_id": sid})["clients"].([]any)[0].(map[string]any)
+		need(method, cl, "client_id", "principal", "connected_at")
+	}
+	cr := c.must("block_creator.list", map[string]any{})["creators"].([]any)[0].(map[string]any)
+	need("block_creator.list", cr, "name", "title", "description", "flavors", "api")
+	need("block_creator.list flavor", cr["flavors"].([]any)[0].(map[string]any), "name", "flavor", "title", "description")
+
+	// new_block makes a detached block, leaving the view alone, and
+	// move_block places it, naming the split it made.
+	rev := c.must("session.view", map[string]any{"session_id": sid})["revision"]
+	nb := c.must("session.new_block", map[string]any{"session_id": sid, "flavor": shellFlavor,
+		"options": map[string]any{"command": []any{"sh"}}})
+	if nb["block_id"] == nil || nb["revision"] != rev {
+		t.Fatalf("session.new_block: %v (revision was %v)", nb, rev)
+	}
+	if d := c.must("session.describe_block", map[string]any{"session_id": sid, "block_id": nb["block_id"]}); d["block"] == nil {
+		t.Fatalf("describe the new block: %v", d)
+	}
+	mv := c.must("session.move_block", map[string]any{"session_id": sid, "block_id": nb["block_id"], "anchor_block_id": first,
+		"direction": "vertical"})
+	if id, _ := mv["created_split_id"].(string); !strings.HasPrefix(id, "split:") || mv["revision"] == nil {
+		t.Fatalf("session.move_block: %v", mv)
+	}
+
+	// Closing the last window ends the session, but still gives a revision.
+	cw := c.must("session.close_window", map[string]any{"session_id": sid, "window_id": win["window_id"]})
+	need("session.close_window", cw, "revision")
 }

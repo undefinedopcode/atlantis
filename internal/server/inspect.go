@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/term"
 )
@@ -27,12 +26,6 @@ func (s *Server) inspectClientLocked(a object) (any, error) {
 		}
 		entry := s.clientEntryLocked(c)
 		delete(entry, "actions")
-		entry["session_ids"] = entry["attached_session_ids"]
-		entry["principal"] = principalView(c)
-		entry["connected_at"] = c.connectedAt.UTC().Format(time.RFC3339Nano)
-		if c.conn == nil {
-			entry["connection_lost_at"] = c.lostAt.UTC().Format(time.RFC3339Nano)
-		}
 		out := object{"client": entry}
 		if c.actionList != nil {
 			out["actions"] = c.actionList
@@ -48,7 +41,8 @@ func principalView(c *client) object {
 	o := object{"kind": p.Kind}
 	switch p.Kind {
 	case "unix":
-		o["transport"], o["uid"] = "unix", p.UID
+		// Rex calls a Unix socket's credentials a peer.
+		o["kind"], o["transport"], o["uid"] = "peer", "unix", p.UID
 		o["display"] = "uid " + strconv.Itoa(p.UID)
 		if u, err := user.LookupId(strconv.Itoa(p.UID)); err == nil {
 			o["display"] = u.Username

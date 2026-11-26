@@ -362,3 +362,22 @@ func processInfo(t *term.Terminal) object {
 	}
 	return out
 }
+
+// terminalAPI: the methods and events a terminal block has, for
+// block_creator.list. Rex requires the list; atlantis gives each method's
+// name with open schemas, and each event's name.
+func terminalAPI() object {
+	methods := object{}
+	for _, m := range []string{"resize", "size", "ports", "write", "title", "pwd", "process", "format", "set_theme",
+		"program_status", "clipboard_read", "list_dir", "program_resume", "clear", "reset", "upload_begin",
+		"download_begin"} {
+		methods[m] = object{"input_schema": object{"type": "object"}, "output_schema": object{"type": "object"}}
+	}
+	events := object{}
+	for _, e := range []string{"bell", "child_exited", "clipboard_written", "desktop_notification",
+		"program_resume_changed", "program_status_changed", "program_status_removed", "progress_report",
+		"pwd_changed", "size_changed", "title_changed"} {
+		events[e] = object{}
+	}
+	return object{"methods": methods, "events": events}
+}
