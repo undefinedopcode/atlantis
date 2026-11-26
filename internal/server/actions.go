@@ -499,6 +499,9 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 	overrides, _ := a["overrides"].([]any)
 	layers = append(layers, defaults...)
 	layers = append(layers, s.cfg.Layer())
+	if c.script != nil {
+		layers = append(layers, c.script.Layer())
+	}
 	layers = append(layers, overrides...)
 	bindings, modes := config.Merge(layers)
 
@@ -528,6 +531,9 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 		diagnostics = append(diagnostics, object{"severity": "error", "source": s.cfg.Layer()["name"], "message": s.cfgErr.Error()})
 	}
 	diagnostics = append(diagnostics, s.cfg.Diagnostics...)
+	if c.script != nil {
+		diagnostics = append(diagnostics, c.script.Diagnostics...)
+	}
 	if c.actions != nil {
 		for _, b := range s.cfg.Bindings {
 			bo := asObj(b)

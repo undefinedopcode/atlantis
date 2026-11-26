@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	ghostty "go.mitchellh.com/libghostty"
 )
@@ -266,4 +267,44 @@ func (t *Terminal) Event(ev map[string]any) error {
 		return t.Focus(str(p, "action") != "out")
 	}
 	return inputErr("unsupported input event %q", str(ev, "type"))
+}
+
+// physicalKeys: W3C code names ("KeyN", "ArrowLeft") by lower case.
+var physicalKeys = func() map[string]bool {
+	out := map[string]bool{}
+	for k := ghostty.Key(1); k < 512; k++ {
+		name := k.String()
+		if name == "unidentified" || name == "" || strings.HasPrefix(name, "Key(") {
+			continue
+		}
+		parts := strings.Split(name, "_")
+		for i, p := range parts {
+			if p != "" {
+				parts[i] = strings.ToUpper(p[:1]) + p[1:]
+			}
+		}
+		out[strings.ToLower(strings.Join(parts, ""))] = true
+	}
+	return out
+}()
+
+// KnownKey: a canonical key stroke ("ctrl+n", "cmd+left", "alt+[KeyN]")
+// names a key there is.
+func KnownKey(stroke string) bool {
+	key := stroke
+	if i := strings.LastIndex(stroke[:max(len(stroke)-1, 0)], "+"); i >= 0 {
+		key = stroke[i+1:]
+	}
+	if strings.HasPrefix(key, "[") && strings.HasSuffix(key, "]") {
+		return physicalKeys[strings.ToLower(key[1:len(key)-1])]
+	}
+	if utf8.RuneCountInString(key) <= 1 || key == "space" || key == "esc" {
+		return true
+	}
+	switch key {
+	case "left", "right", "up", "down":
+		key = "arrow_" + key
+	}
+	_, err := ghostty.ParseKey(key)
+	return err == nil
 }

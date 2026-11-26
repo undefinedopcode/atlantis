@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/model"
 )
 
@@ -353,6 +354,11 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		k, _ := a["key"].(map[string]any)
 		if k == nil {
 			return nil, bad("key is required")
+		}
+		if p, ok := a["prefix"]; ok && p != nil {
+			if _, err := config.CanonicalKeys(p); err != nil {
+				return nil, bad("prefix: " + err.Error())
+			}
 		}
 		return object{"handled": false}, t.Key(k)
 	case "block.event":

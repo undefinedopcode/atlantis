@@ -1522,6 +1522,96 @@
    "description": "Set or clear the calling client's label."
   },
   {
+   "name": "client.set_script",
+   "invoke": {
+    "method": "client.set_script"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "scripts": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "source"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "scripts"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "bindings": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "string",
+       "description": "One key binding: the modifiers and then the key, joined with \"+\". The modifiers are \"ctrl\", \"alt\", \"shift\", and \"cmd\", always in that order. A logical binding names the key by its character or its unbracketed name, as in \"ctrl+n\" and \"cmd+left\". A physical binding brackets the W3C KeyboardEvent code, as in \"ctrl+[KeyN]\"."
+      }
+     },
+     "all_keys": {
+      "type": "boolean"
+     },
+     "diagnostics": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "severity": {
+         "type": "string"
+        },
+        "source": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "action": {
+         "type": "string"
+        },
+        "key": {
+         "type": "string"
+        },
+        "mode": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "severity",
+        "message"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "additionalProperties": false
+   },
+   "description": "Replace the calling client's Lua scripts (sandboxed): rex.bind(key, function) handlers that run when this client sends that key with client.key, consuming it when they return true; they show in its client.keymap as client.key.forward. Returns the single keys with handlers, and diagnostics. An empty list or null removes them."
+  },
+  {
    "name": "data.connect",
    "invoke": {
     "method": "data.connect"

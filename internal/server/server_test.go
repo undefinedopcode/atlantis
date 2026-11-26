@@ -21,6 +21,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/tailnet"
 )
@@ -1555,5 +1556,131 @@ while True:
 	}
 	if out := r.must("com.superlogical.terminal.clipboard_read", args(map[string]any{})); out["id"] != float64(5) || out["data"] != "clip text" {
 		t.Fatalf("after an empty write: %v", out)
+	}
+}
+
+// client.set_script: key handlers, as tuxosaurus tests Rex's.
+func TestClientScripts(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"sleep", "60"}}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	set := func(src string) (map[string]any, map[string]any) {
+		return r.call("client.set_script", map[string]any{"scripts": []any{map[string]any{"name": "keys.lua", "source": src}}})
+	}
+	key := func(name, text, mods string, cp int, prefix []any) map[string]any {
+		in := map[string]any{"session_id": sid, "block_id": block, "key": map[string]any{"key": name, "text": text, "mods": mods,
+			"consumed_mods": "", "unshifted_codepoint": cp, "composing": false, "action": "press"}}
+		if prefix != nil {
+			in["prefix"] = prefix
+		}
+		return r.must("client.key", in)
+	}
+	ctrlN := func() any { return key("key_n", "\x0e", "ctrl", 'n', nil)["handled"] }
+
+	loaded, e := set("rex.bind('ctrl+n', function() return true end)\nrex.bind('ctrl+b>x', function() return true end)")
+	if e != nil || fmt.Sprint(loaded["bindings"]) != "[ctrl+n]" {
+		t.Fatalf("set_script: %v %v", loaded, e)
+	}
+	km := r.must("client.keymap", map[string]any{"server_actions": "none"})
+	forward := 0
+	for _, b := range km["bindings"].([]any) {
+		if b.(map[string]any)["action"] == "client.key.forward" {
+			forward++
+		}
+	}
+	if forward != 2 {
+		t.Fatalf("the handlers in the keymap: %v", km["bindings"])
+	}
+	if ctrlN() != true {
+		t.Fatal("ctrl+n not consumed")
+	}
+	if got := key("key_x", "x", "", 'x', []any{"ctrl+b"}); got["handled"] != true {
+		t.Fatalf("a sequence not consumed: %v", got)
+	}
+	if got := key("key_y", "y", "", 'y', nil); got["handled"] != false {
+		t.Fatalf("an unbound key: %v", got)
+	}
+	// Physical keys.
+	set("rex.bind('ctrl+[KeyN]', function() return true end)")
+	if ctrlN() != true {
+		t.Fatal("ctrl+[KeyN] not consumed")
+	}
+	// Broken Lua: refused, and the scripts before stay.
+	if _, e := set("invalid lua !!"); e["code"] != "bad_request" {
+		t.Fatalf("broken Lua: %v", e)
+	}
+	if ctrlN() != true {
+		t.Fatal("a failed set_script dropped the running scripts")
+	}
+	// Sandboxed; only true consumes.
+	for _, v := range []string{"true", "false", "nil", "1"} {
+		if _, e := set("assert(os==nil and io==nil and require==nil and load==nil)\nrex.bind('ctrl+n', function() return " + v + " end)"); e != nil {
+			t.Fatal(e)
+		}
+		if got := ctrlN(); got != (v == "true") {
+			t.Fatalf("return %s: handled %v", v, got)
+		}
+	}
+	// Bindings made in a handler don't widen the keys; unbinding stops one.
+	set("rex.bind('ctrl+n', function() rex.bind('ctrl+x', function() return true end); rex.unbind('ctrl+n'); return true end)")
+	if ctrlN() != true || ctrlN() != false {
+		t.Fatal("unbinding from a handler")
+	}
+	if got := key("key_x", "\x18", "ctrl", 'x', nil); got["handled"] != false {
+		t.Fatal("a later binding widened the keys")
+	}
+	// The handler's context, and rex.call as the client.
+	set(`rex.bind('ctrl+n', function(ctx, key)
+		rex.call('session.set_block_label', {session_id = ctx.session_id, block_id = ctx.block_id, label = key.key})
+		return true end)`)
+	ctrlN()
+	if d := r.must("session.describe_block", map[string]any{"session_id": sid, "block_id": block})["block"].(map[string]any); d["label"] != "key_n" {
+		t.Fatalf("rex.call from a handler: %v", d)
+	}
+	// A failing handler fails client.key; a runaway one is stopped.
+	set("rex.bind('ctrl+n', function() error('boom') end)")
+	in := map[string]any{"session_id": sid, "block_id": block, "key": map[string]any{"key": "key_n", "mods": "ctrl", "unshifted_codepoint": 'n', "action": "press"}}
+	if _, e := r.call("client.key", in); e["code"] != "action_failed" || !strings.Contains(fmt.Sprint(e["message"]), "boom") {
+		t.Fatalf("a failing handler: %v", e)
+	}
+	old := config.ScriptTimeout
+	config.ScriptTimeout = 300 * time.Millisecond
+	defer func() { config.ScriptTimeout = old }()
+	set("rex.bind('ctrl+n', function() while true do end end)")
+	if _, e := r.call("client.key", in); e["code"] != "action_failed" {
+		t.Fatalf("a runaway handler: %v", e)
+	}
+	if _, e := set("while true do end"); e["code"] != "bad_request" {
+		t.Fatalf("a runaway load: %v", e)
+	}
+	// Bad prefixes; diagnostics for bad keys, the good ones kept.
+	if _, e := r.call("client.key", map[string]any{"session_id": sid, "block_id": block, "prefix": []any{"ctrl+"},
+		"key": map[string]any{"key": "key_x", "action": "press"}}); e["code"] != "bad_request" {
+		t.Fatalf("a bad prefix: %v", e)
+	}
+	d, _ := set("rex.bind('ctrl+notakey', function() return true end)\nrex.bind('ctrl+n', function() return true end)")
+	if ds, _ := d["diagnostics"].([]any); len(ds) == 0 {
+		t.Fatalf("no diagnostic: %v", d)
+	}
+	if ctrlN() != true {
+		t.Fatal("a bad binding dropped the good ones")
+	}
+	// Another client isn't affected; none: nothing consumed.
+	r2 := connect(t, url, nil)
+	r2.must("session.attach", map[string]any{"session_id": sid})
+	if got := r2.must("client.key", in); got["handled"] != false {
+		t.Fatal("another client's key went to these scripts")
+	}
+	r.must("client.set_script", map[string]any{"scripts": nil})
+	if ctrlN() != false {
+		t.Fatal("scripts cleared, still consumed")
+	}
+	if _, e := r.call("client.set_script", map[string]any{}); e["code"] != "bad_request" {
+		t.Fatal("scripts missing")
 	}
 }

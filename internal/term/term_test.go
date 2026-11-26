@@ -283,3 +283,17 @@ func TestProgramStatusFeatureQuery(t *testing.T) {
 	// bare reply means the standard states and kinds, all of them.
 	collect(t, s, "^[]7501;?^[\\")
 }
+
+func TestKnownKey(t *testing.T) {
+	for _, k := range []string{"ctrl+n", "n", "cmd+left", "f5", "enter", "tab", "esc", "space", "home", "page_up",
+		"backspace", "ctrl+[KeyN]", "[ArrowLeft]", "alt+[Digit1]", "ctrl++", "ctrl+]", "shift+1"} {
+		if !KnownKey(k) {
+			t.Errorf("%s: unknown", k)
+		}
+	}
+	for _, k := range []string{"ctrl+notakey", "[KeyNope]", "[]", "frobnicate"} {
+		if KnownKey(k) {
+			t.Errorf("%s: known", k)
+		}
+	}
+}

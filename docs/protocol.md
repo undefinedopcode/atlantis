@@ -73,7 +73,7 @@ Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
 `client.perform`, `client.reply`, `hosts.*`, `server.config_reload` (see
 config.md),
-`client.set_label`, `client.list`, `client.inspect`, `block_creator.list`,
+`client.set_label`, `client.set_script`, `client.list`, `client.inspect`, `block_creator.list`,
 `help.all`, `session.help` (the same catalogue, for an attached session).
 
 Error codes: `bad_request`, `not_found`, `session_not_found`, `conflict` (not
@@ -190,6 +190,43 @@ with its directory: the record's `cwd`, else the owner's own. Restoring:
 Size and ownership: the client that resizes a block owns it
 (`block_owner_changed`); `session.own_block mode:"take"` claims without
 resizing.
+
+## Client scripts (`client.set_script`)
+
+A client can give the server its own Lua: key handlers that run on the
+server when that client sends a key, as tuxosaurus has Rex's.
+
+```json
+{"scripts": [{"name": "keys.lua", "source": "rex.bind('ctrl+n', function(ctx, key) return true end)"}]}
+```
+
+- The scripts run in order in a Lua state of their own: the base, table,
+  string and math libraries, without `load`, `dofile`, `require`, `print`
+  and the like (unlike init.lua, they don't run with the server's
+  permissions). Loading them gets 5 s.
+- `rex.bind(key, function)` binds a handler (not in a mode); keys as in
+  init.lua, `'a>b'` sequences included. `rex.bind(key, 'action', args?)`
+  and `rex.unbind(key, action?)` are ordinary bindings. `rex.call(method,
+  payload)`, as the client, works while a handler runs (`client.perform`
+  doesn't: it would wait on the client); `rex.log(…)`.
+- The reply: `{bindings?, diagnostics?}`, `bindings` being the single keys
+  with handlers. A binding of a key there is no such key of is a
+  diagnostic; the rest stay. Lua that fails (or takes too long) is
+  `bad_request`, and the scripts before stay in use. `[]` or `null`
+  removes them; so does the client leaving for good.
+- The client's `client.keymap` has the handlers' keys bound to
+  `client.key.forward`, a layer after init.lua's: the client sends those
+  keys with `client.key` (and `prefix`, the keys of a sequence before).
+- On `client.key` (not a release) the handlers for the key, spelled by its
+  character (`ctrl+n`) or its code (`ctrl+[KeyN]`), run newest first with
+  `(ctx, key)`, ctx being `{client_id, session_id, block_id, origin}`,
+  until one returns `true`: then `{handled: true}`, and the terminal never
+  sees the key. Otherwise the key goes to the terminal as usual. A handler
+  that fails, or runs past 5 s, makes `client.key` `action_failed`.
+- Which keys reach handlers is settled when the scripts load: a handler
+  bound from a handler hears only keys one was bound to then.
+- Handlers run in the connection's request loop, so the client's later
+  requests wait for them; other clients don't.
 
 ## Data channel
 

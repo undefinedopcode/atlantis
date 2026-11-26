@@ -182,6 +182,7 @@ type client struct {
 	done        chan struct{}   // closed when this connection ends
 	actions     map[string]bool // the client's own actions (client.keymap); nil: none declared
 	actionList  []any           // those actions as declared: name, title, category
+	script      *config.Script  // its own Lua (client.set_script); nil: none
 	// lastActive: its last request, for choosing who performs an action.
 	lastActive time.Time
 }
@@ -330,6 +331,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			c.lostAt = time.Now()
 			if c.info["kind"] == "cli" {
 				delete(s.clients, c.token)
+				c.dropScript()
 			} else {
 				s.clientEventLocked("client_changed", object{"client": s.clientEntryLocked(c)})
 			}
@@ -397,6 +399,9 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			s.serveAsync(ctx, c, conn, lane, id, req.Method, args)
 			continue
 		}
+		if s.scriptMethod(ctx, c, conn, id, req.Method, args) {
+			continue
+		}
 		s.serve(c, conn, id, req.Method, args)
 	}
 }
@@ -447,6 +452,7 @@ func (s *Server) expireClientsLocked() {
 	for token, c := range s.clients {
 		if c.conn == nil && time.Since(c.lostAt) > resumeWindow {
 			delete(s.clients, token)
+			c.dropScript()
 			if c.info["kind"] != "cli" {
 				s.clientEventLocked("client_left", object{"client_id": c.id})
 			}
