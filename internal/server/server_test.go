@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -1221,5 +1222,109 @@ exec sleep 60
 		"args": map[string]any{"format": "plain", "trim": true}})["content"].(string)
 	if last := got[strings.LastIndex(got, "── restored"):]; strings.Contains(last, "resuming") || strings.Contains(last, "running") {
 		t.Fatalf("resumed without ProgramResume:\n%s", got)
+	}
+}
+
+func TestInspectHelpAndListDir(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	other := connect(t, url, nil)
+	otherID := other.must("server.whoami", map[string]any{})["client_id"].(string)
+	other.must("client.keymap", map[string]any{"actions": []any{map[string]any{"name": "app.hello", "title": "Hello"}}})
+
+	got := r.must("client.inspect", map[string]any{"client_id": otherID})
+	cl := got["client"].(map[string]any)
+	pr := cl["principal"].(map[string]any)
+	if cl["client_id"] != otherID || cl["info"].(map[string]any)["name"] != "test" || cl["connected_at"] == nil ||
+		cl["connection_state"] != "connected" || pr["transport"] != "tcp" || pr["display"] != "anonymous" {
+		t.Fatalf("client.inspect: %v", got)
+	}
+	if acts, _ := got["actions"].([]any); len(acts) != 1 || acts[0].(map[string]any)["name"] != "app.hello" {
+		t.Fatalf("client.inspect actions: %v", got)
+	}
+	if _, e := r.call("client.inspect", map[string]any{"client_id": "client:nobody"}); e["code"] != "not_found" {
+		t.Fatalf("an unknown client: %v", e)
+	}
+	if _, e := r.call("client.inspect", map[string]any{}); e["code"] != "invalid_request" && e["code"] != "bad_request" {
+		t.Fatalf("no client_id: %v", e)
+	}
+
+	// session.help: the catalogue, for an attached session.
+	root := t.TempDir()
+	for _, d := range []string{"Alpha", "apple", ".hidden", "zoo", "denied"} {
+		os.Mkdir(filepath.Join(root, d), 0o755)
+	}
+	os.Chmod(filepath.Join(root, "denied"), 0)
+	defer os.Chmod(filepath.Join(root, "denied"), 0o755)
+	os.WriteFile(filepath.Join(root, "afile"), nil, 0o644)
+	os.Symlink("Alpha", filepath.Join(root, "linkdir"))
+	os.Symlink("afile", filepath.Join(root, "linkfile"))
+	os.Symlink("missing", filepath.Join(root, "broken"))
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": root, "command": []any{"sleep", "30"}}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	if _, e := r.call("session.help", map[string]any{"session_id": sid}); e["code"] != "conflict" {
+		t.Fatalf("session.help unattached: %v", e)
+	}
+	r.must("session.attach", map[string]any{"session_id": sid})
+	if h := r.must("session.help", map[string]any{"session_id": sid}); len(h["methods"].([]any)) < 60 {
+		t.Fatalf("session.help: %v", h)
+	}
+
+	// list_dir.
+	dirs := []string{".hidden", "Alpha", "apple", "denied", "linkdir:symlink", "zoo"}
+	for _, c := range []struct {
+		args      map[string]any
+		status    string
+		names     []string
+		truncated bool
+	}{
+		{map[string]any{"path": root}, "ok", dirs, false},
+		{map[string]any{"path": root, "files": true}, "ok", append(append([]string{}, dirs...), "afile:file", "linkfile:file:symlink"), false},
+		{map[string]any{"path": root, "prefix": "A"}, "ok", []string{"Alpha", "apple"}, false},
+		{map[string]any{"path": root, "limit": 1}, "ok", nil, true},
+		{map[string]any{"path": root + "/missing"}, "missing", []string{}, false},
+		{map[string]any{"path": root + "/afile"}, "not_dir", []string{}, false},
+		{map[string]any{"path": "Alpha"}, "ok", []string{}, false}, // the terminal's directory's
+		{map[string]any{"path": "~other"}, "missing", []string{}, false},
+	} {
+		out := r.must("com.superlogical.terminal.list_dir", map[string]any{"session_id": sid, "block_id": block, "args": c.args})
+		if out["status"] != c.status || out["truncated"] != c.truncated || out["home"] == "" {
+			t.Fatalf("list_dir %v: %v", c.args, out)
+		}
+		var names []string
+		for _, raw := range out["entries"].([]any) {
+			e := raw.(map[string]any)
+			n := e["name"].(string)
+			if e["file"] == true {
+				n += ":file"
+			}
+			if e["symlink"] == true {
+				n += ":symlink"
+			}
+			names = append(names, n)
+		}
+		if c.truncated {
+			if len(names) != 1 {
+				t.Fatalf("list_dir limit: %v", out)
+			}
+			continue
+		}
+		sort.Strings(names)
+		sort.Strings(c.names)
+		if strings.Join(names, ",") != strings.Join(c.names, ",") {
+			t.Fatalf("list_dir %v: %v, want %v", c.args, names, c.names)
+		}
+		if c.args["path"] == "Alpha" && out["path"] != filepath.Join(root, "Alpha") {
+			t.Fatalf("relative to the terminal: %v", out)
+		}
+	}
+	if os.Geteuid() != 0 {
+		out := r.must("com.superlogical.terminal.list_dir", map[string]any{"session_id": sid, "block_id": block,
+			"args": map[string]any{"path": root + "/denied"}})
+		if out["status"] != "denied" {
+			t.Fatalf("list_dir denied: %v", out)
+		}
 	}
 }

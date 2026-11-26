@@ -266,6 +266,8 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		return object{}, t.SetTheme(args)
 	case "program_status":
 		return t.ProgramStatus(), nil
+	case "list_dir":
+		return listDir(t, args)
 	case "program_resume":
 		return object{"records": t.ResumeRecords()}, nil
 	case "clear":

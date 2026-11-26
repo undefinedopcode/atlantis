@@ -67,15 +67,14 @@ Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `block.method`, `client.key`, `data.connect`, and
 `com.superlogical.terminal.*`: `resize`, `size`, `write`, `title`, `pwd`,
 `process`, `format`, `set_theme`, `clear`, `reset`, `program_status`,
-`program_resume` (atlantis's).
+`program_resume` (atlantis's), `list_dir`.
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
 `client.perform`, `client.reply`, `hosts.*`, `server.config_reload` (see
 config.md),
-`client.set_label`, `client.list`, `block_creator.list`; `client.keymap` and
-`hosts.list` answer empty; `client.action` / `client.perform` answer
-`not_supported`.
+`client.set_label`, `client.list`, `client.inspect`, `block_creator.list`,
+`help.all`, `session.help` (the same catalogue, for an attached session).
 
 Error codes: `bad_request`, `not_found`, `session_not_found`, `conflict` (not
 attached), `method_not_found`, `not_supported`, `resource_exhausted`,
@@ -252,6 +251,21 @@ Clients listening to everything (`event_scope: "all"`) hear
 `client_joined {client}`, `client_changed {client}` (its label, a lost
 connection, a reconnection) and `client_left {client_id}`, the client as
 `client.list` shows it. Command lines aren't announced.
+
+`client.inspect {client_id}` answers `{client, actions?}`: the client as
+`client.list` has it, with `principal {kind, transport, display, …}`,
+`connected_at`, `session_ids`, and `connection_lost_at` for a client
+whose connection was lost (kept a while, so it can come back); its
+declared actions apart. An unknown id is `not_found`.
+
+The terminal's `list_dir {path?, prefix?, limit?, files?}` lists a
+directory for completing paths: a relative path is the terminal's
+directory's (its foreground program's), `~` is home; directories only
+unless `files`; names starting with `prefix`, in any case; in the
+directory's order, at most `limit` (2000) and about 48 KiB, else
+`truncated`. Entries are `{name, symlink?, file?}` (a link's kind is its
+target's; broken links are left out). `status` is `ok`, `missing`,
+`not_dir` or `denied`, not an error.
 
 `client.list` entries have `actions` (name, title, category, kind) once
 the client has declared its own in `client.keymap`. A command line's

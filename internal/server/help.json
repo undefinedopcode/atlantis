@@ -356,6 +356,207 @@
    "description": "Run a configured action in the supplied context."
   },
   {
+   "name": "client.inspect",
+   "invoke": {
+    "method": "client.inspect"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "client_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "client_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "client": {
+      "type": "object",
+      "properties": {
+       "client_id": {
+        "type": "string"
+       },
+       "info": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string"
+         },
+         "platform": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         },
+         "version": {
+          "type": "string"
+         },
+         "label": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false
+       },
+       "principal": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string"
+         },
+         "transport": {
+          "type": "string"
+         },
+         "display": {
+          "type": "string"
+         },
+         "remote_addr": {
+          "type": "string"
+         },
+         "uid": {
+          "type": [
+           "null",
+           "integer"
+          ]
+         },
+         "gid": {
+          "type": [
+           "null",
+           "integer"
+          ]
+         },
+         "pid": {
+          "type": [
+           "null",
+           "integer"
+          ]
+         },
+         "sid": {
+          "type": "string"
+         },
+         "user_id": {
+          "type": "string"
+         },
+         "login_name": {
+          "type": "string"
+         },
+         "node": {
+          "type": "string"
+         },
+         "tags": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         },
+         "path": {
+          "type": [
+           "null",
+           "array"
+          ],
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "required": [
+         "kind",
+         "transport",
+         "display"
+        ],
+        "additionalProperties": false
+       },
+       "connected_at": {
+        "type": "string"
+       },
+       "connection_state": {
+        "type": "string"
+       },
+       "connection_lost_at": {
+        "type": [
+         "null",
+         "string"
+        ]
+       },
+       "session_ids": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "attached_session_ids": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "client_id",
+       "principal",
+       "connected_at"
+      ],
+      "additionalProperties": false
+     },
+     "actions": {
+      "type": [
+       "null",
+       "array"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "category": {
+         "type": "string"
+        },
+        "keywords": {
+         "type": "string"
+        },
+        "args": true,
+        "repeats": {
+         "type": "boolean"
+        },
+        "source": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "client"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return a client and its declared actions (atlantis: lost clients too, with connection_lost_at)."
+  },
+  {
    "name": "client.key",
    "invoke": {
     "method": "client.key"
@@ -5483,6 +5684,25 @@
    "description": "Focus a session window."
   },
   {
+   "name": "session.help",
+   "invoke": {
+    "method": "session.help"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Return the API catalog for an attached session."
+  },
+  {
    "name": "session.list",
    "invoke": {
     "method": "session.list"
@@ -7380,6 +7600,80 @@
      "description": "Terminal format operation."
     },
     {
+     "name": "list_dir",
+     "invoke": {
+      "method": "com.superlogical.terminal.list_dir"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "prefix": {
+        "type": "string"
+       },
+       "limit": {
+        "type": "integer"
+       },
+       "files": {
+        "type": "boolean"
+       }
+      },
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "home": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "entries": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "symlink": {
+           "type": "boolean"
+          },
+          "file": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "name"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "truncated": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "path",
+       "home",
+       "status",
+       "entries",
+       "truncated"
+      ],
+      "additionalProperties": false
+     },
+     "description": "List a directory's entries (directories, and files if asked) for completing paths: relative to the terminal's directory, ~ for home; status ok, missing, not_dir or denied."
+    },
+    {
      "name": "process",
      "invoke": {
       "method": "com.superlogical.terminal.process"
@@ -7547,6 +7841,58 @@
      "description": "Terminal process operation."
     },
     {
+     "name": "program_resume",
+     "invoke": {
+      "method": "com.superlogical.terminal.program_resume"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "records": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "pid": {
+           "type": "integer"
+          },
+          "argv": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "cwd": {
+           "type": "string"
+          },
+          "time": {
+           "type": "integer"
+          },
+          "first": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "pid",
+          "argv",
+          "time"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "records"
+      ],
+      "additionalProperties": false
+     },
+     "description": "atlantis: the terminal's program resume records (OSC 7577), most recent first: how each program asked to be started again. The first is what a restart resumes; first: the owner is the terminal's first process."
+    },
+    {
      "name": "program_status",
      "invoke": {
       "method": "com.superlogical.terminal.program_status"
@@ -7630,58 +7976,6 @@
       "additionalProperties": false
      },
      "description": "Terminal program_status operation."
-    },
-    {
-     "name": "program_resume",
-     "invoke": {
-      "method": "com.superlogical.terminal.program_resume"
-     },
-     "args_schema": {
-      "type": "object",
-      "additionalProperties": false
-     },
-     "output_schema": {
-      "type": "object",
-      "properties": {
-       "records": {
-        "type": "array",
-        "items": {
-         "type": "object",
-         "properties": {
-          "pid": {
-           "type": "integer"
-          },
-          "argv": {
-           "type": "array",
-           "items": {
-            "type": "string"
-           }
-          },
-          "cwd": {
-           "type": "string"
-          },
-          "time": {
-           "type": "integer"
-          },
-          "first": {
-           "type": "boolean"
-          }
-         },
-         "required": [
-          "pid",
-          "argv",
-          "time"
-         ],
-         "additionalProperties": false
-        }
-       }
-      },
-      "required": [
-       "records"
-      ],
-      "additionalProperties": false
-     },
-     "description": "atlantis: the terminal's program resume records (OSC 7577), most recent first: how each program asked to be started again. The first is what a restart resumes; first: the owner is the terminal's first process."
     },
     {
      "name": "pwd",

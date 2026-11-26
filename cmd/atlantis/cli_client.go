@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/client"
 )
@@ -137,12 +138,29 @@ func cmdClientInspect(c *cli, args []string) error {
 	if err != nil {
 		return err
 	}
+	// client.inspect adds who it is and when it came (older servers: not).
+	full, _ := c.call(conn, "client.inspect", object{"client_id": str(cl, "client_id")})
 	if *asJSON {
+		if full != nil {
+			return c.printJSON(full)
+		}
 		return c.printJSON(cl)
 	}
 	info := asObject(cl["info"])
 	fmt.Fprintf(c.out, "%s  %s  (%s %s %s, %s)\n", str(cl, "client_id"), clientName(cl), str(info, "name"),
 		str(info, "version"), str(info, "platform"), str(cl, "connection_state"))
+	if full != nil {
+		fc := asObject(full["client"])
+		pr := asObject(fc["principal"])
+		line := fmt.Sprintf("  who      %s (%s)", str(pr, "display"), str(pr, "transport"))
+		if t, err := time.Parse(time.RFC3339Nano, str(fc, "connected_at")); err == nil {
+			line += ", connected " + t.Local().Format("2006-01-02 15:04:05")
+		}
+		if t, err := time.Parse(time.RFC3339Nano, str(fc, "connection_lost_at")); err == nil {
+			line += ", lost " + t.Local().Format("15:04:05")
+		}
+		fmt.Fprintln(c.out, line)
+	}
 	sessions, _ := listSessions(c, conn)
 	labels := map[string]string{}
 	for _, s := range sessions {

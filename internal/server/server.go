@@ -167,20 +167,21 @@ func (s *Server) Empty() bool {
 }
 
 type client struct {
-	id, token  string
-	info       object
-	principal  identity.Principal
-	conn       *websocket.Conn
-	out        *queue
-	seq        uint64
-	attached   map[string]bool
-	all        bool // event_scope "all": every session's events
-	listening  bool // gets server-wide events (after bootstrap / attach_all)
-	lostAt     time.Time
-	revision   int             // the negotiated API revision
-	done       chan struct{}   // closed when this connection ends
-	actions    map[string]bool // the client's own actions (client.keymap); nil: none declared
-	actionList []any           // those actions as declared: name, title, category
+	id, token   string
+	info        object
+	principal   identity.Principal
+	conn        *websocket.Conn
+	out         *queue
+	seq         uint64
+	attached    map[string]bool
+	all         bool // event_scope "all": every session's events
+	listening   bool // gets server-wide events (after bootstrap / attach_all)
+	lostAt      time.Time
+	connectedAt time.Time
+	revision    int             // the negotiated API revision
+	done        chan struct{}   // closed when this connection ends
+	actions     map[string]bool // the client's own actions (client.keymap); nil: none declared
+	actionList  []any           // those actions as declared: name, title, category
 	// lastActive: its last request, for choosing who performs an action.
 	lastActive time.Time
 }
@@ -291,6 +292,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	}
 	c.info = clientInfo(hello.Client)
 	c.conn = conn
+	c.connectedAt = time.Now()
 	c.revision = rev
 	c.lastActive = time.Now()
 	done := make(chan struct{})

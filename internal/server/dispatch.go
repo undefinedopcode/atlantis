@@ -63,6 +63,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		return object{}, nil
 	case "client.list":
 		return object{"clients": s.clientListLocked()}, nil
+	case "client.inspect":
+		return s.inspectClientLocked(a)
 	case "client.keymap":
 		return s.keymapLocked(c, a)
 	case "client.reply":
@@ -102,6 +104,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		return object{}, nil
 	case "session.view":
 		return v.View(s.hostID), nil
+	case "session.help":
+		return help(), nil
 	case "session.destroy":
 		s.destroyLocked(v)
 		return object{}, nil
