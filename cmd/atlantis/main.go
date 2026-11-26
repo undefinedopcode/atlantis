@@ -25,6 +25,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -82,6 +83,7 @@ func serve(args []string) {
 	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
 	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
 	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
+	trace := flag.String("trace", "", "write every control message, in and out, to this file (- for stderr)")
 	version := flag.Bool("version", false, "print the version")
 	flag.Parse(args)
 	if *version {
@@ -90,7 +92,20 @@ func serve(args []string) {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 
-	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon},
+	var traceTo io.Writer
+	switch *trace {
+	case "":
+	case "-":
+		traceTo = os.Stderr
+	default:
+		f, err := os.OpenFile(*trace, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			log.Fatalf("trace: %v", err)
+		}
+		defer f.Close()
+		traceTo = f
+	}
+	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
 		Stop: func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }})

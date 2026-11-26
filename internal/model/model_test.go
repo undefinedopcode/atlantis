@@ -32,17 +32,17 @@ func grid(t *testing.T) (*Session, *Window, [4]string) {
 	s := mustSession(t)
 	w := s.Windows[0]
 	a := w.Focused
-	ids, err := s.NewSplit(w.ID, a, "horizontal", "after", 0.5, shell(), true, plain)
+	ids, _, _, err := s.NewSplit(w.ID, a, "horizontal", "after", 0.5, shell(), true, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := ids[0]
-	ids, err = s.NewSplit(w.ID, a, "vertical", "after", 0.5, shell(), false, plain)
+	ids, _, _, err = s.NewSplit(w.ID, a, "vertical", "after", 0.5, shell(), false, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := ids[0]
-	ids, err = s.NewSplit(w.ID, b, "vertical", "after", 0.5, shell(), false, plain)
+	ids, _, _, err = s.NewSplit(w.ID, b, "vertical", "after", 0.5, shell(), false, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,9 +126,9 @@ func TestFocusDirectionPrefersOverlap(t *testing.T) {
 	s := mustSession(t)
 	w := s.Windows[0]
 	a := w.Focused
-	ids, _ := s.NewSplit(w.ID, a, "horizontal", "after", 0.5, shell(), false, plain)
+	ids, _, _, _ := s.NewSplit(w.ID, a, "horizontal", "after", 0.5, shell(), false, plain)
 	b1 := ids[0]
-	ids, _ = s.NewSplit(w.ID, b1, "vertical", "after", 0.3, shell(), false, plain)
+	ids, _, _, _ = s.NewSplit(w.ID, b1, "vertical", "after", 0.3, shell(), false, plain)
 	b2 := ids[0]
 	s.FocusBlock(a)
 	s.FocusDirection("", "right")

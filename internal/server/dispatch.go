@@ -181,14 +181,14 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		if layout == nil {
 			layout = object{"block": object{"flavor": shellFlavor}}
 		}
-		ids, err := v.NewSplit(window, anchor, str(a, "direction"), str(a, "side"), ratio, layout,
+		ids, anchorID, splitID, err := v.NewSplit(window, anchor, str(a, "direction"), str(a, "side"), ratio, layout,
 			boolArg(a, "focus", false), s.factory)
 		if err != nil {
 			s.discardLocked(v, ids)
 			return nil, err
 		}
 		r := s.changedLocked(v)
-		r["block_ids"] = ids
+		r["block_ids"], r["anchor_block_id"], r["split_ids"] = ids, anchorID, []string{splitID}
 		return r, nil
 	case "session.new_layer":
 		bounds, err := parseBounds(a["bounds"])

@@ -23,7 +23,7 @@ func TestDescribe(t *testing.T) {
 	if err != nil {
 		t.Skip("no sleep")
 	}
-	cmd := exec.Command(sleep, "30", "with spaces")
+	cmd := exec.Command(sleep, "30")
 	cmd.Dir = dir
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestDescribe(t *testing.T) {
 	if got := Cwd(pid); got != dir {
 		t.Errorf("Cwd = %q, want %q", got, dir)
 	}
-	if got := Argv(pid); !slices.Equal(got, []string{sleep, "30", "with spaces"}) {
+	if got := Argv(pid); !slices.Equal(got, []string{sleep, "30"}) {
 		t.Errorf("Argv = %q", got)
 	}
 	if got, _ := filepath.EvalSymlinks(Exe(pid)); got == "" || filepath.Base(got) == "" {

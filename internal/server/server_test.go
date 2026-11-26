@@ -436,6 +436,11 @@ func TestLayoutAndNavigation(t *testing.T) {
 		"direction": "horizontal", "side": "after", "focus": true, "layout": shell})
 	b := split["block_ids"].([]any)[0].(string)
 	rev := split["revision"].(float64)
+	// As tuxosaurus answers: the anchor, and the split made.
+	if ids, _ := split["split_ids"].([]any); split["anchor_block_id"] != a || len(ids) != 1 ||
+		!strings.HasPrefix(fmt.Sprint(ids[0]), "split") {
+		t.Fatalf("new_split reply: %v", split)
+	}
 	if ev := r.event("session_view_changed"); ev["revision"] != rev {
 		t.Fatalf("view changed %v, want %v", ev, rev)
 	}
@@ -1749,4 +1754,49 @@ func realTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// --trace: each control message, both ways, on a line of its own.
+func TestTrace(t *testing.T) {
+	var buf lockedBuffer
+	_, url := startWith(t, Options{Trace: &buf})
+	r := connect(t, url, nil)
+	r.must("server.version", map[string]any{})
+	r.call("no.such.method", map[string]any{})
+	var lines []string
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if lines = strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) >= 4 {
+			break
+		}
+	}
+	has := func(dir, text string) bool {
+		for _, l := range lines {
+			if f := strings.SplitN(l, " ", 4); len(f) == 4 && strings.HasPrefix(f[1], "client:") && f[2] == dir &&
+				strings.Contains(f[3], text) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("->", `"method":"server.version"`) || !has("<-", `"type":"response"`) ||
+		!has("->", `"method":"no.such.method"`) || !has("<-", `"method_not_found"`) {
+		t.Fatalf("trace:\n%s", strings.Join(lines, "\n"))
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -48,6 +49,8 @@ type Options struct {
 	Shell    string
 	Identity identity.Policy
 	Logf     func(format string, a ...any)
+	// Trace, if set, gets every control message, in and out (trace.go).
+	Trace io.Writer
 	// ConfigPath is the Lua configuration (init.lua); empty: none.
 	ConfigPath string
 	// StateDir keeps hosts.json (and sessions.json); empty: hosts can't
@@ -360,6 +363,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			s.trace(c, "<-", msg)
 			if err := conn.Write(ctx, websocket.MessageText, msg); err != nil {
 				return
 			}
@@ -373,6 +377,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		if kind != websocket.MessageText {
 			continue
 		}
+		s.trace(c, "->", data)
 		var req struct {
 			Type    string          `json:"type"`
 			ID      json.RawMessage `json:"id"`

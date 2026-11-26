@@ -125,25 +125,27 @@ func (s *Session) MoveWindow(id, beforeID string) (bool, error) {
 
 // NewSplit splits the anchor block's leaf (the window's focused block if no
 // anchor) and puts a new layout on one side.
+// NewSplit splits the anchor block's pane (the window's focused one if no
+// anchor): the new blocks' ids, and the anchor and split it made.
 func (s *Session) NewSplit(windowID, anchor, direction, side string, ratio float64, spec any, focus bool,
-	make Factory) ([]string, error) {
+	make Factory) (ids []string, anchorID, splitID string, err error) {
 	if direction == "" {
 		direction = "horizontal"
 	}
 	if direction != "horizontal" && direction != "vertical" {
-		return nil, badRequest("invalid split direction %q", direction)
+		return nil, "", "", badRequest("invalid split direction %q", direction)
 	}
 	if side == "" {
 		side = "after"
 	}
 	if side != "before" && side != "after" {
-		return nil, badRequest("invalid split side %q", side)
+		return nil, "", "", badRequest("invalid split side %q", side)
 	}
 	if ratio == 0 {
 		ratio = 0.5
 	}
 	if !validRatio(ratio) {
-		return nil, badRequest("ratio must be between zero and one")
+		return nil, "", "", badRequest("ratio must be between zero and one")
 	}
 	w := s.Window(windowID)
 	if anchor == "" {
@@ -151,21 +153,21 @@ func (s *Session) NewSplit(windowID, anchor, direction, side string, ratio float
 			w = s.ActiveWindow()
 		}
 		if w == nil {
-			return nil, notFound("window not found")
+			return nil, "", "", notFound("window not found")
 		}
 		anchor = w.Focused
 	}
 	pw, _, leaf := s.Placement(anchor)
 	if leaf == nil {
-		return nil, notFound("anchor block %s not found in a window", anchor)
+		return nil, "", "", notFound("anchor block %s not found in a window", anchor)
 	}
 	if w != nil && pw != w {
-		return nil, badRequest("anchor block is not in the requested window")
+		return nil, "", "", badRequest("anchor block is not in the requested window")
 	}
 	w = pw
 	root, ids, err := s.BuildLayout(spec, make)
 	if err != nil {
-		return ids, err
+		return ids, "", "", err
 	}
 	old := &Node{BlockID: leaf.BlockID}
 	sp := &Split{ID: NewID("split"), Direction: direction, Ratio: ratio, Before: old, After: root}
@@ -176,7 +178,7 @@ func (s *Session) NewSplit(windowID, anchor, direction, side string, ratio float
 	if focus {
 		s.focus(w, ids[0])
 	}
-	return ids, nil
+	return ids, anchor, sp.ID, nil
 }
 
 // NewLayer adds a floating layer to a window.

@@ -21,7 +21,13 @@ statically. Zig is needed only the first time.
 ```sh
 bin/atlantis                        # 127.0.0.1:51433 and a Unix socket
 bin/atlantis --listen 127.0.0.1:51499 --socket ""
+bin/atlantis --trace trace.log      # every control message, in and out
 ```
+
+`--trace FILE` (`-` for stderr) writes each control message as a line: the
+time, the client, `->` (from it) or `<-` (to it), and the JSON, cut at 4 KB.
+It is for seeing what another client, such as Rex's own app, sends and
+expects back.
 
 With a command, it is a client of a running server, as `rex` is:
 
