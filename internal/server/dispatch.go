@@ -114,6 +114,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	}
 	switch method {
 	case "session.detach":
+		s.passOnLocked(c, v, false)
 		delete(c.attached, v.ID)
 		// Its closes there that it could have undone are freed.
 		s.freeHoldsLocked(func(h *held) bool { return h.client == c.id && h.v == v && h.kind != heldSession })
@@ -170,6 +171,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			v.Windows = v.Windows[:len(v.Windows)-1]
 			return nil, bad("window pane limit reached")
 		}
+		s.ownNewLocked(c, v, ids)
 		r := s.changedLocked(v)
 		r["window_id"], r["block_ids"] = w.ID, ids
 		return r, nil
@@ -196,6 +198,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			}
 			return nil, err
 		}
+		s.ownNewLocked(c, v, ids)
 		return object{"block_id": ids[0], "revision": v.Revision}, nil
 	case "session.new_split":
 		window := str(a, "window_id")
@@ -217,6 +220,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			s.discardLocked(v, ids)
 			return nil, err
 		}
+		s.ownNewLocked(c, v, ids)
 		r := s.changedLocked(v)
 		// anchor_id since API revision 1 (anchor_block_id before).
 		r["block_ids"], r["anchor_id"], r["split_ids"] = ids, anchorID, []string{splitID}
@@ -235,6 +239,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			s.discardLocked(v, ids)
 			return nil, err
 		}
+		s.ownNewLocked(c, v, ids)
 		r := s.changedLocked(v)
 		r["layer_id"], r["block_ids"] = l.ID, ids
 		return r, nil
@@ -339,35 +344,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "session.set_block_label":
 		return s.mutate(v)(v.SetBlockLabel(str(a, "block_id"), str(a, "label")))
 	case "session.own_block":
-		ids, _ := a["block_ids"].([]any)
-		if id := str(a, "block_id"); id != "" {
-			ids = append(ids, id)
-		}
-		// take: the caller owns them now. request: only those with no owner
-		// (here: none, or one no longer connected); the rest stay.
-		mode := str(a, "mode")
-		if mode != "" && mode != "take" && mode != "request" {
-			return nil, bad("mode must be take or request")
-		}
-		out := []any{}
-		for _, raw := range ids {
-			id, _ := raw.(string)
-			b := v.Blocks[id]
-			if b == nil {
-				return nil, missing("block " + id + " not found")
-			}
-			owner := c.id
-			if t := termOf(b); t != nil {
-				if cur := t.Owner(); mode == "request" && cur != "" && cur != c.id && s.connectedLocked(cur) {
-					owner = cur
-				} else if t.SetOwner(c.id) {
-					s.ownerChangedLocked(v, b, c.id)
-				}
-			}
-			s.claimLocked(id, c.id)
-			out = append(out, object{"block_id": id, "owner": owner})
-		}
-		return object{"blocks": out}, nil
+		return s.ownBlocksLocked(c, v, a)
 	case "data.connect":
 		return s.issueTicketLocked(c, v, a)
 	}

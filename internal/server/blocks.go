@@ -226,18 +226,15 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		if cols == 0 && rows == 0 { // the metadata spelling
 			cols, rows = intArg(args, "cols"), intArg(args, "rows")
 		}
-		prev := t.Owner()
+		// Kept for when the caller owns the block, unless it does or no
+		// one does.
 		if _, err := t.Resize(c.id, cols, rows, intArg(args, "cell_width_px"), intArg(args, "cell_height_px")); err != nil {
 			if errors.Is(err, term.ErrClosed) {
 				return nil, err
 			}
 			return nil, bad(err.Error())
 		}
-		if prev != c.id {
-			s.ownerChangedLocked(v, b, c.id)
-		}
-		s.claimLocked(b.ID, c.id)
-		return t.Size(), nil
+		return object{}, nil
 	case "size":
 		return t.Size(), nil
 	case "ports":
@@ -279,7 +276,7 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "input_mode":
 		return t.InputMode()
 	case "set_theme":
-		return object{}, t.SetTheme(args)
+		return object{}, t.SetTheme(c.id, args)
 	case "program_status":
 		return t.ProgramStatus(), nil
 	case "clipboard_read":

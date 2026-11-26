@@ -99,7 +99,8 @@ type Server struct {
 	undo         map[string][]*held      // each client's undoable closes, oldest first
 	history      map[string][]focusEntry // focus history, by historyKey, newest first
 	historyStamp uint64
-	lines        map[string][]string // each block's line of claimants (session.disown_block)
+	lines        map[string][]claim  // each block's line of claimants (owner.go)
+	handBacks    map[string]handBack // blocks to return to an owner that reconnects
 	tailnet      Tailnet
 }
 
@@ -117,7 +118,7 @@ func New(o Options) *Server {
 	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
-		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]string{},
+		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}}
 }
@@ -355,6 +356,13 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if !out.push(welcome) {
 		return
 	}
+	if resumed { // after the welcome: it may send events
+		s.mu.Lock()
+		if c.conn == conn {
+			s.reconnectedLocked(c)
+		}
+		s.mu.Unlock()
+	}
 	s.opts.Logf("control: %s connected (%s)%s", c.id, principal.Kind, map[bool]string{true: ", resumed"}[resumed])
 
 	// A command line's connection is its whole life; another client may
@@ -365,9 +373,11 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		if c.conn == conn {
 			c.conn = nil
 			c.lostAt = time.Now()
+			s.connectionLostLocked(c)
 			if c.info["kind"] == "cli" {
 				delete(s.clients, c.token)
 				c.dropScript()
+				s.clientGoneLocked(c)
 			} else {
 				s.clientEventLocked("client_changed", object{"client": s.clientEntryLocked(c)})
 			}
@@ -497,6 +507,7 @@ func (s *Server) expireClientsLocked() {
 		if c.conn == nil && time.Since(c.lostAt) > resumeWindow {
 			delete(s.clients, token)
 			c.dropScript()
+			s.clientGoneLocked(c)
 			// Gone for good: nothing of its can be undone now.
 			s.freeHoldsLocked(func(h *held) bool { return h.client == c.id })
 			if c.info["kind"] != "cli" {

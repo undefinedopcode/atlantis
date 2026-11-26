@@ -6751,7 +6751,7 @@
    "output_schema": {
     "type": "object"
    },
-   "description": "Take the size of blocks (mode take): this client sizes them."
+   "description": "Claim blocks (every block in the session if none are named): take makes the caller the owner now, request only of blocks with no owner. The terminal then follows the owner's size and theme."
   },
   {
    "name": "session.raise_layer",
@@ -8975,7 +8975,7 @@
       "type": "object",
       "additionalProperties": false
      },
-     "description": "Terminal resize operation."
+     "description": "Ask for a terminal size. It applies at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner."
     },
     {
      "name": "set_theme",
@@ -9013,7 +9013,7 @@
       "type": "object",
       "additionalProperties": false
      },
-     "description": "Terminal set_theme operation."
+     "description": "Ask for the terminal's colours. As with resize, they apply at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner."
     },
     {
      "name": "size",

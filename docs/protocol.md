@@ -64,9 +64,8 @@ Layout: `new_window`, `close_window`, `focus_window`, `set_window_label`,
 `move_window`, `new_split`, `new_block` (a detached block, for `move_block` to place), `new_layer`, `float_block`,
 `detach_block`, `close_layer`, `raise_layer`, `lower_layer`, `resize_layer`,
 `set_layer_state`, `resize_pane`, `swap_blocks`, `move_block`, `zoom_block`,
-`focus_block`, `set_block_label`, `own_block`, `disown_block` (the block
-passes to the most recent connected client in its line, the clients that
-claimed it with `own_block` or a resize, or to no one), `transfer_window`
+`focus_block`, `set_block_label`, `own_block`, `disown_block` (see Block
+owners below), `transfer_window`
 (a window, its programs running, into another session: `window_closed` and
 `block_closed` in the one it left, `block_created` and `window_created` in
 the other; streams through the old session end, 4000).
@@ -263,9 +262,30 @@ with its directory: the record's `cwd`, else the owner's own. Restoring:
 - A record's own `cwd` having gone means no resume (said on the
   "restored" line); a resume that fails isn't tried again.
 
-Size and ownership: the client that resizes a block owns it
-(`block_owner_changed`); `session.own_block mode:"take"` claims without
-resizing.
+## Block owners
+
+When the clients attached to a session want different sizes or themes for
+a terminal, it follows its owner (`size` names it; `block_owner_changed`
+when it changes).
+
+- `resize` and `set_theme` reply `{}`. Each is kept as what that client
+  wants; it applies at once if the client owns the block or no one does,
+  and otherwise when the client becomes the owner. Neither changes the
+  owner. A client whose connection drops is forgotten (it leaves `size`'s
+  `desired`).
+- A block a client creates while attached (`new_window`, `new_split`,
+  `new_layer`, `new_block`) is its. A new session's first blocks are no
+  one's.
+- `own_block {block_ids?, mode?}` (every block if none named): `take`
+  (the default) makes the caller the owner now; `request` only of blocks
+  with no owner, or whose owner's connection has dropped. Either puts the
+  caller in the block's line. The new owner's size and theme apply.
+- When the owner gives a block up (`disown_block`, which also leaves the
+  line), detaches, or loses its connection, the block passes to the most
+  recent `take` in its line among clients connected and attached, else the
+  most recent `request`, else no one. An owner whose connection dropped
+  gets the block back when it reconnects, unless the owner has changed
+  since.
 
 ## Client scripts (`client.set_script`)
 

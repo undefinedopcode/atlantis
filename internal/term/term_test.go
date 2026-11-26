@@ -99,14 +99,23 @@ func TestResizeOwnerAndMarker(t *testing.T) {
 	tm.OnEvents = func(e []Event) { events = append(events, e...) }
 	tm.Run()
 	s, _ := tm.OpenStream()
+	// No owner: a resize applies, and makes no one the owner.
+	if ch, err := tm.Resize("client:b", 90, 20, 0, 0); err != nil || !ch {
+		t.Fatalf("resize with no owner: %v %v", ch, err)
+	}
+	if tm.Owner() != "" {
+		t.Fatal("a resize took the terminal")
+	}
+	tm.SetOwner("client:a")
+	// Not the owner: kept, not applied.
+	if ch, _ := tm.Resize("client:b", 120, 40, 0, 0); ch {
+		t.Fatal("a resize from another client applied")
+	}
 	if ch, err := tm.Resize("client:a", 100, 30, 9, 18); err != nil || !ch {
 		t.Fatalf("resize: %v %v", ch, err)
 	}
 	if ch, _ := tm.Resize("client:a", 100, 30, 9, 18); ch {
 		t.Fatal("unchanged")
-	}
-	if tm.Owner() != "client:a" {
-		t.Fatal("owner")
 	}
 	got := collect(t, s, "30 100")
 	if !strings.Contains(string(got), `"cols":100,"owner":"client:a","rows":30`) {
@@ -114,6 +123,17 @@ func TestResizeOwnerAndMarker(t *testing.T) {
 	}
 	if len(events) == 0 || events[0].Name != "size_changed" {
 		t.Fatalf("events %v", events)
+	}
+	// The new owner's size, cell size kept.
+	tm.SetOwner("client:b")
+	if sz := tm.Size(); sz["columns"] != 120 || sz["rows"] != 40 || sz["cell_width_px"] != 9 || sz["owner"] != "client:b" {
+		t.Fatalf("after the owner changed: %v", sz)
+	}
+	// One that never asked leaves the size as it is.
+	tm.ForgetClient("client:a")
+	tm.SetOwner("client:a")
+	if sz := tm.Size(); sz["columns"] != 120 || len(sz["desired"].([]any)) != 1 {
+		t.Fatalf("an owner with no size: %v", sz)
 	}
 	if _, err := tm.Resize("x", 0, 10, 0, 0); err == nil {
 		t.Fatal("bad size")
@@ -160,14 +180,14 @@ func TestThemeMarkerAndQuery(t *testing.T) {
 	tm := run(t, "sh", "-c", "sleep 0.3; printf '\\033]11;?\\033\\\\'; cat")
 	tm.Run()
 	s, _ := tm.OpenStream()
-	if err := tm.SetTheme(map[string]any{"background": "#102030", "palette": []any{"1=#ff0000"}}); err != nil {
+	if err := tm.SetTheme("client:a", map[string]any{"background": "#102030", "palette": []any{"1=#ff0000"}}); err != nil {
 		t.Fatal(err)
 	}
 	collect(t, s, `"background":"#102030","cursor":"default","foreground":"default","palette":["1=#ff0000"],"type":"theme"}`)
 	// A second stream gets the theme after its snapshot.
 	s2, _ := tm.OpenStream()
 	collect(t, s2, `"type":"theme"`)
-	if err := tm.SetTheme(map[string]any{"background": "blue"}); err == nil {
+	if err := tm.SetTheme("client:a", map[string]any{"background": "blue"}); err == nil {
 		t.Fatal("a bad colour")
 	}
 	// The program asked for the background: the answer is typed back to it

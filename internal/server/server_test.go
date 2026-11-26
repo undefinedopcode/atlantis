@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -346,12 +347,13 @@ func TestSessionTerminalAndStream(t *testing.T) {
 	}
 	st.until(t, "GHOSTSNP\x01\x00")
 
-	// Size it, type into it, see the output.
-	r.must("com.superlogical.terminal.resize", map[string]any{"session_id": sid, "block_id": block,
-		"args": map[string]any{"columns": 90, "rows": 20, "cell_width_px": 9, "cell_height_px": 18}})
+	// Own it, size it, type into it, see the output.
+	r.must("session.own_block", map[string]any{"session_id": sid, "block_ids": []any{block}})
 	if ev := r.event("block_owner_changed"); ev["owner"] != r.welcome["client"].(map[string]any)["id"] {
 		t.Fatalf("owner %v", ev)
 	}
+	r.must("com.superlogical.terminal.resize", map[string]any{"session_id": sid, "block_id": block,
+		"args": map[string]any{"columns": 90, "rows": 20, "cell_width_px": 9, "cell_height_px": 18}})
 	st.until(t, fmt.Sprintf("\x1b_rex1;%d;{\"cell_height_px\":18,\"cell_width_px\":9,\"cols\":90", st.nonce))
 	typeText(r, sid, block, "echo ab$((6*7))\r")
 	st.until(t, "ab42")
@@ -1038,10 +1040,10 @@ func TestSessionsSurviveARestart(t *testing.T) {
 		t.Fatalf("sessions %v", list)
 	}
 	after := r2.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	// Owners are clients, which don't outlast the server.
 	strip := func(v map[string]any) string {
-		w := v["windows"]
-		b, _ := json.Marshal(w)
-		return string(b)
+		b, _ := json.Marshal(v["windows"])
+		return regexp.MustCompile(`,"owner":"[^"]*"`).ReplaceAllString(string(b), "")
 	}
 	if strip(before) != strip(after) {
 		t.Fatalf("layout changed:\n%s\n%s", strip(before), strip(after))
@@ -2049,6 +2051,106 @@ func TestRexAppNeeds(t *testing.T) {
 	}
 	if _, e := other.call("session.own_block", map[string]any{"session_id": sid, "block_ids": []any{block}, "mode": "steal"}); e["code"] != "bad_request" {
 		t.Fatalf("an unknown mode: %v", e)
+	}
+}
+
+// Block owners: a resize or theme from anyone but the owner waits until it
+// owns the block; ownership passes down a line and comes back on reconnect.
+func TestBlockOwners(t *testing.T) {
+	_, url := start(t)
+	a := connect(t, url, nil)
+	sid := a.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"shell": "/bin/sh"}}}}}})["session_id"].(string)
+	view := a.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	first := view["windows"].([]any)[0].(map[string]any)["focused_block_id"].(string)
+	b := connect(t, url, nil)
+	b.must("session.attach", map[string]any{"session_id": sid})
+	aID := a.welcome["client"].(map[string]any)["id"].(string)
+	bID := b.welcome["client"].(map[string]any)["id"].(string)
+	block := first
+	size := func() (string, float64, float64) {
+		sz := a.must("com.superlogical.terminal.size", map[string]any{"session_id": sid, "block_id": block})
+		owner, _ := sz["owner"].(string)
+		return owner, sz["columns"].(float64), sz["rows"].(float64)
+	}
+	resize := func(r *rex, cols, rows int) {
+		out := r.must("com.superlogical.terminal.resize", map[string]any{"session_id": sid, "block_id": block,
+			"args": map[string]any{"columns": cols, "rows": rows}})
+		if len(out) != 0 {
+			t.Fatalf("resize replied %v", out)
+		}
+	}
+	own := func(r *rex, ids []any, mode string) []any {
+		return r.must("session.own_block", map[string]any{"session_id": sid, "block_ids": ids, "mode": mode})["blocks"].([]any)
+	}
+	expect := func(what, owner string, cols, rows float64) {
+		t.Helper()
+		if o, c, r := size(); o != owner || c != cols || r != rows {
+			t.Fatalf("%s: owner %q %vx%v, want %q %vx%v", what, o, c, r, owner, cols, rows)
+		}
+	}
+
+	// A new session's blocks are no one's: a resize applies, owning nothing.
+	resize(b, 100, 30)
+	expect("no owner", "", 100, 30)
+	own(a, []any{block}, "take")
+	expect("a takes it, never having asked for a size", aID, 100, 30)
+	resize(b, 110, 33)
+	expect("b isn't the owner", aID, 100, 30)
+	resize(a, 90, 25)
+	expect("a is", aID, 90, 25)
+	own(b, []any{block}, "take")
+	expect("b takes it: its size", bID, 110, 33)
+	if out := b.must("session.disown_block", map[string]any{"session_id": sid, "block_ids": []any{block}})["blocks"].([]any); out[0].(map[string]any)["owner"] != aID {
+		t.Fatalf("disown: %v", out)
+	}
+	expect("back to a, next in line", aID, 90, 25)
+	// request doesn't take a block a connected client owns.
+	if out := own(b, nil, "request"); len(out) != 1 || out[0].(map[string]any)["owner"] != aID {
+		t.Fatalf("request, every block: %v", out)
+	}
+
+	// A block made by an attached client is its.
+	split := a.must("session.new_split", map[string]any{"session_id": sid, "anchor_id": first, "direction": "horizontal",
+		"side": "after", "layout": map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"shell": "/bin/sh"}}}})
+	block = split["block_ids"].([]any)[0].(string)
+	if o, _, _ := size(); o != aID {
+		t.Fatalf("a new split's owner: %q", o)
+	}
+	block = first
+
+	// a's connection drops: its blocks go to b (in line, by request) …
+	resize(b, 70, 20)
+	a.conn.Close(websocket.StatusNormalClosure, "")
+	sizeFrom := func(r *rex) (string, float64) {
+		sz := r.must("com.superlogical.terminal.size", map[string]any{"session_id": sid, "block_id": block})
+		owner, _ := sz["owner"].(string)
+		return owner, sz["columns"].(float64)
+	}
+	var owner string
+	var cols float64
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && owner != bID; time.Sleep(20 * time.Millisecond) {
+		owner, cols = sizeFrom(b)
+	}
+	if owner != bID || cols != 70 {
+		t.Fatalf("after a dropped: %q %v", owner, cols)
+	}
+	// … and come back when it reconnects.
+	var again *rex
+	for i := 0; i < 50; i++ {
+		again = connect(t, url, map[string]any{"reconnect_token": a.welcome["client"].(map[string]any)["reconnect_token"]})
+		if again.welcome["client"].(map[string]any)["resumed"] == true {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if owner, _ := sizeFrom(b); owner != aID {
+		t.Fatalf("after a reconnected: %q", owner)
+	}
+	// Detaching gives it up for good.
+	again.must("session.detach", map[string]any{"session_id": sid})
+	if owner, _ := sizeFrom(b); owner != bID {
+		t.Fatalf("after a detached: %q", owner)
 	}
 }
 

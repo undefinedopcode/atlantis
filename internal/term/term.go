@@ -54,7 +54,8 @@ type Terminal struct {
 	cellW      int
 	cellH      int
 	owner      string
-	desired    []desiredSize // each client's last requested size, newest first
+	desired    []desiredSize         // each client's last requested size, newest first
+	themes     map[string]*themeSpec // each client's last requested theme
 	title      string
 	pwd        string
 	theme      *Theme
@@ -320,44 +321,73 @@ func (t *Terminal) sizeLocked() map[string]any {
 		"owner": owner, "desired": desired}
 }
 
-// desiredSize: the size a client last asked a terminal for.
+// desiredSize: the size a client last asked a terminal for (cell sizes 0:
+// keep the terminal's).
 type desiredSize struct {
-	client     string
-	cols, rows int
-	at         time.Time
+	client       string
+	cols, rows   int
+	cellW, cellH int
+	at           time.Time
 }
 
 // maxDesired bounds the list: clients that have come and gone drop off it.
 const maxDesired = 16
 
-func (t *Terminal) noteDesiredLocked(client string, cols, rows int) {
-	t.desired = slices.DeleteFunc(t.desired, func(d desiredSize) bool { return d.client == client })
-	t.desired = slices.Insert(t.desired, 0, desiredSize{client, cols, rows, time.Now()})
+func (t *Terminal) noteDesiredLocked(d desiredSize) {
+	t.desired = slices.DeleteFunc(t.desired, func(o desiredSize) bool { return o.client == d.client })
+	t.desired = slices.Insert(t.desired, 0, d)
 	if len(t.desired) > maxDesired {
 		t.desired = t.desired[:maxDesired]
 	}
 }
 
-// Owner is the client that last sized the terminal.
+// Owner is the client whose size and theme the terminal follows ("" for
+// none).
 func (t *Terminal) Owner() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.owner
 }
 
-// SetOwner makes a client the owner without resizing.
+// SetOwner gives the terminal an owner ("" for none), and takes the size
+// and theme the new owner last asked for, if it asked. Returns whether the
+// owner changed.
 func (t *Terminal) SetOwner(clientID string) bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.owner == clientID {
+		t.mu.Unlock()
 		return false
 	}
 	t.owner = clientID
+	if t.closed || clientID == "" {
+		t.mu.Unlock()
+		return true
+	}
+	for _, d := range t.desired {
+		if d.client == clientID {
+			t.applySizeLocked(d.cols, d.rows, d.cellW, d.cellH)
+			break
+		}
+	}
+	if th := t.themes[clientID]; th != nil {
+		t.applyThemeLocked(th)
+	}
+	t.flushLocked() // unlocks
 	return true
 }
 
-// Resize sizes the terminal for a client, who becomes its owner. Streams get
-// a resize marker. Returns whether anything changed.
+// ForgetClient drops what a client asked for: it has gone.
+func (t *Terminal) ForgetClient(clientID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.desired = slices.DeleteFunc(t.desired, func(d desiredSize) bool { return d.client == clientID })
+	delete(t.themes, clientID)
+}
+
+// Resize asks for a size for a client. It applies at once if the client
+// owns the terminal or no client does, and otherwise when the client
+// becomes the owner. Streams get a resize marker. Returns whether the size
+// changed.
 func (t *Terminal) Resize(clientID string, cols, rows, cellW, cellH int) (bool, error) {
 	if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {
 		return false, fmt.Errorf("terminal dimensions must be between 1 and 1000")
@@ -365,37 +395,44 @@ func (t *Terminal) Resize(clientID string, cols, rows, cellW, cellH int) (bool, 
 	if cellW < 0 || cellW > 1000 || cellH < 0 || cellH > 1000 {
 		return false, fmt.Errorf("invalid cell dimensions")
 	}
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return false, ErrClosed
+	}
+	t.noteDesiredLocked(desiredSize{clientID, cols, rows, cellW, cellH, time.Now()})
+	if t.owner != "" && t.owner != clientID {
+		t.mu.Unlock()
+		return false, nil
+	}
+	changed, err := t.applySizeLocked(cols, rows, cellW, cellH)
+	t.flushLocked() // unlocks
+	return changed, err
+}
+
+// applySizeLocked sizes the PTY and the screen (cell sizes 0: keep).
+func (t *Terminal) applySizeLocked(cols, rows, cellW, cellH int) (bool, error) {
 	if cellW == 0 {
 		cellW = t.cellW
 	}
 	if cellH == 0 {
 		cellH = t.cellH
 	}
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
-		return false, ErrClosed
-	}
-	t.noteDesiredLocked(clientID, cols, rows)
-	if cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH && clientID == t.owner {
-		t.mu.Unlock()
+	if cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH {
 		return false, nil
 	}
 	if err := pty.Setsize(t.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows),
 		X: uint16(min(cols*cellW, math.MaxUint16)), Y: uint16(min(rows*cellH, math.MaxUint16))}); err != nil {
-		t.mu.Unlock()
 		return false, err
 	}
 	if err := t.vt.Resize(uint16(cols), uint16(rows), uint32(cellW), uint32(cellH)); err != nil {
-		t.mu.Unlock()
 		return false, err
 	}
-	t.cols, t.rows, t.cellW, t.cellH, t.owner = cols, rows, cellW, cellH, clientID
+	t.cols, t.rows, t.cellW, t.cellH = cols, rows, cellW, cellH
 	for s := range t.streams {
 		s.append(t.resizeMarker(s.Nonce))
 	}
 	t.pending = append(t.pending, Event{"size_changed", t.sizeLocked()})
-	t.flushLocked()
 	return true, nil
 }
 

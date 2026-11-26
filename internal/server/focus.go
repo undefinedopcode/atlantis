@@ -108,14 +108,6 @@ func matchID(a object, key, id string) bool {
 	return want == "" || want == id
 }
 
-// claimLocked puts a client at the back of a block's line: the clients
-// that have claimed it, the most recent last. When its owner gives it up,
-// the most recent connected one in line gets it.
-func (s *Server) claimLocked(blockID, clientID string) {
-	line := slices.DeleteFunc(s.lines[blockID], func(id string) bool { return id == clientID })
-	s.lines[blockID] = append(line, clientID)
-}
-
 // disownLocked is session.disown_block.
 func (s *Server) disownLocked(c *client, v *model.Session, a object) (any, error) {
 	var ids []string
@@ -139,21 +131,12 @@ func (s *Server) disownLocked(c *client, v *model.Session, a object) (any, error
 	viewChanged := false
 	for _, id := range ids {
 		b := v.Blocks[id]
-		line := slices.DeleteFunc(s.lines[id], func(x string) bool { return x == c.id })
-		s.lines[id] = line
-		owner := b.Owner
-		if t := termOf(b); t != nil {
-			owner = t.Owner()
-		}
+		s.leaveLineLocked(id, c.id)
+		owner := blockOwner(b)
 		if owner == c.id {
-			next := ""
-			for i := len(line) - 1; i >= 0; i-- {
-				if s.connectedLocked(line[i]) {
-					next = line[i]
-					break
-				}
-			}
+			next := s.nextOwnerLocked(v, id, c.id)
 			s.setOwnerLocked(v, b, next)
+			delete(s.handBacks, id)
 			owner = next
 			if w, _, _ := v.Placement(id); w != nil {
 				viewChanged = true

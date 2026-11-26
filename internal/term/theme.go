@@ -31,39 +31,69 @@ func parseColor(name, v string) (*ghostty.ColorRGB, string, error) {
 	return &ghostty.ColorRGB{R: rgb[0], G: rgb[1], B: rgb[2]}, "#" + hex.EncodeToString(rgb), nil
 }
 
-// SetTheme replaces the theme (omitted colours go back to the defaults):
-// {foreground?, background?, cursor?, palette?:["i=#rrggbb"], scheme?}.
-func (t *Terminal) SetTheme(a map[string]any) error {
+// themeSpec: a theme as asked for, ready to apply.
+type themeSpec struct {
+	th          Theme
+	fg, bg, cur *ghostty.ColorRGB
+	palette     ghostty.Palette
+}
+
+// SetTheme asks for a theme for a client (omitted colours go back to the
+// defaults): {foreground?, background?, cursor?, palette?:["i=#rrggbb"],
+// scheme?}. As with Resize, it applies at once if the client owns the
+// terminal or no client does, and otherwise when the client becomes the
+// owner.
+func (t *Terminal) SetTheme(clientID string, a map[string]any) error {
+	spec, err := parseTheme(a)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ErrClosed
+	}
+	if t.themes == nil {
+		t.themes = map[string]*themeSpec{}
+	}
+	t.themes[clientID] = spec
+	if t.owner != "" && t.owner != clientID {
+		return nil
+	}
+	return t.applyThemeLocked(spec)
+}
+
+func parseTheme(a map[string]any) (*themeSpec, error) {
 	var th Theme
 	fg, fgs, err := parseColor("foreground", str(a, "foreground"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	bg, bgs, err := parseColor("background", str(a, "background"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cur, curs, err := parseColor("cursor", str(a, "cursor"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	th.Foreground, th.Background, th.Cursor = fgs, bgs, curs
 	palette := ghostty.DefaultPalette()
 	if raw, ok := a["palette"]; ok && raw != nil {
 		entries, ok := raw.([]any)
 		if !ok {
-			return inputErr("palette must be an array")
+			return nil, inputErr("palette must be an array")
 		}
 		for _, e := range entries {
 			s, _ := e.(string)
 			idx, col, found := strings.Cut(s, "=")
 			i, err := strconv.Atoi(idx)
 			if !found || err != nil || i < 0 || i > 255 {
-				return inputErr("palette entries must be <0-255>=#rrggbb")
+				return nil, inputErr("palette entries must be <0-255>=#rrggbb")
 			}
 			c, cs, err := parseColor("palette", col)
 			if err != nil || c == nil {
-				return inputErr("palette entries must be <0-255>=#rrggbb")
+				return nil, inputErr("palette entries must be <0-255>=#rrggbb")
 			}
 			palette[i] = *c
 			th.Palette = append(th.Palette, strconv.Itoa(i)+"="+cs)
@@ -77,20 +107,21 @@ func (t *Terminal) SetTheme(a map[string]any) error {
 			th.Scheme = "light"
 		}
 	default:
-		return inputErr("scheme must be light or dark")
+		return nil, inputErr("scheme must be light or dark")
 	}
 
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return ErrClosed
-	}
-	for _, err := range []error{t.vt.SetColorForeground(fg), t.vt.SetColorBackground(bg), t.vt.SetColorCursor(cur),
-		t.vt.SetColorPalette(&palette)} {
+	return &themeSpec{th: th, fg: fg, bg: bg, cur: cur, palette: palette}, nil
+}
+
+func (t *Terminal) applyThemeLocked(spec *themeSpec) error {
+	palette := spec.palette
+	for _, err := range []error{t.vt.SetColorForeground(spec.fg), t.vt.SetColorBackground(spec.bg),
+		t.vt.SetColorCursor(spec.cur), t.vt.SetColorPalette(&palette)} {
 		if err != nil {
 			return err
 		}
 	}
+	th := spec.th
 	t.theme = &th
 	for s := range t.streams {
 		s.append(t.themeMarker(s.Nonce))
