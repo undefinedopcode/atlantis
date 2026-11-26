@@ -4,13 +4,15 @@ package model
 //
 //	{session_id, label, revision, active_window_id, focused_window,
 //	 windows:[{window_id, label, active?, focused_block_id?, zoomed_block_id?,
+//	           tiled_zoomed_block_id? (revision 21 on),
 //	           layers:[{layer_id, kind, bounds, state?, layout, blocks:[…]}]}]}
 //
 // A layout node is {rect, block_id, focused?} or {rect, split:{split_id,
 // direction, ratio, before, after}}. A layer's blocks are {block_id, label,
 // creator_name, flavor, host_id, owner?, rect}; a zoomed block's rect is the
-// whole window.
-func (s *Session) View(hostID string) map[string]any {
+// whole window. A client before revision 21 knows one zoom, the focused
+// block's: a tiled zoom behind a focused floating layer is left out for it.
+func (s *Session) View(hostID string, rev int) map[string]any {
 	windows := []any{}
 	var focusedWindow map[string]any
 	for _, w := range s.Windows {
@@ -30,7 +32,7 @@ func (s *Session) View(hostID string) map[string]any {
 					}
 					if b := s.Blocks[n.BlockID]; b != nil {
 						br := r
-						if b.ID == w.Zoomed {
+						if b.ID == w.ZoomedBlock() || rev >= 21 && b.ID == w.Zoomed {
 							br = Full
 						}
 						bo := map[string]any{"block_id": b.ID, "label": b.Label, "creator_name": b.Creator,
@@ -70,8 +72,11 @@ func (s *Session) View(hostID string) map[string]any {
 		if w.Focused != "" {
 			wo["focused_block_id"] = w.Focused
 		}
-		if w.Zoomed != "" {
-			wo["zoomed_block_id"] = w.Zoomed
+		if z := w.ZoomedBlock(); z != "" {
+			wo["zoomed_block_id"] = z
+		}
+		if rev >= 21 && w.Zoomed != "" {
+			wo["tiled_zoomed_block_id"] = w.Zoomed
 		}
 		if w == s.ActiveWindow() {
 			wo["active"] = true

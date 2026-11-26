@@ -150,13 +150,11 @@ func (sv Saved) Restore() (*Session, error) {
 		if len(blocks) == 0 {
 			continue
 		}
-		nw.Focused, nw.Zoomed = w.Focused, w.Zoomed
+		nw.Focused, nw.Zoomed, nw.FloatZoomed = w.Focused, w.Zoomed, w.FloatZoomed
 		if !contains(blocks, nw.Focused) {
 			nw.Focused = blocks[0]
 		}
-		if !contains(blocks, nw.Zoomed) {
-			nw.Zoomed = ""
-		}
+		nw.fixZooms()
 		s.Windows = append(s.Windows, nw)
 	}
 	if len(s.Windows) == 0 {

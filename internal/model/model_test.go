@@ -54,7 +54,7 @@ func TestNewSessionAndView(t *testing.T) {
 	if s.Label != "Shell" || len(s.Windows) != 1 || len(s.Blocks) != 1 {
 		t.Fatalf("session: %+v", s)
 	}
-	v := s.View("host")
+	v := s.View("host", 21)
 	b, _ := json.Marshal(v)
 	var back map[string]any
 	if err := json.Unmarshal(b, &back); err != nil {

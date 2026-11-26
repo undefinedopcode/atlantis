@@ -3,11 +3,12 @@ package model
 import "math"
 
 // Rects is where each visible block is in a window, in fractions of it:
-// tiled layout first, then floating layers bottom to top. A zoomed window
-// shows only its zoomed block, over everything; minimized layers show none.
+// tiled layout first, then floating layers bottom to top. A zoomed floating
+// block shows alone, over everything; a tiled zoom shows its block over the
+// whole window, under the floating layers; minimized layers show none.
 func (w *Window) Rects() (ids []string, rects []Rect) {
-	if w.Zoomed != "" {
-		return []string{w.Zoomed}, []Rect{Full}
+	if w.FloatZoomed != "" {
+		return []string{w.FloatZoomed}, []Rect{Full}
 	}
 	var walk func(n *Node, r Rect)
 	walk = func(n *Node, r Rect) {
@@ -34,6 +35,10 @@ func (w *Window) Rects() (ids []string, rects []Rect) {
 	}
 	for _, l := range w.Layers {
 		if l.State == "minimized" {
+			continue
+		}
+		if l.Kind == "tiled" && w.Zoomed != "" {
+			ids, rects = append(ids, w.Zoomed), append(rects, Full)
 			continue
 		}
 		walk(l.Root, l.Bounds)

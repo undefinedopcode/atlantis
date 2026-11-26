@@ -232,9 +232,6 @@ func (s *Session) unplace(w *Window, l *Layer, blockID string) {
 			w.Layers = slices.Delete(w.Layers, i, i+1)
 		}
 	}
-	if w.Zoomed == blockID {
-		w.Zoomed = ""
-	}
 	if w.Focused == blockID {
 		w.Focused = ""
 		if rest := w.Blocks(); len(rest) > 0 {
@@ -288,9 +285,6 @@ func (s *Session) CloseLayer(layerID string) ([]string, error) {
 	w.Layers = slices.Delete(w.Layers, i, i+1)
 	for _, b := range ids {
 		delete(s.Blocks, b)
-		if w.Zoomed == b {
-			w.Zoomed = ""
-		}
 		if w.Focused == b {
 			w.Focused = ""
 		}
@@ -442,12 +436,9 @@ func (s *Session) SwapBlocks(a, b string) (bool, error) {
 		case b:
 			w.Focused = a
 		}
-		switch w.Zoomed {
-		case a:
-			w.Zoomed = b
-		case b:
-			w.Zoomed = a
-		}
+		// A zoom stays with its block (fixZooms ends one the swap moved
+		// out of the tiled layer, or put another tiled block in focus).
+		w.fixZooms()
 		if w1 == w2 {
 			break
 		}
@@ -532,7 +523,16 @@ func (s *Session) ZoomBlock(windowID, blockID string, zoom *bool) (string, bool,
 	if blockID == "" {
 		blockID = w.Focused
 	}
-	z := w.Zoomed != blockID
+	// Each layer kind has its own zoom; this changes the target's.
+	l := w.layerOf(blockID)
+	if l == nil {
+		return "", false, false, notFound("block not found in a window")
+	}
+	slot := &w.Zoomed
+	if l.Kind == "floating" {
+		slot = &w.FloatZoomed
+	}
+	z := *slot != blockID
 	if zoom != nil {
 		z = *zoom
 	}
@@ -540,15 +540,16 @@ func (s *Session) ZoomBlock(windowID, blockID string, zoom *bool) (string, bool,
 	if z {
 		if w.Focused != blockID {
 			w.Focused = blockID
+			w.fixZooms()
 			changed = true
 		}
-		if w.Zoomed != blockID {
-			w.Zoomed = blockID
+		if *slot != blockID {
+			*slot = blockID
 			changed = true
 		}
-	} else if w.Zoomed != "" {
-		blockID = w.Zoomed
-		w.Zoomed = ""
+	} else if *slot != "" {
+		blockID = *slot
+		*slot = ""
 		changed = true
 	}
 	return blockID, z, changed, nil
@@ -567,10 +568,8 @@ func (s *Session) FocusBlock(blockID string) (bool, error) {
 func (s *Session) focus(w *Window, blockID string) bool {
 	changed := false
 	if w.Focused != blockID {
-		if w.Zoomed != "" {
-			w.Zoomed = ""
-		}
 		w.Focused = blockID
+		w.fixZooms()
 		changed = true
 	}
 	if s.Active != w.ID {

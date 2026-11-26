@@ -104,7 +104,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	}
 	if method == "session.attach" {
 		s.attachLocked(c, v)
-		return object{"client_id": c.id, "view": v.View(s.hostID)}, nil
+		return object{"client_id": c.id, "view": v.View(s.hostID, c.revision)}, nil
 	}
 	if !c.attached[v.ID] {
 		if method == "session.disown_block" {
@@ -119,7 +119,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		s.freeHoldsLocked(func(h *held) bool { return h.client == c.id && h.v == v && h.kind != heldSession })
 		return object{}, nil
 	case "session.view":
-		return v.View(s.hostID), nil
+		return v.View(s.hostID, c.revision), nil
 	case "session.help":
 		return help(), nil
 	case "session.destroy":
@@ -454,6 +454,7 @@ func (s *Server) mutate(v *model.Session) func(bool, error) (any, error) {
 // changedLocked bumps a session's revision, tells attached clients, and
 // tells terminals whose focus changed.
 func (s *Server) changedLocked(v *model.Session) object {
+	v.FixZooms()
 	v.Revision++
 	s.sessionEventLocked(v.ID, "session_view_changed", object{"revision": v.Revision})
 	focused := ""
@@ -633,7 +634,7 @@ func (s *Server) bootstrapLocked(c *client, a object) object {
 			if v := s.session(id); v != nil && !slices.Contains(attached, v) {
 				s.attachLocked(c, v)
 				attached = append(attached, v)
-				list = append(list, object{"session": object{"session_id": v.ID, "label": v.Label}, "view": v.View(s.hostID)})
+				list = append(list, object{"session": object{"session_id": v.ID, "label": v.Label}, "view": v.View(s.hostID, c.revision)})
 			}
 		}
 		out["attached_sessions"] = list
@@ -648,7 +649,7 @@ func (s *Server) bootstrapLocked(c *client, a object) object {
 		if v != nil {
 			s.attachLocked(c, v)
 			attached = append(attached, v)
-			view := v.View(s.hostID)
+			view := v.View(s.hostID, c.revision)
 			out["selected_session"] = object{"session": object{"session_id": v.ID, "label": v.Label},
 				"attachment": object{"client_id": c.id, "view": view}, "view": view}
 		}

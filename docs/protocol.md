@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–20. It answers
-  `min(client api_revision, 20)`; a client naming none gets 20. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–21. It answers
+  `min(client api_revision, 21)`; a client naming none gets 21. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -101,7 +101,17 @@ across, then the most overlap, then the nearest centre; no wrapping),
 `focus_next_pane` / `focus_previous_pane` (layout order: the tiled layer,
 then floating layers bottom to top), `focus_next_window` /
 `focus_previous_window`. `wrap` defaults to true. A zoomed window shows one
-block, so pane navigation stays put, and focusing another block ends a zoom.
+block, so pane navigation stays put.
+
+**Two zooms** (revision 21). A window can zoom a tiled block and a floating
+one at once. The tiled zoom covers the window behind the floating layers
+(`tiled_zoomed_block_id`) and lasts while focus visits them, popups open and
+close, or the block moves within the tiled layer. It ends when another tiled
+block gets focus or the block leaves the tiled layer. A floating zoom covers
+everything and ends when its block loses focus. `zoomed_block_id` is the
+focused block when it is zoomed. `zoom_block` changes the zoom of its
+target's layer. A client before revision 21 gets no `tiled_zoomed_block_id`,
+so it sees a tiled zoom only while that block has focus.
 
 Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `block.method`, `client.key`, `data.connect`, and

@@ -71,7 +71,7 @@ func (s *Session) PutBlock(b *Block, p Place) *Window {
 				&Layer{ID: p.LayerID, Kind: p.LayerKind, Bounds: p.Bounds, State: p.State, Root: leaf})
 		}
 		s.Windows = slices.Insert(s.Windows, min(max(p.WindowIndex, 0), len(s.Windows)), w)
-		w.Zoomed, w.Focused = "", ""
+		w.Zoomed, w.FloatZoomed, w.Focused = "", "", ""
 		s.focus(w, b.ID)
 		return w
 	}

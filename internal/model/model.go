@@ -83,8 +83,12 @@ type Window struct {
 	ID      string
 	Label   string
 	Focused string // the focused block
-	Zoomed  string // a block filling the window, the rest hidden
-	Layers  []*Layer
+	// Zoomed is the tiled layer's zoomed block, drawn over the whole window
+	// behind the floating layers; FloatZoomed a floating block zoomed over
+	// everything, which is always the focused one (Rex API revision 21).
+	Zoomed      string
+	FloatZoomed string
+	Layers      []*Layer
 }
 
 // Block is a pane's content. Impl is what runs it (a terminal), set by the

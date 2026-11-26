@@ -40,7 +40,7 @@ func TestSaveAndRestore(t *testing.T) {
 	}
 	// The same structure, ids and all: compare the clients' views.
 	strip := func(s *Session) any {
-		v, _ := json.Marshal(s.View("h"))
+		v, _ := json.Marshal(s.View("h", 21))
 		var out map[string]any
 		json.Unmarshal(v, &out)
 		delete(out, "revision")
