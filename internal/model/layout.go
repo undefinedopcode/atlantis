@@ -103,7 +103,7 @@ func validRatio(r float64) bool {
 func ParseBounds(v any) (Rect, error) {
 	o, ok := v.(map[string]any)
 	if !ok {
-		return Rect{}, badRequest("bounds must be an object {x,y,w,h}")
+		return Rect{}, badRequest("bounds must be [x, y, w, h]")
 	}
 	var r Rect
 	for k, dst := range map[string]*float64{"x": &r.X, "y": &r.Y, "w": &r.W, "h": &r.H} {

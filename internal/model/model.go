@@ -10,6 +10,7 @@ package model
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 )
 
@@ -23,6 +24,30 @@ type Rect struct {
 
 // Full is the whole window.
 var Full = Rect{0, 0, 1, 1}
+
+// MarshalJSON writes [x, y, w, h], as Rex sends rects and bounds.
+func (r Rect) MarshalJSON() ([]byte, error) {
+	return json.Marshal([4]float64{r.X, r.Y, r.W, r.H})
+}
+
+// UnmarshalJSON reads [x, y, w, h], or the {x, y, w, h} object that
+// atlantis wrote before (state saved by older versions).
+func (r *Rect) UnmarshalJSON(data []byte) error {
+	var a []float64
+	if err := json.Unmarshal(data, &a); err == nil {
+		if len(a) != 4 {
+			return fmt.Errorf("a rect is [x, y, w, h], not %d numbers", len(a))
+		}
+		*r = Rect{a[0], a[1], a[2], a[3]}
+		return nil
+	}
+	var o struct{ X, Y, W, H float64 }
+	if err := json.Unmarshal(data, &o); err != nil {
+		return err
+	}
+	*r = Rect{o.X, o.Y, o.W, o.H}
+	return nil
+}
 
 func (r Rect) Right() float64  { return r.X + r.W }
 func (r Rect) Bottom() float64 { return r.Y + r.H }

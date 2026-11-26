@@ -64,7 +64,7 @@ func TestNewSessionAndView(t *testing.T) {
 		t.Fatalf("active window: %v", back["active_window_id"])
 	}
 	layer := back["windows"].([]any)[0].(map[string]any)["layers"].([]any)[0].(map[string]any)
-	if layer["kind"] != "tiled" || layer["bounds"].(map[string]any)["w"] != 1.0 {
+	if layer["kind"] != "tiled" || layer["bounds"].([]any)[2] != 1.0 {
 		t.Fatalf("layer: %v", layer)
 	}
 	if layer["layout"].(map[string]any)["focused"] != true {
@@ -289,5 +289,24 @@ func TestBadInput(t *testing.T) {
 	}
 	if _, err := ParseBounds(map[string]any{"x": 0.2, "y": 0.1, "w": 0.8, "h": 0.9}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Rects go as [x, y, w, h], as Rex's do; state saved with {x, y, w, h}
+// still reads.
+func TestRectJSON(t *testing.T) {
+	out, _ := json.Marshal(Rect{0.1, 0.2, 0.3, 0.4})
+	if string(out) != "[0.1,0.2,0.3,0.4]" {
+		t.Fatalf("marshal: %s", out)
+	}
+	for _, in := range []string{`[0.1,0.2,0.3,0.4]`, `{"x":0.1,"y":0.2,"w":0.3,"h":0.4}`} {
+		var r Rect
+		if err := json.Unmarshal([]byte(in), &r); err != nil || r != (Rect{0.1, 0.2, 0.3, 0.4}) {
+			t.Fatalf("unmarshal %s: %v %v", in, r, err)
+		}
+	}
+	var r Rect
+	if json.Unmarshal([]byte(`[1,2]`), &r) == nil {
+		t.Fatal("a short array read")
 	}
 }
