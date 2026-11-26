@@ -53,6 +53,47 @@ starts), else the only one there is.
 
 `session new`, `session ls` and `session kill` are `new`, `ls` and `kill`.
 
+## Windows
+
+A WINDOW is an id, a label or a position (1 is the first tab), in the
+session `-s` names (else as above). Left out: the window the command runs
+in, else the active one.
+
+| | |
+|---|---|
+| `window ls` | `# ID LABEL BLOCKS`, the active one marked; `-A` every session's; `-q`, `--short=false`, `--json` |
+| `window new [LABEL] [-- COMMAND...]` | as `new`'s flags, and `--focus=false` to leave the active window be |
+| `window inspect [WINDOW]` | its blocks, focused and zoomed; `--json` |
+| `window focus WINDOW\|next\|prev` | `--wrap=false`: next and prev stop at the ends |
+| `window rename [WINDOW] LABEL` | |
+| `window close WINDOW...` | closing a session's last window ends the session |
+| `window move [WINDOW] (--before W \| --after W \| --index N)` | reorders tabs. (Not yet: `--to SESSION`) |
+
+## Terminals
+
+`-b BLOCK` (an id or label; with no `-s`, looked for in every session),
+`-w WINDOW` and `-s SESSION` choose the terminal. Left out: the one the
+command runs in (`$REX_BLOCK`), else the active window's focused one.
+
+| | |
+|---|---|
+| `capture` | the screen and scrollback; `--format text\|html\|vt` (vt: with its colours, as escapes), `--trim` (no trailing blanks), `--unwrap` (wrapped lines joined) |
+| `send [TEXT...]` | types the text (no Enter unless it has a newline); without TEXT, standard input |
+| `send-key KEY...` | presses keys, spelled as in a keymap: `ctrl+c`, `enter`, `esc`, `shift+tab`, `f5`, `pageup`, `a`, `A`, `!`, `space`. Each is pressed and released; `--action press\|release\|repeat` sends only that. Encoded as the program asked (cursor key modes, the kitty keyboard protocol); printable keys are a US layout's |
+
+`block capture|send|send-key` are the same.
+
+## Clients and keymaps
+
+A CLIENT is an id, a label or an app's name.
+
+| | |
+|---|---|
+| `client ls` | `ID NAME KIND PLATFORM STATE SESSIONS ACTIONS`; `--all` command lines too, and clients lost (kept a while for reconnecting) |
+| `client inspect [CLIENT]` | its sessions and the actions it declared (CLIENT, else `-C`) |
+| `actions` | the server's: its configuration's (`lua`) and the terminal's (`block`), with their keys. `-C CLIENT`: that client's |
+| `keymap [--request FILE\|-]` | the merged keymap, as a client gets it: `KEYS MODE ACTION ARGS SOURCE`, modes, diagnostics. `--request` sends a client's `client.keymap` request (its actions and default bindings), to see exactly what it gets; exit 1 if the configuration has errors |
+
 ## The server
 
 | | |

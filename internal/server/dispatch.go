@@ -646,7 +646,11 @@ func (s *Server) clientListLocked() []any {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
-		out = append(out, object{"client_id": c.id, "info": c.info, "connection_state": state, "attached_session_ids": ids})
+		o := object{"client_id": c.id, "info": c.info, "connection_state": state, "attached_session_ids": ids}
+		if c.actionList != nil {
+			o["actions"] = c.actionList
+		}
+		out = append(out, o)
 	}
 	return out
 }

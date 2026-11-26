@@ -8,6 +8,9 @@ package main
 //	atlantis session inspect|rename|move
 //	atlantis server status|stop|run
 //	atlantis config check|reload
+//	atlantis window ls|new|inspect|focus|rename|close|move
+//	atlantis capture | send | send-key           (block capture|send|send-key)
+//	atlantis client ls|inspect, actions, keymap
 //	atlantis version
 //
 // Flags may come before or after a command's arguments; "--" ends them.
@@ -46,6 +49,7 @@ type cli struct {
 	timeout   time.Duration
 	autostart bool
 	verbose   bool
+	clientRef string // -C: a client, for commands about one
 	out, err  io.Writer
 	ctx       context.Context
 	name      string // the command's full name, for messages
@@ -65,10 +69,34 @@ func commands() map[string]*command {
 	sessionNew := &command{summary: "make a session: new [LABEL] [-- COMMAND...]", run: cmdNew}
 	sessionLs := &command{summary: "list sessions", run: cmdLs}
 	sessionKill := &command{summary: "end sessions and their programs: kill SESSION...", run: cmdKill}
+	capture := &command{summary: "a terminal's screen and scrollback: capture [-b BLOCK] [--format text|html|vt]", run: cmdCapture}
+	send := &command{summary: "type text into a terminal: send [TEXT] (else standard input)", run: cmdSend}
+	sendKey := &command{summary: "press keys in a terminal: send-key KEY... (ctrl+c, enter, f5)", run: cmdSendKey}
 	return map[string]*command{
-		"new":  sessionNew,
-		"ls":   sessionLs,
-		"kill": sessionKill,
+		"window": {summary: "windows", sub: map[string]*command{
+			"ls":      {summary: "a session's windows (-A: every session's)", run: cmdWindowLs},
+			"new":     {summary: "a window: new [-s SESSION] [LABEL] [-- COMMAND...]", run: cmdWindowNew},
+			"inspect": {summary: "a window's blocks: inspect [WINDOW]", run: cmdWindowInspect},
+			"focus":   {summary: "make a window active: focus WINDOW|next|prev", run: cmdWindowFocus},
+			"rename":  {summary: "rename a window: rename [WINDOW] LABEL", run: cmdWindowRename},
+			"close":   {summary: "close windows and their programs: close WINDOW...", run: cmdWindowClose},
+			"move":    {summary: "reorder windows: move [WINDOW] (--before W | --after W | --index N)", run: cmdWindowMove},
+		}},
+		"capture":  capture,
+		"send":     send,
+		"send-key": sendKey,
+		"block": {summary: "blocks (terminals)", sub: map[string]*command{
+			"capture": capture, "send": send, "send-key": sendKey,
+		}},
+		"client": {summary: "the clients connected", sub: map[string]*command{
+			"ls":      {summary: "clients (--all: command lines too)", run: cmdClientLs},
+			"inspect": {summary: "a client, its sessions and actions: inspect [CLIENT]", run: cmdClientInspect},
+		}},
+		"actions": {summary: "the server's actions (-C CLIENT: a client's)", run: cmdActions},
+		"keymap":  {summary: "the keymap a client gets: keymap [--request FILE]", run: cmdKeymap},
+		"new":     sessionNew,
+		"ls":      sessionLs,
+		"kill":    sessionKill,
 		"session": {summary: "sessions", sub: map[string]*command{
 			"new":     sessionNew,
 			"ls":      sessionLs,
@@ -94,7 +122,7 @@ func commands() map[string]*command {
 // globalWithValue are the global flags that take a value, for finding the
 // command among the arguments.
 var globalWithValue = map[string]bool{"-S": true, "--S": true, "-server": true, "--server": true,
-	"-timeout": true, "--timeout": true}
+	"-timeout": true, "--timeout": true, "-C": true, "--C": true, "-client": true, "--client": true}
 
 // findCommand: the index of the first argument that isn't a global flag, if
 // it names a command.
@@ -108,6 +136,7 @@ func findCommand(args []string) int {
 		}
 		if strings.HasPrefix(a, "-") {
 			if strings.HasPrefix(a, "-S=") || strings.HasPrefix(a, "--server=") || strings.HasPrefix(a, "--timeout=") ||
+				strings.HasPrefix(a, "-C=") || strings.HasPrefix(a, "--client=") ||
 				strings.HasPrefix(a, "--autostart") || a == "-v" || a == "--verbose" {
 				continue
 			}
@@ -222,7 +251,8 @@ func (c *cli) help() {
 	}
 	fmt.Fprintln(c.out, "\nGlobal flags: -S, --server SERVER (unix:///path, ws://host:port, wss://host, host:port;")
 	fmt.Fprintln(c.out, "  default this host's socket), --timeout DURATION (10s), --autostart (true: start a")
-	fmt.Fprintln(c.out, "  server if none is running here), -v. Inside a session, SESSION defaults to it.")
+	fmt.Fprintln(c.out, "  server if none is running here), -C CLIENT, -v. Inside a session, SESSION, WINDOW")
+	fmt.Fprintln(c.out, "  and BLOCK default to where it runs.")
 }
 
 func (c *cli) subUsage(cmd *command) {
@@ -247,6 +277,8 @@ func (c *cli) flags(usage string) *flag.FlagSet {
 	fs.BoolVar(&c.autostart, "autostart", c.autostart, "start a local server if none is running")
 	fs.BoolVar(&c.verbose, "v", c.verbose, "say more")
 	fs.BoolVar(&c.verbose, "verbose", c.verbose, "say more")
+	fs.StringVar(&c.clientRef, "C", c.clientRef, "a client (id, label or name), for commands about one")
+	fs.StringVar(&c.clientRef, "client", c.clientRef, "a client")
 	fs.Usage = func() {
 		fmt.Fprintf(c.err, "usage: atlantis %s %s\n", c.name, usage)
 		fs.PrintDefaults()
@@ -376,13 +408,19 @@ func resolveSession(sessions []sessionRef, ref string) (sessionRef, error) {
 		}
 		return sessionRef{}, usageError{fmt.Sprintf("which session? there are %d (atlantis ls)", len(sessions))}
 	}
-	for _, s := range sessions {
-		if s.ID == ref || s.ID == "session:"+ref {
+	return resolveRef("session", sessions, ref)
+}
+
+// resolveRef finds an item by id (whole, or without its "kind:" prefix),
+// label, position (1-based) or a unique start or end of its id.
+func resolveRef(kind string, items []sessionRef, ref string) (sessionRef, error) {
+	for _, s := range items {
+		if s.ID == ref || s.ID == kind+":"+ref {
 			return s, nil
 		}
 	}
 	var byLabel []sessionRef
-	for _, s := range sessions {
+	for _, s := range items {
 		if s.Label == ref {
 			byLabel = append(byLabel, s)
 		}
@@ -391,18 +429,18 @@ func resolveSession(sessions []sessionRef, ref string) (sessionRef, error) {
 		return byLabel[0], nil
 	}
 	if len(byLabel) > 1 {
-		return sessionRef{}, fmt.Errorf("%d sessions are called %q: give an id", len(byLabel), ref)
+		return sessionRef{}, fmt.Errorf("%d %ss are called %q: give an id", len(byLabel), kind, ref)
 	}
 	if n, err := strconv.Atoi(ref); err == nil {
-		if n >= 1 && n <= len(sessions) {
-			return sessions[n-1], nil
+		if n >= 1 && n <= len(items) {
+			return items[n-1], nil
 		}
-		return sessionRef{}, fmt.Errorf("there is no session %d (there are %d)", n, len(sessions))
+		return sessionRef{}, fmt.Errorf("there is no %s %d (there are %d)", kind, n, len(items))
 	}
 	var byID []sessionRef
-	for _, s := range sessions {
-		hex := strings.TrimPrefix(s.ID, "session:")
-		if strings.HasPrefix(hex, ref) || strings.HasSuffix(hex, ref) {
+	for _, s := range items {
+		_, hex, _ := strings.Cut(s.ID, ":")
+		if ref != "" && (strings.HasPrefix(hex, ref) || strings.HasSuffix(hex, ref)) {
 			byID = append(byID, s)
 		}
 	}
@@ -410,9 +448,9 @@ func resolveSession(sessions []sessionRef, ref string) (sessionRef, error) {
 	case 1:
 		return byID[0], nil
 	case 0:
-		return sessionRef{}, &client.Error{Code: "session_not_found", Message: fmt.Sprintf("no session %q", ref)}
+		return sessionRef{}, &client.Error{Code: kind + "_not_found", Message: fmt.Sprintf("no %s %q", kind, ref)}
 	}
-	return sessionRef{}, fmt.Errorf("%q could be any of %d sessions", ref, len(byID))
+	return sessionRef{}, fmt.Errorf("%q could be any of %d %ss", ref, len(byID), kind)
 }
 
 // shortID: an id's first eight hex digits, as the list shows them.

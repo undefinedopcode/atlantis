@@ -198,6 +198,11 @@ nothing). atlantis keeps sessions (`--restore`, on by default), in
   back: a block that ran something else returns as a shell. A crash
   loses at most 5 s of layout changes, and the scrollback.
 
+`client.list` entries have `actions` (name, title, category, kind) once
+the client has declared its own in `client.keymap`. A command line's
+client (`kind: "cli"`) is forgotten when its connection ends; others are
+kept a while to reconnect.
+
 `server.stop {if_idle?, discard?}` (Unix socket only) stops the server
 after its reply. With `if_idle`, only if there are no sessions and no
 other clients (command lines, `kind: "cli"`, aside): `conflict`

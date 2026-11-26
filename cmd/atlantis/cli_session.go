@@ -110,10 +110,7 @@ func asObject(v any) map[string]any {
 // new: a session with one window, a shell (or COMMAND) in it.
 func cmdNew(c *cli, args []string) error {
 	fs := c.flags("[LABEL] [flags] [-- COMMAND...]")
-	cwd := fs.String("cwd", "", "the directory to start in (default home)")
-	fs.StringVar(cwd, "c", "", "the directory to start in")
-	keepOpen := fs.Bool("keep-open", false, "keep the block when its program ends")
-	shell := fs.String("shell", "", "the shell (none: run COMMAND itself, not with the shell)")
+	bf := addBlockFlags(fs)
 	window := fs.String("window", "", "the first window's label")
 	asJSON := fs.Bool("json", false, "as JSON")
 	words, command, err := parse(fs, args)
@@ -123,39 +120,10 @@ func cmdNew(c *cli, args []string) error {
 	if len(words) > 1 {
 		return usageError{"one label (quote it if it has spaces), then -- COMMAND"}
 	}
-	opts := object{}
-	if *cwd != "" {
-		abs, err := filepath.Abs(*cwd)
-		if err != nil {
-			return err
-		}
-		if c.server == "" { // here: check it, as the server will
-			if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-				return fmt.Errorf("%s isn't a directory", abs)
-			}
-		}
-		opts["cwd"] = abs
-	} else if c.server == "" {
-		if wd, err := os.Getwd(); err == nil {
-			opts["cwd"] = wd
-		}
+	block, err := bf.block(c, command)
+	if err != nil {
+		return err
 	}
-	if *shell != "" {
-		opts["shell"] = *shell
-	}
-	if len(command) > 0 {
-		if *shell == "none" {
-			opts["command"] = toAny(command)
-		} else {
-			opts["command"] = shellJoin(command)
-		}
-	} else if *shell == "none" {
-		return usageError{"--shell none needs a COMMAND"}
-	}
-	if *keepOpen {
-		opts["exit"] = object{"on_completion": false}
-	}
-	block := object{"flavor": shellFlavor, "options": opts}
 	spec := object{"layout": object{"block": block}}
 	if *window != "" {
 		spec["window_label"] = *window
@@ -179,6 +147,20 @@ func cmdNew(c *cli, args []string) error {
 	s := asObject(r["session"])
 	fmt.Fprintf(c.out, "%s\t%s\n", shortID(str(r, "session_id")), str(s, "label"))
 	return nil
+}
+
+// absDir: a directory made absolute; checked when it is on this host.
+func absDir(dir string, here bool) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if here {
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			return "", fmt.Errorf("%s isn't a directory", abs)
+		}
+	}
+	return abs, nil
 }
 
 func toAny(ss []string) []any {
@@ -381,13 +363,7 @@ func cmdSessionMove(c *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	given := 0
-	for _, set := range []bool{*before != "", *after != "", *index != 0} {
-		if set {
-			given++
-		}
-	}
-	if given != 1 {
+	if countSet(*before != "", *after != "", *index != 0) != 1 {
 		return usageError{"one of --before, --after or --index"}
 	}
 	if *index < 0 {
@@ -405,38 +381,13 @@ func cmdSessionMove(c *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The others, in order: the session goes before one of them, or last.
-	var others []sessionRef
-	for _, o := range sessions {
-		if o.ID != s.ID {
-			others = append(others, o)
-		}
-	}
-	at := len(others) // last
-	switch {
-	case *before != "" || *after != "":
-		ref := *before + *after
-		anchor, err := resolveSession(sessions, ref)
-		if err != nil {
-			return err
-		}
-		if anchor.ID == s.ID {
-			return usageError{"a session can't move next to itself"}
-		}
-		for i, o := range others {
-			if o.ID == anchor.ID {
-				at = i
-				if *after != "" {
-					at++
-				}
-			}
-		}
-	default:
-		at = min(*index-1, len(others))
+	beforeID, err := placeBefore(sessions, s.ID, *before, *after, *index, "session")
+	if err != nil {
+		return err
 	}
 	payload := object{"session_id": s.ID}
-	if at < len(others) {
-		payload["before_session_id"] = others[at].ID
+	if beforeID != "" {
+		payload["before_session_id"] = beforeID
 	}
 	_, err = c.call(conn, "session.move", payload)
 	return err

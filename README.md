@@ -27,6 +27,9 @@ With a command, it is a client of a running server, as `rex` is:
 
 ```sh
 bin/atlantis ls                     # sessions; new, kill, session rename|move|inspect
+bin/atlantis window ls              # window new|inspect|focus|rename|close|move
+bin/atlantis capture                # a terminal's text; send, send-key
+bin/atlantis client ls              # client inspect, actions, keymap
 bin/atlantis server status          # server stop [--discard], config check|reload
 ```
 

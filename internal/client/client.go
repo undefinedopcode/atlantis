@@ -148,6 +148,7 @@ type reply struct {
 // Options for Dial.
 type Options struct {
 	Name    string        // the client's name (default "atlantis")
+	Kind    string        // its kind (default "cli": gone once disconnected)
 	Timeout time.Duration // the connection and each request (0: 10s)
 	Events  int           // events kept for Events(); 0: none
 }
@@ -159,6 +160,9 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	}
 	if o.Name == "" {
 		o.Name = "atlantis"
+	}
+	if o.Kind == "" {
+		o.Kind = "cli"
 	}
 	dctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
@@ -182,7 +186,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		c.events = make(chan object, o.Events)
 	}
 	hello := object{"type": "hello", "api_revision": apiRevision, "api_min_revision": apiMinRevision,
-		"client": object{"name": o.Name, "kind": "cli", "platform": "go"}}
+		"client": object{"name": o.Name, "kind": o.Kind, "platform": "go"}}
 	if err := c.write(dctx, hello); err != nil {
 		ws.CloseNow()
 		return nil, err

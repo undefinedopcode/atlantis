@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/undefinedopcode/atlantis/internal/client"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
 )
@@ -326,5 +327,215 @@ func TestConfigCheck(t *testing.T) {
 	if code := runCLIWith(ctx, []string{"config", "check", filepath.Join(dir, "none.lua")}, 0, &out, &errOut); code != 0 ||
 		!strings.Contains(out.String(), "no file") {
 		t.Fatalf("missing: %d %s", code, out.String())
+	}
+}
+
+func TestKeyEvent(t *testing.T) {
+	for spec, want := range map[string]string{
+		"a":            `{"key":"key_a","text":"a","unshifted_codepoint":97}`,
+		"A":            `{"consumed_mods":"shift","key":"key_a","mods":"shift","text":"A","unshifted_codepoint":97}`,
+		"ctrl+c":       `{"key":"key_c","mods":"ctrl","unshifted_codepoint":99}`,
+		"enter":        `{"key":"enter"}`,
+		"esc":          `{"key":"escape"}`,
+		"shift+tab":    `{"key":"tab","mods":"shift"}`,
+		"f5":           `{"key":"f5"}`,
+		"pageup":       `{"key":"page_up"}`,
+		"!":            `{"consumed_mods":"shift","key":"digit_1","mods":"shift","text":"!","unshifted_codepoint":49}`,
+		"ctrl+[":       `{"key":"bracket_left","mods":"ctrl","unshifted_codepoint":91}`,
+		"space":        `{"key":"space","text":" ","unshifted_codepoint":32}`,
+		"cmd+alt+left": `{"key":"arrow_left","mods":"alt+super"}`,
+		"ctrl++":       `{"key":"equal","mods":"shift+ctrl","unshifted_codepoint":61}`,
+	} {
+		ev, err := keyEvent(spec)
+		if err != nil {
+			t.Errorf("%s: %v", spec, err)
+			continue
+		}
+		if got, _ := json.Marshal(ev); string(got) != want {
+			t.Errorf("%s: %s, want %s", spec, got, want)
+		}
+	}
+	for _, bad := range []string{"hyper+a", "nosuchkey", "ctrl+"} {
+		if _, err := keyEvent(bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+// waitScreen: a block's screen, once it shows want.
+func (ts *testServer) waitScreen(t *testing.T, want string, args ...string) string {
+	t.Helper()
+	var out string
+	for i := 0; i < 100; i++ {
+		out = ts.ok(t, append([]string{"capture", "--trim"}, args...)...)
+		if strings.Contains(out, want) {
+			return out
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("no %q on screen:\n%s", want, out)
+	return ""
+}
+
+func TestWindowCommands(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	ts := startTestServer(t, "")
+	ts.ok(t, "new", "work", "--window", "one")
+	ts.ok(t, "window", "new", "-s", "work", "two")
+	ts.ok(t, "window", "new", "-s", "work", "three", "--focus=false")
+	windows := func() string {
+		var out []string
+		for _, w := range list(ts.jsonOf(t, "window", "ls", "-s", "work"), "windows") {
+			l := str(w, "label")
+			if w["active"] == true {
+				l += "*"
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := windows(); got != "one,two*,three" {
+		t.Fatalf("windows %s", got)
+	}
+	ts.ok(t, "window", "move", "-s", "work", "three", "--index", "1")
+	ts.ok(t, "window", "move", "-s", "work", "one", "--after", "two")
+	ts.ok(t, "window", "rename", "-s", "work", "2", "zwei")
+	if got := windows(); got != "three,zwei*,one" {
+		t.Fatalf("after move, rename: %s", got)
+	}
+	ts.ok(t, "window", "focus", "-s", "work", "next")
+	ts.ok(t, "window", "focus", "-s", "work", "next") // wraps
+	if got := windows(); got != "three*,zwei,one" {
+		t.Fatalf("after focus next twice: %s", got)
+	}
+	ts.ok(t, "window", "focus", "-s", "work", "one")
+	if code, _, _ := ts.run(t, "window", "focus", "-s", "work", "prev", "--wrap=false"); code != 0 {
+		t.Fatal("focus prev")
+	}
+	if got := windows(); got != "three,zwei*,one" {
+		t.Fatalf("after focus one, prev: %s", got)
+	}
+	in := ts.jsonOf(t, "window", "inspect", "-s", "work", "zwei")
+	if str(asObject(in["window"]), "label") != "zwei" {
+		t.Fatalf("inspect %v", in)
+	}
+	ts.ok(t, "window", "close", "-s", "work", "three", "one")
+	if got := windows(); got != "zwei*" {
+		t.Fatalf("after close: %s", got)
+	}
+	ts.ok(t, "new", "other")
+	if all := list(ts.jsonOf(t, "window", "ls", "-A"), "windows"); len(all) != 2 {
+		t.Fatalf("ls -A: %v", all)
+	}
+	// $REX_SESSION picks the session.
+	t.Setenv("REX_SESSION", str(list(ts.jsonOf(t, "ls"), "sessions")[1], "session_id"))
+	ts.ok(t, "window", "new", "second")
+	if got := len(list(ts.jsonOf(t, "window", "ls"), "windows")); got != 2 {
+		t.Fatalf("other's windows: %d", got)
+	}
+	// Closing the last window ends the session.
+	t.Setenv("REX_SESSION", "")
+	ts.ok(t, "window", "close", "-s", "work", "zwei")
+	if got := strings.Join(ts.labels(t), ","); got != "other" {
+		t.Fatalf("sessions after closing the last window: %s", got)
+	}
+}
+
+func TestBlockCommands(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	ts := startTestServer(t, "")
+	ts.ok(t, "new", "work", "--", "sh", "-c", "echo started; exec sh")
+	ts.waitScreen(t, "started", "-s", "work")
+	// send types text; send-key presses keys.
+	ts.ok(t, "send", "-s", "work", "echo one two")
+	ts.ok(t, "send-key", "-s", "work", "enter")
+	ts.waitScreen(t, "\none two", "-s", "work")
+	ts.ok(t, "block", "send-key", "-s", "work", "e", "c", "h", "o", "space", "H", "I", "enter")
+	ts.waitScreen(t, "\nHI", "-s", "work")
+	// Ctrl+C interrupts.
+	ts.ok(t, "send", "-s", "work", "sleep 100; echo not-interrupted\n")
+	time.Sleep(200 * time.Millisecond)
+	ts.ok(t, "send-key", "-s", "work", "ctrl+c")
+	ts.ok(t, "send", "-s", "work", "echo after\n")
+	out := ts.waitScreen(t, "\nafter", "-s", "work")
+	if strings.Contains(out, "\nnot-interrupted") {
+		t.Fatalf("not interrupted:\n%s", out)
+	}
+	// A block by id, with no session given; html and vt formats.
+	view := asObject(ts.jsonOf(t, "session", "inspect", "work")["view"])
+	block := blockRefs(view, nil)[0].ID
+	if out := ts.ok(t, "capture", "-b", shortID(block), "--format", "html"); !strings.Contains(out, "<") {
+		t.Fatalf("html: %.100s", out)
+	}
+	if out := ts.ok(t, "capture", "-b", block, "--format", "vt"); !strings.Contains(out, "one two\r\n") {
+		t.Fatalf("vt: %q", out)
+	}
+	// $REX_BLOCK is where this runs.
+	ts.ok(t, "window", "new", "-s", "work", "two", "--", "sh", "-c", "echo in-two; exec sh")
+	t.Setenv("REX_SESSION", str(view, "session_id"))
+	t.Setenv("REX_BLOCK", block)
+	if out := ts.ok(t, "capture", "--trim"); !strings.Contains(out, "started") || strings.Contains(out, "in-two") {
+		t.Fatalf("capture where this runs:\n%s", out)
+	}
+	t.Setenv("REX_BLOCK", "")
+	ts.waitScreen(t, "in-two", "-s", "work") // the active window's
+	for _, c := range [][]string{{"send-key", "-s", "work"}, {"send-key", "-s", "work", "nosuchkey"},
+		{"capture", "-s", "work", "--format", "pdf"}, {"send-key", "-s", "work", "a", "--action", "hold"}} {
+		if code, _, _ := ts.run(t, c...); code != 2 {
+			t.Errorf("%q: exit %d", c, code)
+		}
+	}
+	if code, _, _ := ts.run(t, "capture", "-b", "nosuchblock"); code != 1 {
+		t.Error("capture of no block")
+	}
+}
+
+func TestClientCommands(t *testing.T) {
+	ts := startTestServer(t, "rex.action{name = 'hello', title = 'Hello', run = function() return 'hi' end}\n"+
+		"rex.bind('ctrl+shift+h', 'hello')\nrex.mode{name = 'resize', exclusive = true}\nrex.bind('resize/h', 'hello', {n = 1})\n")
+	ctx := context.Background()
+	app, err := client.Dial(ctx, client.Endpoint{Socket: ts.sock}, client.Options{Name: "PuddleJumper", Kind: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if _, err := app.Call(ctx, "client.keymap", object{"actions": []any{
+		object{"name": "client.tab.new", "kind": "client", "title": "New Tab", "category": "Tab"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ls := list(ts.jsonOf(t, "client", "ls"), "clients")
+	if len(ls) != 1 || clientName(ls[0]) != "PuddleJumper" {
+		t.Fatalf("client ls: %v", ls)
+	}
+	if all := list(ts.jsonOf(t, "client", "ls", "--all"), "clients"); len(all) != 2 {
+		t.Fatalf("client ls --all: %v (finished command lines should be gone)", all)
+	}
+	if out := ts.ok(t, "client", "inspect", "PuddleJumper"); !strings.Contains(out, "client.tab.new") {
+		t.Fatalf("client inspect: %s", out)
+	}
+	if out := ts.ok(t, "-C", shortID(app.ClientID()), "actions"); !strings.Contains(out, "New Tab") {
+		t.Fatalf("actions -C: %s", out)
+	}
+	out := ts.ok(t, "actions")
+	if !strings.Contains(out, "hello") || !strings.Contains(out, "ctrl+shift+h") ||
+		!strings.Contains(out, "com.superlogical.terminal.clear") {
+		t.Fatalf("actions: %s", out)
+	}
+	// keymap: as a client with defaults would get it.
+	req := filepath.Join(t.TempDir(), "req.json")
+	os.WriteFile(req, []byte(`{"defaults": [{"name": "pj", "bindings": [{"keys": ["ctrl+shift+t"], "action": "client.tab.new"}]}]}`), 0o600)
+	out = ts.ok(t, "keymap", "--request", req)
+	for _, want := range []string{"ctrl+shift+t", "client.tab.new", "resize", `{"n":1}`, "mode resize (exclusive)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("keymap lacks %q:\n%s", want, out)
+		}
+	}
+	if code, _, _ := ts.run(t, "client", "inspect"); code != 2 {
+		t.Error("inspect of nobody")
+	}
+	if code, _, _ := ts.run(t, "client", "inspect", "nobody"); code != 1 {
+		t.Error("inspect of no such client")
 	}
 }

@@ -479,9 +479,19 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 			return nil, bad("actions must be an array")
 		}
 		c.actions = map[string]bool{}
+		c.actionList = []any{}
 		for _, x := range list {
-			if n := str(asObj(x), "name"); n != "" {
+			o := asObj(x)
+			if n := str(o, "name"); n != "" && !c.actions[n] {
 				c.actions[n] = true
+				// What client.list shows of it (rex client inspect, rex actions -C).
+				shown := object{"name": n}
+				for _, k := range []string{"title", "category", "kind", "description"} {
+					if v := str(o, k); v != "" {
+						shown[k] = v
+					}
+				}
+				c.actionList = append(c.actionList, shown)
 			}
 		}
 	}
