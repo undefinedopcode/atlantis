@@ -30,6 +30,17 @@ and browsers always do.
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
   `client{id, reconnect_token, resumed?}`.
+- **Revisions in the status.** `server.status`, and so the `server_status`
+  in a `session.bootstrap` reply, carry `api_revision` and
+  `api_min_revision` too (API revision 2). Rex's app reads them from a
+  bootstrap and takes a server without them for revision 0: reconnecting
+  to a session, it called atlantis incompatible.
+- **What Rex's app uses** (from tracing it): `session.new_split` answers
+  `anchor_id` (revision 1; `anchor_block_id` is still accepted in
+  requests), `session.own_block` takes `mode` `take` or `request` (request:
+  only blocks with no connected owner), and the terminal's `ports` method
+  (revision 15) answers `status: "unsupported"` with empty lists: atlantis
+  has no port scanner yet.
 - **Reconnect.** The client's identity is kept for 60 s after it drops. A
   HELLO with that `reconnect_token`, from the same principal, gets the same
   client id (`resumed: true`) and its attachments.

@@ -233,6 +233,10 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		return t.Size(), nil
 	case "size":
 		return t.Size(), nil
+	case "ports":
+		// API revision 15. No scanner yet: "unsupported" is the answer the
+		// revision gives for that, with both lists empty.
+		return object{"status": "unsupported", "ports": []any{}, "processes": []any{}}, nil
 	case "write":
 		data, _ := args["data"].(string)
 		return object{"bytes_written": len(data)}, t.Write([]byte(data))

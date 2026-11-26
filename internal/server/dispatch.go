@@ -188,7 +188,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			return nil, err
 		}
 		r := s.changedLocked(v)
-		r["block_ids"], r["anchor_block_id"], r["split_ids"] = ids, anchorID, []string{splitID}
+		// anchor_id since API revision 1 (anchor_block_id before).
+		r["block_ids"], r["anchor_id"], r["split_ids"] = ids, anchorID, []string{splitID}
 		return r, nil
 	case "session.new_layer":
 		bounds, err := parseBounds(a["bounds"])
@@ -306,9 +307,11 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		if id := str(a, "block_id"); id != "" {
 			ids = append(ids, id)
 		}
+		// take: the caller owns them now. request: only those with no owner
+		// (here: none, or one no longer connected); the rest stay.
 		mode := str(a, "mode")
-		if mode != "" && mode != "take" {
-			return nil, bad("mode must be take")
+		if mode != "" && mode != "take" && mode != "request" {
+			return nil, bad("mode must be take or request")
 		}
 		out := []any{}
 		for _, raw := range ids {
@@ -317,10 +320,15 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 			if b == nil {
 				return nil, missing("block " + id + " not found")
 			}
-			if t := termOf(b); t != nil && t.SetOwner(c.id) {
-				s.ownerChangedLocked(v, b, c.id)
+			owner := c.id
+			if t := termOf(b); t != nil {
+				if cur := t.Owner(); mode == "request" && cur != "" && cur != c.id && s.connectedLocked(cur) {
+					owner = cur
+				} else if t.SetOwner(c.id) {
+					s.ownerChangedLocked(v, b, c.id)
+				}
 			}
-			out = append(out, object{"block_id": id, "owner": c.id})
+			out = append(out, object{"block_id": id, "owner": owner})
 		}
 		return object{"blocks": out}, nil
 	case "data.connect":

@@ -498,8 +498,12 @@ func (s *Server) sendLocked(c *client, kind string, payload object) {
 	}
 }
 
+// status is server.status, and session.bootstrap's server_status. Since API
+// revision 2 it carries the revisions too: Rex's app reads them from a
+// bootstrap, and takes a server without them for revision 0.
 func (s *Server) status() object {
-	return object{"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
+	return object{"api_revision": apiRevision, "api_min_revision": apiMinRevision,
+		"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
 		"session_count": len(s.sessions), "server": "atlantis", "version": Version,
 		"config": s.configInfoLocked(), "tailscale": s.tailscaleStatus()}
 }
@@ -527,4 +531,14 @@ func errorCode(err error) (string, string) {
 		return me.Code, me.Message
 	}
 	return termErrorCode(err)
+}
+
+// connectedLocked: a client with this id has a connection now.
+func (s *Server) connectedLocked(id string) bool {
+	for _, c := range s.clients {
+		if c.id == id {
+			return c.conn != nil
+		}
+	}
+	return false
 }

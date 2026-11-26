@@ -436,8 +436,8 @@ func TestLayoutAndNavigation(t *testing.T) {
 		"direction": "horizontal", "side": "after", "focus": true, "layout": shell})
 	b := split["block_ids"].([]any)[0].(string)
 	rev := split["revision"].(float64)
-	// As tuxosaurus answers: the anchor, and the split made.
-	if ids, _ := split["split_ids"].([]any); split["anchor_block_id"] != a || len(ids) != 1 ||
+	// The anchor (anchor_id since API revision 1), and the split made.
+	if ids, _ := split["split_ids"].([]any); split["anchor_id"] != a || len(ids) != 1 ||
 		!strings.HasPrefix(fmt.Sprint(ids[0]), "split") {
 		t.Fatalf("new_split reply: %v", split)
 	}
@@ -1805,5 +1805,55 @@ func TestTrace(t *testing.T) {
 	if !hello || !has("->", `"method":"server.version"`) || !has("<-", `"type":"response"`) ||
 		!has("->", `"method":"no.such.method"`) || !has("<-", `"method_not_found"`) {
 		t.Fatalf("trace:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// What Rex's own app needs, from tracing it: the revisions in a
+// bootstrap's server_status (API revision 2), ports (15) and own_block's
+// request mode.
+func TestRexAppNeeds(t *testing.T) {
+	_, url := startWith(t, Options{})
+	app := connect(t, url, nil)
+	created := app.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"sh"}}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+
+	boot := app.must("session.bootstrap", map[string]any{"attach_session_ids": []any{}, "event_scope": "session"})
+	st := boot["server_status"].(map[string]any)
+	if st["api_revision"] != float64(apiRevision) || st["api_min_revision"] != float64(apiMinRevision) {
+		t.Fatalf("bootstrap server_status: %v", st)
+	}
+	if st := app.must("server.status", map[string]any{}); st["api_revision"] != float64(apiRevision) {
+		t.Fatalf("server.status: %v", st)
+	}
+
+	ports := app.must("block.method", map[string]any{"session_id": sid, "block_id": block, "method": "ports"})
+	if ports["status"] != "unsupported" || ports["ports"] == nil || ports["processes"] == nil {
+		t.Fatalf("ports: %v", ports)
+	}
+
+	owner := func(r *rex, mode string) string {
+		out := r.must("session.own_block", map[string]any{"session_id": sid, "block_ids": []any{block}, "mode": mode})
+		return out["blocks"].([]any)[0].(map[string]any)["owner"].(string)
+	}
+	appID := owner(app, "take")
+	other := connect(t, url, nil)
+	other.must("session.attach", map[string]any{"session_id": sid})
+	if got := owner(other, "request"); got != appID {
+		t.Fatalf("request took a block its connected owner has: %s", got)
+	}
+	app.conn.Close(websocket.StatusNormalClosure, "")
+	var got string
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if got = owner(other, "request"); got != appID {
+			break
+		}
+	}
+	if got == appID {
+		t.Fatal("request didn't take a block whose owner has gone")
+	}
+	if _, e := other.call("session.own_block", map[string]any{"session_id": sid, "block_ids": []any{block}, "mode": "steal"}); e["code"] != "bad_request" {
+		t.Fatalf("an unknown mode: %v", e)
 	}
 }
