@@ -1782,7 +1782,7 @@ func TestTrace(t *testing.T) {
 	r.call("no.such.method", map[string]any{})
 	var lines []string
 	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if lines = strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) >= 4 {
+		if lines = strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) >= 6 {
 			break
 		}
 	}
@@ -1795,7 +1795,14 @@ func TestTrace(t *testing.T) {
 		}
 		return false
 	}
-	if !has("->", `"method":"server.version"`) || !has("<-", `"type":"response"`) ||
+	hello := false
+	for _, l := range lines {
+		if f := strings.SplitN(l, " ", 4); len(f) == 4 && strings.HasPrefix(f[1], "hello:") && f[2] == "->" &&
+			strings.Contains(f[3], `"type":"hello"`) {
+			hello = true
+		}
+	}
+	if !hello || !has("->", `"method":"server.version"`) || !has("<-", `"type":"response"`) ||
 		!has("->", `"method":"no.such.method"`) || !has("<-", `"method_not_found"`) {
 		t.Fatalf("trace:\n%s", strings.Join(lines, "\n"))
 	}

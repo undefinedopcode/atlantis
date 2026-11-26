@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -257,6 +258,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	hctx, hcancel := context.WithTimeout(ctx, 8*time.Second)
 	_, data, err := conn.Read(hctx)
 	hcancel()
+	who := "hello:" + r.RemoteAddr
+	if err == nil {
+		s.traceAs(who, "->", data)
+	}
 	if err != nil || json.Unmarshal(data, &hello) != nil || hello.Type != "hello" {
 		conn.Close(websocket.StatusProtocolError, "expected hello")
 		return
@@ -272,7 +277,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	}
 	if rev < low {
 		msg, _ := json.Marshal(object{"type": "error", "error": object{"code": "unsupported_revision",
-			"message": "atlantis speaks API revisions 8 to 18"}})
+			"message": fmt.Sprintf("atlantis speaks API revisions %d to %d", apiMinRevision, apiRevision)}})
+		s.traceAs(who, "<-", msg)
 		conn.Write(ctx, websocket.MessageText, msg)
 		conn.Close(websocket.StatusPolicyViolation, "unsupported API revision")
 		return
