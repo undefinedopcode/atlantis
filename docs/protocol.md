@@ -375,10 +375,9 @@ has an `error` while the file fails to load (the previous one in use).
 
 ## Where the sources disagree
 
-- **Bounds and rects.** rexia sends and reads `[x,y,w,h]` arrays; tuxosaurus
-  and PuddleJumper use `{x,y,w,h}` objects. atlantis accepts both in requests
-  and sends objects in views. Which one Rex sends is to be checked against
-  the official client.
+- **Bounds and rects.** Rex sends `[x,y,w,h]` arrays, as rexia does, and
+  so does atlantis; tuxosaurus and older PuddleJumper use `{x,y,w,h}`
+  objects. atlantis accepts both in requests.
 - **An empty session.** atlantis ends a session when its last block goes;
   tuxosaurus keeps it with no windows. Rex's behaviour is to be checked.
 - **`new_split` focus** defaults to false (rexia always sends `focus:true`).
