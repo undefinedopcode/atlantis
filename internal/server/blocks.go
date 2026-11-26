@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -320,35 +322,57 @@ func intArg(o object, k string) int {
 // processInfo describes the PTY's foreground process (internal/proc: Linux
 // and macOS; elsewhere just pids).
 func processInfo(t *term.Terminal) object {
+	// A process as Rex describes one. Only argv0 of its arguments, as Rex
+	// gives: the rest can hold secrets. Nil if it can't be read.
 	describe := func(pid int) object {
-		o := object{"pid": pid}
-		if name := proc.Name(pid); name != "" {
-			o["name"] = name
+		uid, name := proc.UID(pid), proc.Name(pid)
+		if uid < 0 || name == "" {
+			return nil
+		}
+		o := object{"pid": pid, "user_id": uid, "name": name}
+		if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
+			o["user"] = u.Username
 		}
 		if cwd := proc.Cwd(pid); cwd != "" {
 			o["cwd"] = cwd
 		}
 		if argv := proc.Argv(pid); len(argv) > 0 {
 			o["argv0"] = argv[0]
-			o["argv"] = argv
+			if len(argv[0]) > 256 {
+				o["argv0"] = argv[0][:256]
+			}
 		}
 		if exe := proc.Exe(pid); exe != "" {
 			o["path"] = exe
 		}
 		return o
 	}
-	out := object{"ancestors": []any{}}
+	// last_exit is null while the program runs.
+	out := object{"ancestors": []any{}, "last_exit": nil}
+	if home, err := os.UserHomeDir(); err == nil {
+		out["home"] = home
+	}
+	if p := t.Pid(); p > 0 {
+		if d := describe(p); d != nil {
+			out["child"] = d
+		}
+	}
 	fg := t.Foreground()
 	if fg <= 0 {
 		fg = t.Pid()
 	}
-	if fg > 0 {
-		out["foreground"] = describe(fg)
+	if d := describe(fg); d != nil {
+		out["foreground"] = d
 		// The chain up to the block's own program.
 		root := t.Pid()
 		var ancestors []any
 		for p := proc.Parent(fg); p > 1 && len(ancestors) < 32; p = proc.Parent(p) {
-			ancestors = append(ancestors, describe(p))
+			d := describe(p)
+			if d == nil {
+				ancestors = nil // one has gone: Rex leaves the list out then
+				break
+			}
+			ancestors = append(ancestors, d)
 			if p == root {
 				break
 			}
@@ -358,7 +382,14 @@ func processInfo(t *term.Terminal) object {
 		}
 	}
 	if code, ok := t.Exited(); ok {
-		out["last_exit"] = object{"exit_code": code}
+		exit := object{"exit_code": code}
+		switch {
+		case code < 0:
+			exit["error"] = "ended by a signal"
+		case code > 0:
+			exit["error"] = fmt.Sprintf("exit status %d", code)
+		}
+		out["last_exit"] = exit
 	}
 	return out
 }

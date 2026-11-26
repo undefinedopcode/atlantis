@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 func path(pid int, what string) string { return "/proc/" + strconv.Itoa(pid) + "/" + what }
@@ -51,4 +52,17 @@ func parent(pid int) int {
 	}
 	p, _ := strconv.Atoi(f[1])
 	return p
+}
+
+// uid: the owner of the process's /proc directory, which is its effective
+// user.
+func uid(pid int) int {
+	fi, err := os.Stat("/proc/" + strconv.Itoa(pid))
+	if err != nil {
+		return -1
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid)
+	}
+	return -1
 }

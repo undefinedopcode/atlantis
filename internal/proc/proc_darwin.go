@@ -106,6 +106,13 @@ func parent(pid int) int {
 	return int(k.Eproc.Ppid)
 }
 
+func uid(pid int) int {
+	if k := kinfo(pid); k != nil {
+		return int(k.Eproc.Ucred.Uid)
+	}
+	return -1
+}
+
 func cstring(b []byte) string {
 	if i := bytes.IndexByte(b, 0); i >= 0 {
 		b = b[:i]

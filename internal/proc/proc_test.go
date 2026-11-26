@@ -55,6 +55,9 @@ func TestDescribe(t *testing.T) {
 	if got := Parent(pid); got != os.Getpid() {
 		t.Errorf("Parent = %d, want %d", got, os.Getpid())
 	}
+	if got := UID(pid); got != os.Getuid() {
+		t.Errorf("UID = %d, want %d", got, os.Getuid())
+	}
 	if got := Parent(os.Getpid()); got != os.Getppid() {
 		t.Errorf("Parent(self) = %d, want %d", got, os.Getppid())
 	}

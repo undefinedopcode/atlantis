@@ -19,3 +19,6 @@ func Name(pid int) string { return name(pid) }
 
 // Parent is the process's parent's pid.
 func Parent(pid int) int { return parent(pid) }
+
+// UID is the user ID a process runs as, or -1 if it can't be read.
+func UID(pid int) int { return uid(pid) }

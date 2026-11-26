@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -307,6 +309,15 @@ func (s *Server) downloadBeginLocked(c *client, v *model.Session, b *model.Block
 	if !validName(name) {
 		return nil, bad("that file can't be named for a download")
 	}
+	// As Rex replies: the absolute path, its name, size and modification
+	// time, and a version for caching; a client whose copy has that
+	// version (if_none_match) gets not_modified and no ticket.
+	out := object{"path": p, "name": name, "size": fi.Size(),
+		"modified_at": fi.ModTime().UTC().Format(time.RFC3339Nano), "version": fileVersion(p, fi)}
+	if inm := str(a, "if_none_match"); inm != "" && inm == out["version"] {
+		out["not_modified"] = true
+		return out, nil
+	}
 	s.sweepLocked()
 	if len(s.tickets) >= maxTickets {
 		return nil, &apiError{"resource_exhausted", "too many pending data connections"}
@@ -314,7 +325,15 @@ func (s *Server) downloadBeginLocked(c *client, v *model.Session, b *model.Block
 	tok := secret()
 	s.tickets[tok] = &ticket{session: v.ID, block: b.ID, principal: c.principal, expires: time.Now().Add(ticketLife),
 		kind: "download", download: p}
-	return object{"name": name, "size": fi.Size(), "ticket": tok, "expires_in_ms": ticketLife.Milliseconds()}, nil
+	out["ticket"], out["expires_in_ms"] = tok, ticketLife.Milliseconds()
+	return out, nil
+}
+
+// fileVersion changes whenever a file's contents may have: it covers the
+// path, size and modification time.
+func fileVersion(path string, fi os.FileInfo) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", path, fi.Size(), fi.ModTime().UnixNano())))
+	return hex.EncodeToString(sum[:12])
 }
 
 // blockDir is where a block's relative paths start: its foreground

@@ -749,6 +749,20 @@ func TestByteStreams(t *testing.T) {
 	if code != websocket.StatusNormalClosure || len(msgs) != 3 || !bytes.Equal(bytes.Join(msgs, nil), data) {
 		t.Fatalf("download closed %d with %d messages", code, len(msgs))
 	}
+	// The fields Rex's reply has; and a client with the current copy gets
+	// not_modified, without a ticket, until the file changes.
+	if down["path"] != src || down["size"] != float64(len(data)) || down["modified_at"] == nil || down["version"] == nil {
+		t.Fatalf("download_begin reply: %v", down)
+	}
+	same, _ := method("download_begin", map[string]any{"path": src, "ref": "download:2", "if_none_match": down["version"]})
+	if same["not_modified"] != true || same["ticket"] != nil || same["path"] != src || same["modified_at"] == nil {
+		t.Fatalf("unchanged file: %v", same)
+	}
+	os.WriteFile(src, append(data, 1), 0o600)
+	changed, _ := method("download_begin", map[string]any{"path": src, "ref": "download:3", "if_none_match": down["version"]})
+	if changed["not_modified"] != nil || changed["ticket"] == nil || changed["version"] == down["version"] {
+		t.Fatalf("changed file: %v", changed)
+	}
 	if _, e := method("download_begin", map[string]any{"path": filepath.Join(tmp, "nope")}); e["code"] != "not_found" {
 		t.Fatalf("missing file: %v", e)
 	}
@@ -1924,6 +1938,28 @@ func TestRexRequiredReplyFields(t *testing.T) {
 	cr := c.must("block_creator.list", map[string]any{})["creators"].([]any)[0].(map[string]any)
 	need("block_creator.list", cr, "name", "title", "description", "flavors", "api")
 	need("block_creator.list flavor", cr["flavors"].([]any)[0].(map[string]any), "name", "flavor", "title", "description")
+
+	// A terminal's process, as Rex describes one: no arguments past argv0,
+	// last_exit null while it runs; and its size with each client's wish.
+	tm := func(m string, args map[string]any) map[string]any {
+		return c.must("block.method", map[string]any{"session_id": sid, "block_id": first, "method": m, "args": args})
+	}
+	pr := tm("process", map[string]any{})
+	if v, ok := pr["last_exit"]; !ok || v != nil {
+		t.Errorf("process last_exit: %v", pr)
+	}
+	for _, k := range []string{"foreground", "child"} {
+		p, _ := pr[k].(map[string]any)
+		if p == nil || p["user_id"] != float64(os.Getuid()) || p["name"] == nil || p["argv"] != nil {
+			t.Errorf("process %s: %v", k, pr[k])
+		}
+	}
+	tm("resize", map[string]any{"columns": 90, "rows": 30})
+	sz := tm("size", map[string]any{})
+	if d, _ := sz["desired"].([]any); len(d) != 1 || d[0].(map[string]any)["columns"] != 90.0 ||
+		d[0].(map[string]any)["updated_at"] == nil {
+		t.Errorf("size desired: %v", sz)
+	}
 
 	// new_block makes a detached block, leaving the view alone, and
 	// move_block places it, naming the split it made.

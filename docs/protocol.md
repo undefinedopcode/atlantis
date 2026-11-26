@@ -284,8 +284,11 @@ typed, and every stream closes 1011. These are atlantis's answers to the
 spec's open question Q8: size must equal the bytes sent, and an early
 close fails the batch.
 
-**Download.** `com.superlogical.terminal.download_begin {path, ref}` →
-`{name, size, ticket, expires_in_ms}`. `~` is the home directory; a
+**Download.** `com.superlogical.terminal.download_begin {path, ref,
+if_none_match?}` → `{path, name, size, modified_at, version, ticket,
+expires_in_ms}`, `path` absolute. If `if_none_match` is the file's
+`version` still, the reply has `not_modified: true` and no ticket (a
+client's cached copy is current). `~` is the home directory; a
 relative path starts at the terminal's foreground program's directory
 (else its reported pwd, else home). The path must be a regular file
 (`not_found` / `bad_request` otherwise). The server sends binary messages

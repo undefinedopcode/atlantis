@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,6 +54,7 @@ type Terminal struct {
 	cellW      int
 	cellH      int
 	owner      string
+	desired    []desiredSize // each client's last requested size, newest first
 	title      string
 	pwd        string
 	theme      *Theme
@@ -287,7 +289,35 @@ func (t *Terminal) sizeLocked() map[string]any {
 	if t.owner != "" {
 		owner = t.owner
 	}
-	return map[string]any{"columns": t.cols, "rows": t.rows, "cell_width_px": t.cellW, "cell_height_px": t.cellH, "owner": owner}
+	desired := []any{}
+	for _, d := range t.desired {
+		var id any
+		if d.client != "" {
+			id = d.client
+		}
+		desired = append(desired, map[string]any{"client_id": id, "columns": d.cols, "rows": d.rows,
+			"updated_at": d.at.UTC().Format(time.RFC3339Nano)})
+	}
+	return map[string]any{"columns": t.cols, "rows": t.rows, "cell_width_px": t.cellW, "cell_height_px": t.cellH,
+		"owner": owner, "desired": desired}
+}
+
+// desiredSize: the size a client last asked a terminal for.
+type desiredSize struct {
+	client     string
+	cols, rows int
+	at         time.Time
+}
+
+// maxDesired bounds the list: clients that have come and gone drop off it.
+const maxDesired = 16
+
+func (t *Terminal) noteDesiredLocked(client string, cols, rows int) {
+	t.desired = slices.DeleteFunc(t.desired, func(d desiredSize) bool { return d.client == client })
+	t.desired = slices.Insert(t.desired, 0, desiredSize{client, cols, rows, time.Now()})
+	if len(t.desired) > maxDesired {
+		t.desired = t.desired[:maxDesired]
+	}
 }
 
 // Owner is the client that last sized the terminal.
@@ -328,6 +358,7 @@ func (t *Terminal) Resize(clientID string, cols, rows, cellW, cellH int) (bool, 
 		t.mu.Unlock()
 		return false, ErrClosed
 	}
+	t.noteDesiredLocked(clientID, cols, rows)
 	if cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH && clientID == t.owner {
 		t.mu.Unlock()
 		return false, nil
