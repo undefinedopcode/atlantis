@@ -7794,6 +7794,54 @@
      ]
     },
     {
+     "name": "clipboard_read",
+     "invoke": {
+      "method": "com.superlogical.terminal.clipboard_read"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "offset": {
+        "type": "integer"
+       },
+       "max_bytes": {
+        "type": "integer"
+       }
+      },
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "data": {
+        "type": "string"
+       },
+       "total": {
+        "type": "integer"
+       },
+       "eof": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "id",
+       "data",
+       "total",
+       "eof"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Read a clipboard write a program made (OSC 52, text/plain), the latest unless id: in chunks of whole characters within max_bytes (48 KiB) once escaped. The last four writes are kept, for a minute each."
+    },
+    {
      "name": "download_begin",
      "invoke": {
       "method": "com.superlogical.terminal.download_begin"

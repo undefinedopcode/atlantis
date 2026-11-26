@@ -1460,3 +1460,100 @@ func TestTargets(t *testing.T) {
 		t.Fatalf("a position beat a label: %v", got)
 	}
 }
+
+// OSC 52 clipboard writes: kept, announced, read in chunks (tuxosaurus's
+// cases).
+func TestClipboard(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	program := `import base64, os, tty
+tty.setraw(0)
+os.write(1, b"CLIPBOARD_READY\r\n")
+while True:
+    command = os.read(0, 1)
+    text = {b"s": b"clip text", b"l": b"x" * 100000, b"u": "A🙂B\n".encode(), b"e": b""}[command]
+    os.write(1, b"\x1b]52;c;" + base64.b64encode(text) + b"\x07CLIPBOARD_COMMAND:" + command + b"\r\n")
+`
+	_, url := start(t)
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"python3", "-u", "-c", program}}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	args := func(a map[string]any) map[string]any {
+		return map[string]any{"session_id": sid, "block_id": block, "args": a}
+	}
+	screen := func() string {
+		return r.must("com.superlogical.terminal.format", args(map[string]any{"trim": true}))["content"].(string)
+	}
+	for i := 0; i < 200 && !strings.Contains(screen(), "CLIPBOARD_READY"); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, e := r.call("com.superlogical.terminal.clipboard_read", args(map[string]any{})); e["code"] != "not_found" {
+		t.Fatalf("an empty clipboard: %v", e)
+	}
+	for index, c := range []struct{ command, text string }{{"s", "clip text"}, {"l", strings.Repeat("x", 100000)},
+		{"u", "A🙂B\n"}, {"s", "clip text"}, {"s", "clip text"}} {
+		r.must("com.superlogical.terminal.write", args(map[string]any{"data": c.command}))
+		var ev map[string]any
+		for ev == nil || ev["name"] != "clipboard_written" || ev["block_id"] != block {
+			ev = r.event("block_event")
+		}
+		written := ev["payload"].(map[string]any)
+		want := map[string]any{"id": float64(index + 1), "bytes": float64(len(c.text))}
+		if c.command != "l" {
+			want["text"] = c.text
+		}
+		if fmt.Sprint(written) != fmt.Sprint(want) {
+			t.Fatalf("clipboard_written %s: %v, want %v", c.command, written, want)
+		}
+		var got string
+		for {
+			out := r.must("com.superlogical.terminal.clipboard_read", args(map[string]any{"offset": len(got), "max_bytes": 8192}))
+			chunk := out["data"].(string)
+			got += chunk
+			if out["id"] != want["id"] || out["total"] != float64(len(c.text)) {
+				t.Fatalf("chunk: %v", out)
+			}
+			if out["eof"] == true {
+				break
+			}
+			if chunk == "" {
+				t.Fatal("a chunk made no progress")
+			}
+		}
+		if got != c.text {
+			t.Fatal("the chunks changed the text")
+		}
+		if c.command == "u" {
+			out := r.must("com.superlogical.terminal.clipboard_read", args(map[string]any{"offset": 1, "max_bytes": 1}))
+			if out["data"] != "🙂" || out["eof"] != false {
+				t.Fatalf("a character across the budget: %v", out)
+			}
+		}
+		for _, bad := range []struct {
+			a    map[string]any
+			code string
+		}{{map[string]any{"id": 99999}, "not_found"}, {map[string]any{"offset": -1}, "bad_request"},
+			{map[string]any{"max_bytes": -1}, "bad_request"}, {map[string]any{"offset": 1.5}, "bad_request"}} {
+			if _, e := r.call("com.superlogical.terminal.clipboard_read", args(bad.a)); e["code"] != bad.code {
+				t.Fatalf("%v: %v", bad.a, e)
+			}
+		}
+	}
+	// Four kept: the first has gone.
+	if _, e := r.call("com.superlogical.terminal.clipboard_read", args(map[string]any{"id": 1})); e["code"] != "not_found" {
+		t.Fatalf("the fifth write didn't push out the first: %v", e)
+	}
+	// An empty write stores nothing.
+	r.must("com.superlogical.terminal.write", args(map[string]any{"data": "e"}))
+	for i := 0; i < 200 && !strings.Contains(screen(), "CLIPBOARD_COMMAND:e"); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if out := r.must("com.superlogical.terminal.clipboard_read", args(map[string]any{})); out["id"] != float64(5) || out["data"] != "clip text" {
+		t.Fatalf("after an empty write: %v", out)
+	}
+}

@@ -67,7 +67,7 @@ Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `block.method`, `client.key`, `data.connect`, and
 `com.superlogical.terminal.*`: `resize`, `size`, `write`, `title`, `pwd`,
 `process`, `format`, `set_theme`, `clear`, `reset`, `program_status`,
-`program_resume` (atlantis's), `list_dir`.
+`program_resume` (atlantis's), `list_dir`, `clipboard_read`.
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
@@ -95,7 +95,8 @@ read, and the client closes it.
 Terminal events (`block_event`, creator `com.superlogical.terminal`):
 `title_changed`, `pwd_changed`, `bell`, `desktop_notification`,
 `size_changed`, `child_exited`, `progress_report`, `program_status_changed`,
-`program_status_removed`, `program_resume_changed`, `program_resume_removed`.
+`program_status_removed`, `program_resume_changed`, `program_resume_removed`,
+`clipboard_written`.
 
 ## Program status (OSC 7501)
 
@@ -123,6 +124,26 @@ just replaced the reporter (a shell that exec'd its last command).
 `program_status` answers `{records:[…]}`, root first. Events:
 `program_status_changed {id, record, reason}` and
 `program_status_removed {ids, reason}`.
+
+## Clipboard writes (OSC 52)
+
+What a program copies (OSC 52, decoded by libghostty), for clients to put
+on their own clipboards, as tuxosaurus has it:
+
+- `text/plain` only; an empty write stores nothing (and the program is
+  told the write is unsupported for other types).
+- Each write gets an id (1, 2, … per terminal) and a block event
+  `clipboard_written {id, bytes?, text?}`, with the text when it is small
+  (48 KiB, escaped).
+- The last four are kept, each for a minute, 16 MiB in all, in memory
+  only (never in sessions.json).
+- `clipboard_read {id?, offset?, max_bytes?}` answers `{id, data, total,
+  eof}`: the write (the latest without `id`) from `offset`, whole
+  characters that fit `max_bytes` (48 KiB by default, at most 960 KiB)
+  once escaped as JSON, always at least one. None kept, or that id gone:
+  `not_found`; a negative or fractional number: `bad_request`.
+
+Programs reading the clipboard (OSC 52 `?`) get no answer.
 
 ## Program resume (OSC 7577)
 

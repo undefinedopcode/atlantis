@@ -266,6 +266,27 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		return object{}, t.SetTheme(args)
 	case "program_status":
 		return t.ProgramStatus(), nil
+	case "clipboard_read":
+		for _, k := range []string{"id", "offset", "max_bytes"} {
+			if v, ok := args[k]; ok {
+				if f, isNum := v.(float64); !isNum || f != float64(int64(f)) {
+					return nil, bad(k + " must be an integer")
+				}
+			}
+		}
+		id, _ := args["id"].(float64)
+		if id < 0 {
+			return nil, bad("id must not be negative")
+		}
+		out, err := t.ClipboardRead(uint64(id), intArg(args, "offset"), intArg(args, "max_bytes"))
+		var ce *term.ClipboardError
+		if errors.As(err, &ce) {
+			if ce.NotFound {
+				return nil, missing(ce.Msg)
+			}
+			return nil, bad(ce.Msg)
+		}
+		return out, err
 	case "list_dir":
 		return listDir(t, args)
 	case "program_resume":

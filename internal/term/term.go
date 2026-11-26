@@ -69,6 +69,8 @@ type Terminal struct {
 	resume      map[int]*ResumeRecord
 	resumeTime  map[int]int64 // the latest report taken, per pid
 	resumeOrder uint64
+	clip        []clipWrite // clipboard writes kept (clipboard.go)
+	clipID      uint64
 	prompted    bool      // a shell prompt (OSC 133 A) has been seen
 	lastOutput  time.Time // when the program last wrote
 	outputDone  chan struct{}
@@ -154,6 +156,7 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 			t.pending = append(t.pending, Event{"pwd_changed", map[string]any{"pwd": t.pwd}})
 		}),
 		ghostty.WithProgramStatus(t.onProgramStatus),
+		ghostty.WithClipboardWrite(t.onClipboardWrite),
 		ghostty.WithSemanticPrompt(t.onSemanticPrompt),
 		ghostty.WithProgressReport(t.onProgress),
 		ghostty.WithReset(t.onReset),
