@@ -25,6 +25,9 @@
      },
      "keep_last": {
       "type": "boolean"
+     },
+     "undoable": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -1612,6 +1615,35 @@
    "description": "Replace the calling client's Lua scripts (sandboxed): rex.bind(key, function) handlers that run when this client sends that key with client.key, consuming it when they return true; they show in its client.keymap as client.key.forward. Returns the single keys with handlers, and diagnostics. An empty list or null removes them."
   },
   {
+   "name": "client.undo_close",
+   "invoke": {
+    "method": "client.undo_close"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "description": "Reopen the calling client's most recent undoable close: a pane, a window or a session."
+  },
+  {
    "name": "data.connect",
    "invoke": {
     "method": "data.connect"
@@ -1665,6 +1697,61 @@
     "additionalProperties": false
    },
    "description": "Issue a single-use ticket for a block data stream."
+  },
+  {
+   "name": "focus_history.reverse",
+   "invoke": {
+    "method": "focus_history.reverse"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "not_session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": "string"
+     },
+     "not_window_id": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "reversed": {
+      "type": "boolean"
+     },
+     "cursor": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": "string"
+     },
+     "block_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "reversed"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Move focus back to where it was before, from the caller's focus history."
   },
   {
    "name": "help.all",
@@ -5121,6 +5208,9 @@
        "string",
        "null"
       ]
+     },
+     "undoable": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -5367,6 +5457,9 @@
     "properties": {
      "session_id": {
       "type": "string"
+     },
+     "undoable": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -5441,6 +5534,60 @@
     "additionalProperties": false
    },
    "description": "Remove a block from its layout while keeping it alive."
+  },
+  {
+   "name": "session.disown_block",
+   "invoke": {
+    "method": "session.disown_block"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "block_ids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "blocks": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "block_id": {
+         "type": "string"
+        },
+        "owner": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "block_id"
+       ]
+      }
+     }
+    },
+    "required": [
+     "blocks"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Give up the caller's claim on blocks (every block in the session if none are named)."
   },
   {
    "name": "session.float_block",
@@ -6969,6 +7116,63 @@
     "additionalProperties": false
    },
    "description": "Exchange two blocks' layout positions."
+  },
+  {
+   "name": "session.transfer_window",
+   "invoke": {
+    "method": "session.transfer_window"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "window_id": {
+      "type": "string"
+     },
+     "to_session_id": {
+      "type": "string"
+     },
+     "before_window_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "focus": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "session_id",
+     "window_id",
+     "to_session_id"
+    ],
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "to_revision": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "revision",
+     "to_revision"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Move a window, its programs still running, into another session."
   },
   {
    "name": "session.view",

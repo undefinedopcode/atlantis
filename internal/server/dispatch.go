@@ -65,6 +65,10 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		return object{}, nil
 	case "client.list":
 		return object{"clients": s.clientListLocked()}, nil
+	case "client.undo_close":
+		return s.undoCloseLocked(c, a)
+	case "focus_history.reverse":
+		return s.reverseFocusLocked(c, a)
 	case "client.inspect":
 		return s.inspectClientLocked(a)
 	case "target.resolve", "target.complete":
@@ -103,19 +107,28 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		return object{"client_id": c.id, "view": v.View(s.hostID)}, nil
 	}
 	if !c.attached[v.ID] {
+		if method == "session.disown_block" {
+			return nil, bad("session.disown_block needs the session attached with session.attach or session.bootstrap")
+		}
 		return nil, &apiError{"conflict", "not attached to session " + v.ID}
 	}
 	switch method {
 	case "session.detach":
 		delete(c.attached, v.ID)
+		// Its closes there that it could have undone are freed.
+		s.freeHoldsLocked(func(h *held) bool { return h.client == c.id && h.v == v && h.kind != heldSession })
 		return object{}, nil
 	case "session.view":
 		return v.View(s.hostID), nil
 	case "session.help":
 		return help(), nil
 	case "session.destroy":
-		s.destroyLocked(v)
+		s.destroySessionLocked(c, v, boolArg(a, "undoable", false))
 		return object{}, nil
+	case "session.disown_block":
+		return s.disownLocked(c, v, a)
+	case "session.transfer_window":
+		return s.transferWindowLocked(c, v, a)
 	case "session.set_label":
 		label := strings.TrimSpace(str(a, "label"))
 		if label == "" {
@@ -161,16 +174,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		r["window_id"], r["block_ids"] = w.ID, ids
 		return r, nil
 	case "session.close_window":
-		ids, err := v.CloseWindow(str(a, "window_id"))
-		if err != nil {
-			return nil, err
-		}
-		s.closeBlocksLocked(v, ids)
-		if len(v.Blocks) == 0 {
-			s.destroyLocked(v)
-			return object{"revision": v.Revision + 1}, nil
-		}
-		return s.changedLocked(v), nil
+		return s.closeWindowLocked(c, v, str(a, "window_id"), boolArg(a, "undoable", false))
 	case "session.new_block":
 		// A detached block, in no window until session.move_block places it;
 		// the view, and so its revision, doesn't change.
@@ -360,6 +364,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 					s.ownerChangedLocked(v, b, c.id)
 				}
 			}
+			s.claimLocked(id, c.id)
 			out = append(out, object{"block_id": id, "owner": owner})
 		}
 		return object{"blocks": out}, nil
@@ -382,10 +387,7 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "session.describe_block":
 		return object{"block": s.describeLocked(v, b)}, nil
 	case "block.close":
-		s.closeBlocksLocked(v, []string{b.ID})
-		v.RemoveBlock(b.ID)
-		s.afterRemovalLocked(v)
-		return object{"block_id": b.ID, "revision": v.Revision}, nil
+		return s.closeBlockLocked(c, v, b, boolArg(a, "undoable", false)), nil
 	case "client.key":
 		t := termOf(b)
 		if t == nil {
@@ -555,16 +557,25 @@ func (s *Server) discardAll(v *model.Session) {
 }
 
 func (s *Server) destroyLocked(v *model.Session) {
+	if slices.Index(s.sessions, v) < 0 {
+		return
+	}
+	s.unlistLocked(v)
+	for _, b := range v.Blocks {
+		closeImpl(b)
+	}
+	// What was held in it goes with it.
+	s.freeHoldsLocked(func(h *held) bool { return h.v == v })
+}
+
+// unlistLocked takes a session out of the list, as destroyed to every
+// client: they are detached, and session_destroyed goes out.
+func (s *Server) unlistLocked(v *model.Session) {
 	i := slices.Index(s.sessions, v)
 	if i < 0 {
 		return
 	}
 	s.sessions = slices.Delete(s.sessions, i, i+1)
-	ids := make([]string, 0, len(v.Blocks))
-	for id, b := range v.Blocks {
-		closeImpl(b)
-		ids = append(ids, id)
-	}
 	s.emitLocked("session_destroyed", object{"session_id": v.ID})
 	// Attached clients that aren't listening still hear it.
 	for _, c := range s.clients {

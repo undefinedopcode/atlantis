@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,7 +34,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 18
+	apiRevision    = 20
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20
@@ -72,30 +73,34 @@ type Options struct {
 
 // Server is a Rex server.
 type Server struct {
-	mu         sync.Mutex
-	opts       Options
-	hostID     string
-	instanceID string
-	started    time.Time
-	sessions   []*model.Session
-	clients    map[string]*client // by reconnect token
-	tickets    map[string]*ticket
-	calls      map[string]*pendingCall // waiting for client.reply
-	cfg        *config.Config
-	cfgGen     uint64
-	cfgErr     error  // the last load's failure, if it failed
-	cfgHash    string // the file's hash at the last load, even a failed one
-	hostsHash  string
-	shells     map[string]string // each terminal block's shell, for restoring
-	lastSaved  []byte
-	stopSaving chan struct{}
-	streams    map[string]*dataStream  // by resume token
-	batches    map[string]*uploadBatch // uploads in progress, by batch or ref
-	closed     bool
-	discard    bool // server.stop discard: no sessions kept for the next start
-	pump       *pump
-	lastFocus  map[string]string // session → focused block, for focus in/out
-	tailnet    Tailnet
+	mu           sync.Mutex
+	opts         Options
+	hostID       string
+	instanceID   string
+	started      time.Time
+	sessions     []*model.Session
+	clients      map[string]*client // by reconnect token
+	tickets      map[string]*ticket
+	calls        map[string]*pendingCall // waiting for client.reply
+	cfg          *config.Config
+	cfgGen       uint64
+	cfgErr       error  // the last load's failure, if it failed
+	cfgHash      string // the file's hash at the last load, even a failed one
+	hostsHash    string
+	shells       map[string]string // each terminal block's shell, for restoring
+	lastSaved    []byte
+	stopSaving   chan struct{}
+	streams      map[string]*dataStream  // by resume token
+	batches      map[string]*uploadBatch // uploads in progress, by batch or ref
+	closed       bool
+	discard      bool // server.stop discard: no sessions kept for the next start
+	pump         *pump
+	lastFocus    map[string]string       // session → focused block, for focus in/out
+	undo         map[string][]*held      // each client's undoable closes, oldest first
+	history      map[string][]focusEntry // focus history, by historyKey, newest first
+	historyStamp uint64
+	lines        map[string][]string // each block's line of claimants (session.disown_block)
+	tailnet      Tailnet
 }
 
 // New makes a server.
@@ -112,6 +117,7 @@ func New(o Options) *Server {
 	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
+		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]string{},
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}}
 }
@@ -158,6 +164,27 @@ func (s *Server) Close() {
 	for _, v := range s.sessions {
 		for _, b := range v.Blocks {
 			closeImpl(b)
+		}
+	}
+	// And what was held for an undo.
+	for _, list := range s.undo {
+		for _, h := range list {
+			h.done = true
+			if h.timer != nil {
+				h.timer.Stop()
+			}
+			switch h.kind {
+			case heldBlock:
+				closeImpl(h.block)
+			case heldWindow:
+				for _, b := range h.blocks {
+					closeImpl(b)
+				}
+			case heldSession:
+				for _, b := range h.v.Blocks {
+					closeImpl(b)
+				}
+			}
 		}
 	}
 	s.pump.close()
@@ -429,6 +456,12 @@ func (s *Server) serve(c *client, conn *websocket.Conn, id, method string, args 
 	seq := c.seq
 	c.lastActive = time.Now()
 	result, err := s.dispatch(c, method, args)
+	// Focus history: where the session's focus is after the call.
+	if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close") {
+		if v := s.session(str(args, "session_id")); v != nil && c.attached[v.ID] {
+			s.recordFocusLocked(c, v)
+		}
+	}
 	s.respondLocked(c, conn, id, method, seq, result, err)
 }
 
@@ -464,6 +497,8 @@ func (s *Server) expireClientsLocked() {
 		if c.conn == nil && time.Since(c.lostAt) > resumeWindow {
 			delete(s.clients, token)
 			c.dropScript()
+			// Gone for good: nothing of its can be undone now.
+			s.freeHoldsLocked(func(h *held) bool { return h.client == c.id })
 			if c.info["kind"] != "cli" {
 				s.clientEventLocked("client_left", object{"client_id": c.id})
 			}

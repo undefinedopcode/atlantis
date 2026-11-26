@@ -267,6 +267,22 @@ func (t *Terminal) Close() {
 	t.mu.Unlock()
 }
 
+// EndStreams ends every stream on the terminal as if it had closed (close
+// code 4000: the block is gone), leaving its program running. A block held
+// for an undo, or moved to another session, is gone from where its
+// streams were opened.
+func (t *Terminal) EndStreams() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	for s := range t.streams {
+		s.end(true)
+	}
+	t.streams = map[*Stream]bool{}
+}
+
 // Exited reports the exit code, if the program has exited.
 func (t *Terminal) Exited() (int, bool) {
 	t.mu.Lock()

@@ -155,8 +155,12 @@ func closeImpl(b *model.Block) {
 func (s *Server) blockExited(blockID string, code int, keep bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	v := s.sessionOf(blockID)
-	if v == nil || s.closed {
+	if v == nil {
+		s.heldExitedLocked(blockID) // held for an undo, if anywhere
 		return
 	}
 	s.sessionEventLocked(v.ID, "block_event", object{"block_id": blockID, "creator_name": terminalCreator,
@@ -172,7 +176,7 @@ func (s *Server) blockExited(blockID string, code int, keep bool) {
 // afterRemovalLocked ends a session with no blocks left, or announces its
 // change.
 func (s *Server) afterRemovalLocked(v *model.Session) {
-	if len(v.Blocks) == 0 {
+	if len(v.Blocks) == 0 && !s.holdsInLocked(v) {
 		s.destroyLocked(v)
 		return
 	}
@@ -232,6 +236,7 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		if prev != c.id {
 			s.ownerChangedLocked(v, b, c.id)
 		}
+		s.claimLocked(b.ID, c.id)
 		return t.Size(), nil
 	case "size":
 		return t.Size(), nil
@@ -311,7 +316,11 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 
 func (s *Server) ownerChangedLocked(v *model.Session, b *model.Block, owner string) {
 	b.Owner = owner
-	s.sessionEventLocked(v.ID, "block_owner_changed", object{"block_id": b.ID, "owner": owner})
+	ev := object{"block_id": b.ID}
+	if owner != "" {
+		ev["owner"] = owner
+	}
+	s.sessionEventLocked(v.ID, "block_owner_changed", ev)
 }
 
 func intArg(o object, k string) int {

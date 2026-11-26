@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–18. It answers
-  `min(client api_revision, 18)`; a client naming none gets 18. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–20. It answers
+  `min(client api_revision, 20)`; a client naming none gets 20. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -64,7 +64,36 @@ Layout: `new_window`, `close_window`, `focus_window`, `set_window_label`,
 `move_window`, `new_split`, `new_block` (a detached block, for `move_block` to place), `new_layer`, `float_block`,
 `detach_block`, `close_layer`, `raise_layer`, `lower_layer`, `resize_layer`,
 `set_layer_state`, `resize_pane`, `swap_blocks`, `move_block`, `zoom_block`,
-`focus_block`, `set_block_label`, `own_block`.
+`focus_block`, `set_block_label`, `own_block`, `disown_block` (the block
+passes to the most recent connected client in its line, the clients that
+claimed it with `own_block` or a resize, or to no one), `transfer_window`
+(a window, its programs running, into another session: `window_closed` and
+`block_closed` in the one it left, `block_created` and `window_created` in
+the other; streams through the old session end, 4000).
+
+**Undoing closes** (revision 20). `block.close`, `session.close_window` and
+`session.destroy` take `undoable`. From a client attached to the session,
+the close is held for a minute: the pane or window leaves the view and its
+streams end (4000), but its programs run on, and `block_closed` comes only
+when it is freed: when the minute runs out, the client detaches from the
+session or is gone for good, the session closes, or the client has more
+than 32 closes held. A destroyed session is hidden the same way: it is
+destroyed to every client, and comes back, unattached and unowned, at its
+place in the list. `client.undo_close` puts back the caller's newest held
+close, as it was (the same IDs; a pane whose place has gone, in a new
+window), focused, and owned by the caller; with nothing left, `not_found`.
+A session whose only blocks are held stays, emptied, until they are undone
+or freed.
+
+**Focus history** (revision 19). After each session method a client calls,
+and `block.close`, the session's focused block becomes the newest in its
+history (64 blocks, each once, lost on restart). `focus_history.reverse`
+goes back to the newest earlier block the request allows (`session_id`,
+`window_id`, `not_session_id`, `not_window_id`), skipping closed ones, and
+answers `{reversed, cursor, session_id, window_id, block_id}`; `cursor`
+continues a walk. Rex keeps a history per principal and none for an
+anonymous one; atlantis gives an anonymous client (one on a plain TCP
+listener) a history of its own.
 
 Navigation, done on the server: `focus_direction` (left/right/up/down by
 geometry: the nearest block past that edge that overlaps the focused one
@@ -84,7 +113,8 @@ Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
 `client.perform`, `client.reply`, `hosts.*`, `server.config_reload` (see
 config.md),
-`client.set_label`, `client.set_script`, `client.list`, `client.inspect`, `block_creator.list`,
+`client.set_label`, `client.set_script`, `client.list`, `client.inspect`, `client.undo_close`,
+`focus_history.reverse`, `block_creator.list`,
 `help.all`, `session.help` (the same catalogue, for an attached session).
 
 Error codes: `bad_request`, `not_found`, `session_not_found`, `conflict` (not
