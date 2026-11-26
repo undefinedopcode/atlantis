@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/proc"
 	"github.com/undefinedopcode/atlantis/internal/term"
 )
 
@@ -321,7 +322,7 @@ func (s *Server) downloadBeginLocked(c *client, v *model.Session, b *model.Block
 func blockDir(t *term.Terminal) string {
 	if t != nil {
 		if fg := t.Foreground(); fg > 0 {
-			if d, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", fg)); err == nil {
+			if d := proc.Cwd(fg); d != "" {
 				return d
 			}
 		}

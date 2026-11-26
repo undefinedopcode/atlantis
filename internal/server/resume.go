@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/undefinedopcode/atlantis/internal/proc"
 	"github.com/undefinedopcode/atlantis/internal/term"
 )
 
@@ -46,7 +46,7 @@ func resumeOf(t *term.Terminal) map[string]any {
 	out := map[string]any{"argv": argv, "first": r.First}
 	if r.Cwd != "" {
 		out["cwd"], out["cwd_given"] = r.Cwd, true
-	} else if d, err := os.Readlink("/proc/" + strconv.Itoa(r.Pid) + "/cwd"); err == nil {
+	} else if d := proc.Cwd(r.Pid); d != "" {
 		out["cwd"] = d
 	}
 	return out

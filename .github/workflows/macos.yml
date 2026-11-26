@@ -1,6 +1,7 @@
 # Builds atlantis for macOS, Apple silicon and Intel, each on its own runner:
 # libghostty-vt from the pinned Ghostty (scripts/build.sh, with Zig 0.16.0,
-# cached once built), then go vet and the binary, uploaded as an artifact.
+# cached once built), then go vet, the tests, and the binary, uploaded as an
+# artifact.
 name: macOS
 
 on:
@@ -57,6 +58,11 @@ jobs:
         run: |
           eval "$(scripts/build.sh env)"
           go vet ./...
+
+      - name: Test
+        run: |
+          eval "$(scripts/build.sh env)"
+          go test -race ./...
 
       - name: Check the binary
         run: |

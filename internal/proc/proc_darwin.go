@@ -1,0 +1,114 @@
+package proc
+
+/*
+#include <libproc.h>
+#include <string.h>
+#include <sys/param.h>
+#include <sys/proc_info.h>
+
+// The working directory's path, into buf (MAXPATHLEN); 0 if unknown.
+static int pid_cwd(int pid, char *buf) {
+	struct proc_vnodepathinfo info;
+	int n = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, sizeof info);
+	if (n != (int)sizeof info) return 0;
+	strlcpy(buf, info.pvi_cdir.vip_path, MAXPATHLEN);
+	return 1;
+}
+*/
+import "C"
+
+import (
+	"bytes"
+	"encoding/binary"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+func cwd(pid int) string {
+	buf := make([]byte, C.MAXPATHLEN)
+	if C.pid_cwd(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0]))) == 0 {
+		return ""
+	}
+	return cstring(buf)
+}
+
+func exe(pid int) string {
+	buf := make([]byte, C.PROC_PIDPATHINFO_MAXSIZE)
+	if C.proc_pidpath(C.int(pid), unsafe.Pointer(&buf[0]), C.uint32_t(len(buf))) <= 0 {
+		return ""
+	}
+	return cstring(buf)
+}
+
+// argv: kern.procargs2 is argc (int32), the executable's path, NULs to
+// align, then the arguments (and the environment), each NUL-ended.
+func argv(pid int) []string {
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil || len(raw) < 4 {
+		return nil
+	}
+	argc := int(binary.LittleEndian.Uint32(raw))
+	rest := raw[4:]
+	i := bytes.IndexByte(rest, 0)
+	if i < 0 {
+		return nil
+	}
+	rest = rest[i:]
+	for len(rest) > 0 && rest[0] == 0 {
+		rest = rest[1:]
+	}
+	out := make([]string, 0, argc)
+	for len(out) < argc && len(rest) > 0 {
+		j := bytes.IndexByte(rest, 0)
+		if j < 0 {
+			out = append(out, string(rest))
+			break
+		}
+		out = append(out, string(rest[:j]))
+		rest = rest[j+1:]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func kinfo(pid int) *unix.KinfoProc {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(k.Proc.P_pid) != pid {
+		return nil
+	}
+	return k
+}
+
+func name(pid int) string {
+	k := kinfo(pid)
+	if k == nil {
+		return ""
+	}
+	comm := k.Proc.P_comm[:]
+	b := make([]byte, 0, len(comm))
+	for _, c := range comm {
+		if c == 0 {
+			break
+		}
+		b = append(b, byte(c))
+	}
+	return string(b)
+}
+
+func parent(pid int) int {
+	k := kinfo(pid)
+	if k == nil {
+		return 0
+	}
+	return int(k.Eproc.Ppid)
+}
+
+func cstring(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
+}

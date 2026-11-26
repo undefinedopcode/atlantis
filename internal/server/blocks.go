@@ -6,11 +6,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/proc"
 	"github.com/undefinedopcode/atlantis/internal/term"
 )
 
@@ -103,7 +103,7 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 	}
 	s.shells[b.ID] = opts.Shell
 	b.Impl = t
-	t.ProcessName = procName
+	t.ProcessName = proc.Name
 	t.OnEvents = func(events []term.Event) {
 		s.pump.later(func() {
 			s.mu.Lock()
@@ -239,7 +239,7 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "title":
 		out := object{"title": t.Title()}
 		if p := t.Foreground(); p > 0 {
-			out["owner"] = object{"pid": p, "name": procName(p)}
+			out["owner"] = object{"pid": p, "name": proc.Name(p)}
 		}
 		return out, nil
 	case "pwd":
@@ -313,23 +313,22 @@ func intArg(o object, k string) int {
 	return int(f)
 }
 
-// processInfo describes the PTY's foreground process (Linux /proc; elsewhere
-// just pids).
+// processInfo describes the PTY's foreground process (internal/proc: Linux
+// and macOS; elsewhere just pids).
 func processInfo(t *term.Terminal) object {
 	describe := func(pid int) object {
 		o := object{"pid": pid}
-		if name := procName(pid); name != "" {
+		if name := proc.Name(pid); name != "" {
 			o["name"] = name
 		}
-		if cwd, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd"); err == nil {
+		if cwd := proc.Cwd(pid); cwd != "" {
 			o["cwd"] = cwd
 		}
-		if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); err == nil && len(raw) > 0 {
-			argv := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+		if argv := proc.Argv(pid); len(argv) > 0 {
 			o["argv0"] = argv[0]
 			o["argv"] = argv
 		}
-		if exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe"); err == nil {
+		if exe := proc.Exe(pid); exe != "" {
 			o["path"] = exe
 		}
 		return o
@@ -344,7 +343,7 @@ func processInfo(t *term.Terminal) object {
 		// The chain up to the block's own program.
 		root := t.Pid()
 		var ancestors []any
-		for p := parentPid(fg); p > 1 && len(ancestors) < 32; p = parentPid(p) {
+		for p := proc.Parent(fg); p > 1 && len(ancestors) < 32; p = proc.Parent(p) {
 			ancestors = append(ancestors, describe(p))
 			if p == root {
 				break
@@ -358,31 +357,4 @@ func processInfo(t *term.Terminal) object {
 		out["last_exit"] = object{"exit_code": code}
 	}
 	return out
-}
-
-func procName(pid int) string {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(raw))
-}
-
-func parentPid(pid int) int {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0
-	}
-	// pid (comm) state ppid …; comm may hold spaces and parens.
-	str := string(raw)
-	i := strings.LastIndexByte(str, ')')
-	if i < 0 {
-		return 0
-	}
-	f := strings.Fields(str[i+1:])
-	if len(f) < 2 {
-		return 0
-	}
-	p, _ := strconv.Atoi(f[1])
-	return p
 }
