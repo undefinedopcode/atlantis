@@ -304,6 +304,8 @@ func KnownKey(stroke string) bool {
 	switch key {
 	case "left", "right", "up", "down":
 		key = "arrow_" + key
+	case "pageup", "pagedown":
+		key = "page_" + key[4:]
 	}
 	_, err := ghostty.ParseKey(key)
 	return err == nil

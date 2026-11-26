@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -186,13 +187,17 @@ func keyMods(key object) string {
 // or name: "ctrl+n", "cmd+left".
 func logicalKey(key object) string {
 	name := str(key, "key")
-	if cp, _ := key["unshifted_codepoint"].(float64); cp > 0 {
+	printable := func(s string) bool {
+		r, n := utf8.DecodeRuneInString(s)
+		return n == len(s) && r > ' ' && r != 0x7f && r != utf8.RuneError
+	}
+	if cp, _ := key["unshifted_codepoint"].(float64); cp > ' ' && printable(string(rune(int(cp)))) {
 		name = string(rune(int(cp)))
-	} else if strings.HasPrefix(name, "key_") {
-		name = strings.TrimPrefix(name, "key_")
-	} else if strings.HasPrefix(name, "arrow_") {
-		name = strings.TrimPrefix(name, "arrow_")
-	} else if t := str(key, "text"); t != "" && t != "\r" {
+	} else if strings.HasPrefix(name, "key_") || strings.HasPrefix(name, "arrow_") || strings.HasPrefix(name, "digit_") {
+		_, name, _ = strings.Cut(name, "_")
+	} else if spelled, ok := keyNames[name]; ok {
+		name = spelled
+	} else if t := str(key, "text"); printable(t) {
 		name = t
 	}
 	spec := keyMods(key) + name
@@ -201,6 +206,11 @@ func logicalKey(key object) string {
 	}
 	return spec
 }
+
+// keyNames: libghostty's names that bindings spell otherwise.
+var keyNames = map[string]string{"escape": "esc", "page_up": "pageup", "page_down": "pagedown",
+	"backquote": "`", "minus": "-", "equal": "=", "bracket_left": "[", "bracket_right": "]",
+	"backslash": "\\", "semicolon": ";", "quote": "'", "comma": ",", "period": ".", "slash": "/"}
 
 // physicalKey: as a binding names the key by its W3C code, "ctrl+[KeyN]".
 func physicalKey(key object) string {

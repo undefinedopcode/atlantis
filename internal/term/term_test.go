@@ -286,7 +286,7 @@ func TestProgramStatusFeatureQuery(t *testing.T) {
 
 func TestKnownKey(t *testing.T) {
 	for _, k := range []string{"ctrl+n", "n", "cmd+left", "f5", "enter", "tab", "esc", "space", "home", "page_up",
-		"backspace", "ctrl+[KeyN]", "[ArrowLeft]", "alt+[Digit1]", "ctrl++", "ctrl+]", "shift+1"} {
+		"backspace", "pageup", "shift+pagedown", "ctrl+[KeyN]", "[ArrowLeft]", "alt+[Digit1]", "ctrl++", "ctrl+]", "shift+1"} {
 		if !KnownKey(k) {
 			t.Errorf("%s: unknown", k)
 		}

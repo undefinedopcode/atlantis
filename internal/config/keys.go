@@ -53,6 +53,10 @@ func CanonicalKey(spec string) (string, error) {
 		switch key {
 		case "escape":
 			key = "esc"
+		case "page_up", "pgup":
+			key = "pageup"
+		case "page_down", "pgdown":
+			key = "pagedown"
 		case "return":
 			key = "enter"
 		case " ":
