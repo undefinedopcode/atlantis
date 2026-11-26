@@ -1,0 +1,72 @@
+# Builds atlantis for macOS, Apple silicon and Intel, each on its own runner:
+# libghostty-vt from the pinned Ghostty (scripts/build.sh, with Zig 0.16.0,
+# cached once built), then go vet and the binary, uploaded as an artifact.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: amd64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # libghostty-vt depends only on the Ghostty revision and Zig version
+      # pinned in build.sh.
+      - name: Cache libghostty-vt
+        id: ghostty
+        uses: actions/cache@v4
+        with:
+          path: .build/ghostty-darwin-${{ matrix.arch }}
+          key: ghostty-darwin-${{ matrix.arch }}-${{ hashFiles('scripts/build.sh') }}
+
+      - name: Set up Zig
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Build
+        run: scripts/build.sh
+
+      - name: Vet
+        run: |
+          eval "$(scripts/build.sh env)"
+          go vet ./...
+
+      - name: Check the binary
+        run: |
+          file bin/atlantis
+          lipo -archs bin/atlantis
+          printf "rex.bind('ctrl+shift+x', 'client.tab.new')\n" > "$RUNNER_TEMP/init.lua"
+          bin/atlantis config check "$RUNNER_TEMP/init.lua"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlantis-darwin-${{ matrix.arch }}
+          path: bin/atlantis
+          if-no-files-found: error
