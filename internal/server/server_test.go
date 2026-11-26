@@ -1684,3 +1684,53 @@ func TestClientScripts(t *testing.T) {
 		t.Fatal("scripts missing")
 	}
 }
+
+// rex.block.call from an action: Rex's "new branch" example, typing a
+// command at the pane's prompt.
+func TestActionBlockCall(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "init.lua")
+	os.WriteFile(cfgPath, []byte(`
+rex.action{name = 'type_it', title = 'Type it', run = function(ctx, args)
+  local out, err = rex.block.call('com.superlogical.terminal', 'write', {data = 'echo TYPED_' .. args.what .. '\r'})
+  if out == nil then error(err) end
+  return 'ok'
+end}
+rex.action{name = 'bad_method', title = 'Bad', run = function()
+  local out, err = rex.block.call('com.superlogical.terminal', 'nonsense', {})
+  return err
+end}
+`), 0o600)
+	_, url := startWith(t, Options{ConfigPath: cfgPath, StateDir: dir})
+	r := connect(t, url, nil)
+	r.must("session.bootstrap", map[string]any{"event_scope": "all"})
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"sh"}}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	out := r.must("client.action", map[string]any{"action": "type_it", "session_id": sid, "block_id": block,
+		"args": map[string]any{"what": "BRANCH"}})
+	if out["result"] != "ok" {
+		t.Fatalf("type_it: %v", out)
+	}
+	screen := ""
+	// The command typed, then its output: two.
+	for i := 0; i < 300 && strings.Count(screen, "TYPED_BRANCH") < 2; i++ {
+		screen = r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
+			"args": map[string]any{"trim": true}})["content"].(string) + "\n"
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(screen, "\nTYPED_BRANCH\n") {
+		t.Fatalf("the command didn't run at the prompt:\n%s", screen)
+	}
+	out = r.must("client.action", map[string]any{"action": "bad_method", "session_id": sid, "block_id": block})
+	if res, _ := out["result"].(string); !strings.HasPrefix(res, "method_not_found") && !strings.HasPrefix(res, "bad_request") {
+		t.Fatalf("a failing block call returns its error: %v", out)
+	}
+	// Without a block (no session given): nil and why, not a crash.
+	if _, e := r.call("client.action", map[string]any{"action": "type_it", "args": map[string]any{"what": "X"}}); e["code"] != "action_failed" ||
+		!strings.Contains(fmt.Sprint(e["message"]), "no block") {
+		t.Fatalf("no block: %v", e)
+	}
+}

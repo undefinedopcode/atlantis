@@ -31,6 +31,7 @@ While an action runs:
 |---|---|
 | `rex.call(method, payload)` | any control method, as the client that ran the action; errors raise `"<code>: <message>"` |
 | `rex.perform(action, args?)` | runs one of that client's own actions (`client_perform_requested`) and gives its result |
+| `rex.block.call(creator, method, args?)` | a block method on the block the action runs for, as Rex's: `rex.block.call('com.superlogical.terminal', 'write', {data = 'git status\r'})`. Gives the result, or `nil` and `"<code>: <message>"` (not raised); an action run without a block gets `nil, "bad_request: …"` |
 | `rex.client.queue(action, args?)` | the same, once the action has returned |
 | `rex.ui.input{title, placeholder?, value?, confirm?}` | the text, or `nil, 'cancelled'` |
 | `rex.ui.pick{title, items = {{id, title?, …}}, multiple?, allow_other?}` | the id (ids if `multiple`; `{text}` for another answer), or `nil, 'cancelled'` |

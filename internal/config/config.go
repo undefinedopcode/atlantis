@@ -9,6 +9,9 @@
 //	rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
 //	rex.call(method, payload) → reply          -- the control API, as the caller
 //	rex.perform(action, args?) → result        -- a client action, on the caller
+//	rex.block.call(creator, method, args?)     -- a block method on the action's
+//	  → result | nil, 'code: message'          -- block ("com.superlogical.terminal",
+//	                                           -- "write", {data = 'ls\r'})
 //	rex.client.queue(action, args?)            -- the same, after the action ends
 //	rex.ui.input{title, placeholder?, value?, confirm?} → text | nil, 'cancelled'
 //	rex.ui.pick{title, items = {{id, title?, subtitle?, …}}, multiple?,
@@ -93,7 +96,8 @@ type Config struct {
 	mu     sync.Mutex // one action at a time: a Lua state isn't concurrent
 	state  *lua.LState
 	logf   func(string, ...any)
-	host   Host // while an action runs
+	host   Host   // while an action runs
+	runCtx object // and its ctx (session_id, block_id, …)
 	queued []queuedAction
 }
 
@@ -208,7 +212,7 @@ func (c *Config) Run(ctx context.Context, name string, ctxInfo, args object, hos
 		return nil, errors.New("the configuration was reloaded")
 	}
 	L := c.state
-	c.host, c.queued = host, nil
+	c.host, c.queued, c.runCtx = host, nil, ctxInfo
 	L.SetContext(ctx)
 	if args == nil {
 		args = object{}
@@ -222,7 +226,7 @@ func (c *Config) Run(ctx context.Context, name string, ctxInfo, args object, hos
 	}
 	L.RemoveContext()
 	queued := c.queued
-	c.host, c.queued = nil, nil
+	c.host, c.queued, c.runCtx = nil, nil, nil
 	c.mu.Unlock()
 	if err != nil {
 		var le *lua.ApiError
@@ -274,6 +278,9 @@ func (c *Config) install() {
 		"action": c.luaAction, "bind": c.luaBind, "unbind": c.luaUnbind, "mode": c.luaMode, "host": c.luaHost,
 		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog,
 	})
+	block := L.NewTable()
+	block.RawSetString("call", L.NewFunction(c.luaBlockCall))
+	rex.RawSetString("block", block)
 	client := L.NewTable()
 	client.RawSetString("queue", L.NewFunction(c.luaQueue))
 	rex.RawSetString("client", client)
@@ -576,6 +583,37 @@ func (c *Config) luaPrompt(L *lua.LState, kind string) int {
 	default:
 		L.Push(toLua(L, answer["text"]))
 	}
+	return 1
+}
+
+// luaBlockCall: a block method on the block the action runs for, as Rex's
+// rex.block.call. Failures are returned (nil, "code: message"), not raised.
+func (c *Config) luaBlockCall(L *lua.LState) int {
+	h := c.running(L, "rex.block.call")
+	creator, method := L.CheckString(1), L.CheckString(2)
+	args := argsAt(L, 3)
+	if args == nil {
+		args = object{}
+	}
+	sid, _ := c.runCtx["session_id"].(string)
+	bid, _ := c.runCtx["block_id"].(string)
+	if sid == "" || bid == "" {
+		L.Push(lua.LNil)
+		L.Push(lua.LString("bad_request: the action has no block (run it from a pane)"))
+		return 2
+	}
+	out, err := h.Call(L.Context(), creator+"."+method, object{"session_id": sid, "block_id": bid, "args": args})
+	if err != nil {
+		msg := err.Error()
+		var coded interface{ Code() string }
+		if errors.As(err, &coded) {
+			msg = coded.Code() + ": " + msg
+		}
+		L.Push(lua.LNil)
+		L.Push(lua.LString(msg))
+		return 2
+	}
+	L.Push(toLua(L, out))
 	return 1
 }
 
