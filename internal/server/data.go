@@ -76,7 +76,8 @@ func (s *Server) issueTicketLocked(c *client, v *model.Session, a object) (any, 
 func (s *Server) newTicketLocked(c *client, v *model.Session, b *model.Block) object {
 	tok := secret()
 	s.tickets[tok] = &ticket{session: v.ID, block: b.ID, principal: c.principal, expires: time.Now().Add(ticketLife)}
-	return object{"block_id": b.ID, "ticket": tok, "subprotocol": terminalProtocol, "expires_in_ms": ticketLife.Milliseconds()}
+	return object{"block_id": b.ID, "data_ref_id": "terminal", "ticket": tok, "subprotocol": terminalProtocol,
+		"expires_in_ms": ticketLife.Milliseconds()}
 }
 
 // sweepLocked forgets expired tickets and streams lost too long ago.

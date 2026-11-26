@@ -581,7 +581,9 @@ func (s *Server) bootstrapLocked(c *client, a object) object {
 	out := object{"client_id": c.id, "server_status": s.status(), "attach_all": object{"sessions": s.listedLocked()},
 		"selected_session": nil}
 	var attached []*model.Session
-	if ids, ok := a["attach_session_ids"].([]any); ok && len(ids) > 0 {
+	// attach_session_ids set, even to an empty list, attaches just those
+	// (Rex's app sends [] to attach none) and selected_session stays null.
+	if ids, ok := a["attach_session_ids"].([]any); ok {
 		list := []any{}
 		for _, raw := range ids {
 			id, _ := raw.(string)

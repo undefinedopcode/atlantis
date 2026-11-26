@@ -30,9 +30,10 @@ func TestDescribe(t *testing.T) {
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	pid := cmd.Process.Pid
-	// Until the exec has happened, the child is a copy of the test.
+	// Until the exec has happened, the child is a copy of the test; and
+	// Linux can name it a moment before its arguments can be read.
 	deadline := time.Now().Add(5 * time.Second)
-	for Name(pid) != "sleep" && time.Now().Before(deadline) {
+	for (Name(pid) != "sleep" || len(Argv(pid)) < 2) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 

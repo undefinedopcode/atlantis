@@ -1832,6 +1832,22 @@ func TestRexAppNeeds(t *testing.T) {
 	if st := app.must("server.status", map[string]any{}); st["api_revision"] != float64(apiRevision) {
 		t.Fatalf("server.status: %v", st)
 	}
+	// attach_session_ids: [] attaches none, even with a session there, as
+	// Rex's app expects; left out, one is chosen, and tickets name their
+	// data_ref_id.
+	if boot["selected_session"] != nil || len(boot["attached_sessions"].([]any)) != 0 || boot["data_tickets"] != nil {
+		t.Fatalf("an empty attach_session_ids attached something: %v", boot)
+	}
+	tickets := []any{map[string]any{"creator_name": terminalCreator, "data_ref_id": "terminal", "subprotocol": terminalProtocol}}
+	chosen := connect(t, url, nil).must("session.bootstrap", map[string]any{"event_scope": "session", "data_tickets": tickets})
+	if sel, _ := chosen["selected_session"].(map[string]any); sel == nil || sel["view"] == nil {
+		t.Fatalf("no session chosen: %v", chosen)
+	}
+	if tk, _ := chosen["data_tickets"].([]any); len(tk) != 1 || tk[0].(map[string]any)["data_ref_id"] != "terminal" ||
+		tk[0].(map[string]any)["block_id"] != block {
+		t.Fatalf("tickets: %v", chosen["data_tickets"])
+	}
+	app.must("session.attach", map[string]any{"session_id": sid})
 
 	ports := app.must("block.method", map[string]any{"session_id": sid, "block_id": block, "method": "ports"})
 	if ports["status"] != "unsupported" || ports["ports"] == nil || ports["processes"] == nil {
