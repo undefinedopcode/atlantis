@@ -1024,6 +1024,11 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	if strip(before) != strip(after) {
 		t.Fatalf("layout changed:\n%s\n%s", strip(before), strip(after))
 	}
+	// Above every revision from before the restart, so a client's old view
+	// compares as older (Rex's app checks).
+	if b, a := before["revision"].(float64), after["revision"].(float64); a <= b {
+		t.Fatalf("restored revision %v, not above %v", a, b)
+	}
 	// The old scrollback, a marker, then a new shell in the same directory.
 	tk = r2.must("data.connect", map[string]any{"session_id": sid, "block_id": first})["ticket"].(string)
 	st2, _ := openData(t, url2, ticketHello(t, tk))

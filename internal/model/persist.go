@@ -7,12 +7,18 @@ import (
 
 // Saved is a session's structure, for keeping across restarts: its windows,
 // layers and splits as they are, and its blocks without what runs them.
+// RestoreJump is how far a restored session's revision moves past the saved
+// one: more changes than any session sees between two saves.
+const RestoreJump = 1 << 20
+
 type Saved struct {
-	ID      string       `json:"id"`
-	Label   string       `json:"label,omitempty"`
-	Active  string       `json:"active,omitempty"`
-	Windows []*Window    `json:"windows"`
-	Blocks  []SavedBlock `json:"blocks"`
+	ID     string `json:"id"`
+	Label  string `json:"label,omitempty"`
+	Active string `json:"active,omitempty"`
+	// Revision: the view's revision when saved (see Restore).
+	Revision uint64       `json:"revision,omitempty"`
+	Windows  []*Window    `json:"windows"`
+	Blocks   []SavedBlock `json:"blocks"`
 }
 
 // SavedBlock is a block; Extra is what its creator keeps (a terminal's
@@ -27,7 +33,7 @@ type SavedBlock struct {
 
 // Save copies the session's structure; extra gives each block's Extra.
 func (s *Session) Save(extra func(*Block) map[string]any) Saved {
-	out := Saved{ID: s.ID, Label: s.Label, Active: s.Active}
+	out := Saved{ID: s.ID, Label: s.Label, Active: s.Active, Revision: s.Revision}
 	for _, w := range s.Windows {
 		cw := *w
 		cw.Layers = nil
@@ -78,7 +84,10 @@ func (sv Saved) Restore() (*Session, error) {
 			known[b.ID] = b
 		}
 	}
-	s := &Session{ID: sv.ID, Label: sv.Label, Blocks: map[string]*Block{}, Revision: 1}
+	// A restored view's revision jumps above every one the session had
+	// (Rex's rule), so a client's view from before the restart compares as
+	// older. It's saved now and then, so it jumps well past the last save.
+	s := &Session{ID: sv.ID, Label: sv.Label, Blocks: map[string]*Block{}, Revision: sv.Revision + RestoreJump}
 	placed := map[string]bool{}
 	var keep func(n *Node) *Node
 	keep = func(n *Node) *Node {
