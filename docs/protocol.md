@@ -198,9 +198,12 @@ nothing). atlantis keeps sessions (`--restore`, on by default), in
   back: a block that ran something else returns as a shell. A crash
   loses at most 5 s of layout changes, and the scrollback.
 
-`server.stop {if_idle?}` (Unix socket only) stops the server after its
-reply; with `if_idle`, only if there are no sessions (`conflict`
-otherwise).
+`server.stop {if_idle?, discard?}` (Unix socket only) stops the server
+after its reply. With `if_idle`, only if there are no sessions and no
+other clients (command lines, `kind: "cli"`, aside): `conflict`
+otherwise. With `discard` (atlantis's), the sessions are not kept: the
+saved ones are removed instead of written. `server.status`'s `config`
+has an `error` while the file fails to load (the previous one in use).
 
 ## Where the sources disagree
 

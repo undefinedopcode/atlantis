@@ -23,8 +23,16 @@ bin/atlantis                        # 127.0.0.1:51433 and a Unix socket
 bin/atlantis --listen 127.0.0.1:51499 --socket ""
 ```
 
-See [docs/protocol.md](docs/protocol.md) for what it implements and
-[docs/identity.md](docs/identity.md) for who may connect.
+With a command, it is a client of a running server, as `rex` is:
+
+```sh
+bin/atlantis ls                     # sessions; new, kill, session rename|move|inspect
+bin/atlantis server status          # server stop [--discard], config check|reload
+```
+
+See [docs/protocol.md](docs/protocol.md) for what it implements,
+[docs/identity.md](docs/identity.md) for who may connect and
+[docs/cli.md](docs/cli.md) for the command line.
 
 ## Layout
 
@@ -36,6 +44,8 @@ See [docs/protocol.md](docs/protocol.md) for what it implements and
 - `internal/identity`: who is calling.
 - `internal/tailnet`: the server's own Tailscale node, and who it admits.
 - `internal/config`: the Lua configuration (init.lua), keymap merging.
+- `internal/client`: the control protocol from the other end, for the
+  command line (`cmd/atlantis/cli*.go`).
 
 ## Status
 

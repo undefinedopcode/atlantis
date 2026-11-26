@@ -542,8 +542,12 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 func asObj(v any) object { o, _ := v.(map[string]any); return o }
 
 func (s *Server) configInfoLocked() object {
-	return object{"hash": s.cfgHash, "generation": s.cfgGen, "path": s.cfg.Path, "exists": s.cfg.Exists,
+	o := object{"hash": s.cfgHash, "generation": s.cfgGen, "path": s.cfg.Path, "exists": s.cfg.Exists,
 		"instance_id": s.instanceID}
+	if s.cfgErr != nil {
+		o["error"] = s.cfgErr.Error() // the previous configuration is in use
+	}
+	return o
 }
 
 // LoadConfig reads the configuration the first time.

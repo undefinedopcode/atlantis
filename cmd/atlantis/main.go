@@ -14,6 +14,10 @@
 //
 // relays stdin/stdout to the server's socket, for clients that reach the
 // host over ssh (see dialstdio.go).
+//
+//	atlantis ls | new | kill | session … | server … | config … | version | help
+//
+// is the command line, as rex's (see cli.go).
 package main
 
 import (
@@ -50,8 +54,12 @@ func main() {
 		case "dial-stdio":
 			os.Exit(dialStdio(args[1:]))
 		case "serve":
-			args = args[1:]
+			serve(args[1:])
+			return
 		}
+	}
+	if at := findCommand(args); at >= 0 {
+		os.Exit(runCLI(args, at))
 	}
 	serve(args)
 }

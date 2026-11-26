@@ -82,6 +82,7 @@ type Server struct {
 	streams    map[string]*dataStream  // by resume token
 	batches    map[string]*uploadBatch // uploads in progress, by batch or ref
 	closed     bool
+	discard    bool // server.stop discard: no sessions kept for the next start
 	pump       *pump
 	lastFocus  map[string]string // session → focused block, for focus in/out
 	tailnet    Tailnet
@@ -128,7 +129,11 @@ func (s *Server) Close() {
 		return
 	}
 	if s.opts.Persist && s.opts.StateDir != "" {
-		if err := s.writeSavedLocked(s.snapshotLocked(true)); err != nil {
+		if s.discard {
+			if err := os.Remove(s.sessionsFile()); err != nil && !os.IsNotExist(err) {
+				s.opts.Logf("discarding sessions: %v", err)
+			}
+		} else if err := s.writeSavedLocked(s.snapshotLocked(true)); err != nil {
 			s.opts.Logf("saving sessions: %v", err)
 		}
 	}

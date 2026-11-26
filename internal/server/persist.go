@@ -224,9 +224,19 @@ func (s *Server) stopLocked(c *client, a object) (any, error) {
 	if s.opts.Stop == nil {
 		return nil, &apiError{"not_supported", "this server can't be stopped from the API"}
 	}
-	if idle, _ := a["if_idle"].(bool); idle && len(s.sessions) > 0 {
-		return nil, &apiError{"conflict", "the server has sessions"}
+	if idle, _ := a["if_idle"].(bool); idle {
+		others := 0
+		for _, o := range s.clients {
+			if o != c && o.conn != nil && o.info["kind"] != "cli" {
+				others++
+			}
+		}
+		if len(s.sessions) > 0 || others > 0 {
+			return nil, &apiError{"conflict", fmt.Sprintf("the server has %d session(s) and %d other client(s)", len(s.sessions), others)}
+		}
 	}
+	// discard: the sessions end for good, not kept for the next start.
+	s.discard, _ = a["discard"].(bool)
 	go func() {
 		time.Sleep(100 * time.Millisecond) // let the reply go
 		s.opts.Stop()
