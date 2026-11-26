@@ -143,6 +143,8 @@ func (t *Terminal) dropInProgress(reason string) {
 func (t *Terminal) onSemanticPrompt(_ *ghostty.Terminal, p ghostty.TerminalSemanticPrompt) {
 	if p.Kind == ghostty.SemanticPromptStart && p.PromptKind == ghostty.PromptPrimary {
 		t.dropInProgress("prompt")
+		t.prompted = true
+		t.pruneResumeLocked()
 	}
 }
 

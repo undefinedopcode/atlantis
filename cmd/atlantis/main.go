@@ -56,6 +56,8 @@ func main() {
 		case "serve":
 			serve(args[1:])
 			return
+		case "_resume":
+			os.Exit(resumeHelper(args[1:]))
 		}
 	}
 	if at := findCommand(args); at >= 0 {
@@ -71,6 +73,8 @@ func serve(args []string) {
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
 	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
 	restore := flag.Bool("restore", true, "keep sessions across restarts (in the state directory)")
+	resume := flag.Bool("program-resume", os.Geteuid() != 0,
+		"let programs say how to start them again (OSC 7577), and do so on restore (default off as root)")
 	configPath := flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
 	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id, sessions, hosts and Tailscale keys are kept")
 	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
@@ -86,6 +90,7 @@ func serve(args []string) {
 
 	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon},
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
+		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
 		Stop: func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }})
 	srv.LoadConfig()
 	if n, err := srv.RestoreSessions(); err != nil {

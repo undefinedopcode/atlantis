@@ -138,7 +138,7 @@ The hook names the binary by its path: after moving it, run setup again.
 | | |
 |---|---|
 | `server status` | version, pid, uptime, sessions, the configuration (and its error, if it didn't load), Tailscale; `--json` |
-| `server stop` | stops it: programs end, sessions are saved for the next start (unless `--restore=false`) |
+| `server stop` | stops it: programs end, sessions are saved for the next start (unless `--restore=false`); programs that said how (OSC 7577, `--program-resume`) start again then |
 | `server stop --discard` | and saved sessions are removed; with no server running, removes `<--state-dir>/sessions.json` |
 | `server stop --if-idle` | only with no sessions and no other clients (command lines aside); exit 1 otherwise |
 | `server run [flags]` | `atlantis serve`, in the foreground |

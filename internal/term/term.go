@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 	ghostty "go.mitchellh.com/libghostty"
@@ -27,6 +28,9 @@ type Options struct {
 	Env     []string // added to the server's environment
 	Cols    int
 	Rows    int
+	// ResumeToken turns on program resume (OSC 7577): the first process
+	// gets it as OSC7577_TOKEN. Empty: reports are ignored.
+	ResumeToken string
 }
 
 // Event is a terminal block_event: title_changed, pwd_changed, bell,
@@ -59,6 +63,14 @@ type Terminal struct {
 	reported    bool // an OSC 7501 report since the last full reset
 	closed      bool
 	pending     []Event
+
+	resumeToken string
+	resumeScan  resumeScanner
+	resume      map[int]*ResumeRecord
+	resumeTime  map[int]int64 // the latest report taken, per pid
+	resumeOrder uint64
+	prompted    bool      // a shell prompt (OSC 133 A) has been seen
+	lastOutput  time.Time // when the program last wrote
 	outputDone  chan struct{}
 
 	// OnEvents gets block events, in order, outside the terminal's lock.
@@ -114,15 +126,21 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 	env := []string{}
 	for _, e := range os.Environ() {
 		// The server's own terminal identity isn't the block's.
-		if strings.HasPrefix(e, "TERM_PROGRAM=") || strings.HasPrefix(e, "TERM_PROGRAM_VERSION=") {
+		// Nor is its resume token (the spec: never passed on).
+		if strings.HasPrefix(e, "TERM_PROGRAM=") || strings.HasPrefix(e, "TERM_PROGRAM_VERSION=") ||
+			strings.HasPrefix(e, resumeEnv+"=") {
 			continue
 		}
 		env = append(env, e)
 	}
 	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
+	if o.ResumeToken != "" {
+		env = append(env, resumeEnv+"="+o.ResumeToken)
+	}
 	cmd.Env = append(env, o.Env...)
 	t := &Terminal{cmd: cmd, cols: o.Cols, rows: o.Rows, cellW: 8, cellH: 16, streams: map[*Stream]bool{},
-		outputDone: make(chan struct{})}
+		outputDone: make(chan struct{}), resumeToken: o.ResumeToken, resume: map[int]*ResumeRecord{},
+		resumeTime: map[int]int64{}}
 	vt, err := ghostty.NewTerminal(
 		ghostty.WithSize(uint16(o.Cols), uint16(o.Rows)),
 		// Replies to queries (DA, DSR) go back to the program.
@@ -175,6 +193,7 @@ func (t *Terminal) Run() {
 			s.append(marker(s.Nonce, map[string]any{"type": "child_exited", "exit_code": code}))
 		}
 		t.dropInProgress("exit")
+		t.pruneResumeLocked()
 		t.flushLocked()
 		if t.OnExit != nil {
 			t.OnExit(code)
@@ -192,6 +211,10 @@ func (t *Terminal) readOutput() {
 			if t.closed {
 				t.mu.Unlock()
 				return
+			}
+			t.lastOutput = time.Now()
+			if t.resumeToken != "" {
+				t.resumeScan.scan(buf[:n], t.onResume)
 			}
 			t.vt.VTWrite(buf[:n])
 			for s := range t.streams {

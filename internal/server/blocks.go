@@ -86,6 +86,9 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 // program's first output (a restored block's scrollback).
 func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Options, closeOnExit bool, quick time.Duration, prelude []byte) error {
 	opts.Env = []string{"REX_SESSION=" + sessionID, "REX_BLOCK=" + b.ID}
+	if s.opts.ProgramResume {
+		opts.ResumeToken = term.NewResumeToken()
+	}
 	started := time.Now()
 	t, err := term.Start(opts)
 	if err != nil {
@@ -263,6 +266,8 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 		return object{}, t.SetTheme(args)
 	case "program_status":
 		return t.ProgramStatus(), nil
+	case "program_resume":
+		return object{"records": t.ResumeRecords()}, nil
 	case "clear":
 		return object{}, t.Inject([]byte("\x1b[H\x1b[2J\x1b[3J"))
 	case "reset":

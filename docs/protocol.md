@@ -66,7 +66,8 @@ block, so pane navigation stays put, and focusing another block ends a zoom.
 Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `block.method`, `client.key`, `data.connect`, and
 `com.superlogical.terminal.*`: `resize`, `size`, `write`, `title`, `pwd`,
-`process`, `format`, `set_theme`, `clear`, `reset`, `program_status`.
+`process`, `format`, `set_theme`, `clear`, `reset`, `program_status`,
+`program_resume` (atlantis's).
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
@@ -95,7 +96,7 @@ read, and the client closes it.
 Terminal events (`block_event`, creator `com.superlogical.terminal`):
 `title_changed`, `pwd_changed`, `bell`, `desktop_notification`,
 `size_changed`, `child_exited`, `progress_report`, `program_status_changed`,
-`program_status_removed`.
+`program_status_removed`, `program_resume_changed`, `program_resume_removed`.
 
 ## Program status (OSC 7501)
 
@@ -123,6 +124,48 @@ just replaced the reporter (a shell that exec'd its last command).
 `program_status` answers `{records:[…]}`, root first. Events:
 `program_status_changed {id, record, reason}` and
 `program_status_removed {ids, reason}`.
+
+## Program resume (OSC 7577)
+
+Following Superlogical's Program Resume Protocol (version 0.5): a program
+tells the terminal how to start it again in its current state, and after a
+restart (see below) it is. On with `--program-resume` (the default, except
+as root).
+
+- Each terminal's first process gets a fresh `OSC7577_TOKEN` (32 random
+  characters); one in the server's own environment isn't passed on.
+- `ESC ] 7577 ; pid=P:time=T:argv=B64,…[:cwd=B64]:mac=HEX ST` (or
+  `clear=1` instead of argv), `mac` the SHA-256 of the body before
+  `:mac=`, `:` and the token. libghostty doesn't know it, so atlantis finds
+  it in the output itself (up to 64 KiB a report, 1024 arguments).
+- Ignored: a bad mac, a time over 60 s from now, an older time than the
+  last taken for that pid, a pid not in the terminal's session (its first
+  process leads it), the `?` body. Rejected, removing the owner's record:
+  anything malformed (keys, values, base64, control characters, a relative
+  program or cwd, argv and clear both or neither, an unknown `need`).
+  Unknown keys are ignored.
+- A record per owner pid; it goes when the owner exits (checked at each
+  prompt, OSC 133 A, and whenever records are read), or on `clear`.
+
+`program_resume` answers `{records:[{pid, argv, cwd?, time, first?}]}`,
+most recent first (`first`: the owner is the terminal's first process).
+Events: `program_resume_changed {pid, argv, cwd?}` and
+`program_resume_removed {pid, reason}` (`clear`, `rejected`, `exited`).
+
+When sessions are saved, a terminal's most recent live record goes with it,
+with its directory: the record's `cwd`, else the owner's own. Restoring:
+
+- An owner that was the first process (a block started with a command) is
+  started again as the block's first process.
+- Otherwise a shell starts and, once it is ready (a prompt, OSC 133 A, or
+  400 ms quiet after its first output; at most 5 s), atlantis types
+  ` atlantis _resume FILE` (leading space: out of history, in shells that
+  do that). The helper reads `{argv, cwd}` from FILE (in
+  `<state-dir>/resume`, 0600; removed when read), changes directory and
+  execs the program, found on the shell's PATH: a foreground job of the
+  shell, its arguments never shell source, never shadowed by a function.
+- A record's own `cwd` having gone means no resume (said on the
+  "restored" line); a resume that fails isn't tried again.
 
 Size and ownership: the client that resizes a block owns it
 (`block_owner_changed`); `session.own_block mode:"take"` claims without
@@ -194,9 +237,10 @@ nothing). atlantis keeps sessions (`--restore`, on by default), in
 - On a clean shutdown (SIGINT, SIGTERM, `server.stop`), each terminal's
   scrollback too: the last 256 KiB, with its colours.
 - On start, the sessions come back with new shells in those directories,
-  the old scrollback above a dim "restored" line. Programs can't come
-  back: a block that ran something else returns as a shell. A crash
-  loses at most 5 s of layout changes, and the scrollback.
+  the old scrollback above a dim "restored" line. Programs come back only
+  if they said how (program resume, above); otherwise a block that ran
+  something else returns as a shell. A crash loses at most 5 s of layout
+  changes, and the scrollback.
 
 `help.all` (and `GET /api/help`) is the API catalogue: each method's input
 and output schemas and description, and the terminal's block methods. Its

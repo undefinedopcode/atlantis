@@ -55,6 +55,12 @@ type Options struct {
 	StateDir string
 	// Persist keeps sessions across restarts (see persist.go).
 	Persist bool
+	// ProgramResume takes programs' resume reports (OSC 7577) and, on
+	// restore, starts them again (resume.go).
+	ProgramResume bool
+	// ResumeHelper runs a resumed command in a restored shell: it is
+	// typed, with a file holding {argv, cwd}, at the shell's prompt.
+	ResumeHelper []string
 	// Stop ends the process (server.stop); nil: it can't be stopped so.
 	Stop func()
 	// ExitEmpty: Empty() reports when the last session has gone.

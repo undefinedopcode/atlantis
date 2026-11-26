@@ -20,8 +20,9 @@ import (
 // are written to <state>/sessions.json every few seconds when they change.
 // A clean shutdown also keeps each terminal's scrollback. The next start
 // rebuilds the sessions with new shells in those directories, the old
-// scrollback above a marker. Programs themselves can't survive: a block
-// that ran something else comes back as a shell.
+// scrollback above a marker. Programs that said how to start them again
+// (OSC 7577, resume.go) are; otherwise a block that ran something else
+// comes back as a shell.
 
 const (
 	savedVersion  = 1
@@ -54,6 +55,11 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 			extra := map[string]any{"cwd": blockDir(t), "columns": size["columns"], "rows": size["rows"]}
 			if sh := s.shells[b.ID]; sh != "" {
 				extra["shell"] = sh
+			}
+			if s.opts.ProgramResume {
+				if r := resumeOf(t); r != nil {
+					extra["resume"] = r
+				}
 			}
 			if scrollback {
 				if text, err := t.Format("vt", true, true); err == nil && text != "" {
@@ -157,6 +163,7 @@ func (s *Server) RestoreSessions() (int, error) {
 		return 0, fmt.Errorf("%s: version %d, not %d", s.sessionsFile(), st.Version, savedVersion)
 	}
 	when := st.SavedAt.Local().Format("2006-01-02 15:04")
+	s.clearResumeFiles()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -212,8 +219,37 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 	if text, _ := extra["scrollback"].(string); text != "" {
 		prelude = append([]byte(text), "\x1b[0m\r\n"...)
 	}
-	prelude = append(prelude, fmt.Sprintf("\x1b[0m\x1b[2m── restored: the server restarted (saved %s) ──\x1b[0m\r\n", when)...)
-	return s.startTerminal(sessionID, b, opts, true, 250*time.Millisecond, prelude)
+	plan, note := s.planResume(extra)
+	line := fmt.Sprintf("restored: the server restarted (saved %s)", when)
+	if plan != nil {
+		line += "; resuming " + resumeText(plan.argv)
+	} else if note != "" {
+		line += "; " + note
+	}
+	banner := func(line string) []byte {
+		return append(append([]byte{}, prelude...), fmt.Sprintf("\x1b[0m\x1b[2m── %s ──\x1b[0m\r\n", line)...)
+	}
+	if plan != nil && plan.first {
+		// The program was the terminal's first process: it is again.
+		ro := opts
+		ro.Command = plan.argv
+		if plan.cwd != "" {
+			ro.Cwd = plan.cwd
+		}
+		err := s.startTerminal(sessionID, b, ro, true, 250*time.Millisecond, banner(line))
+		if err == nil {
+			return nil
+		}
+		line = fmt.Sprintf("restored: the server restarted (saved %s); couldn't resume %s: %v", when, resumeText(plan.argv[:1]), err)
+		plan = nil
+	}
+	if err := s.startTerminal(sessionID, b, opts, true, 250*time.Millisecond, banner(line)); err != nil {
+		return err
+	}
+	if plan != nil {
+		s.typeResume(termOf(b), plan)
+	}
+	return nil
 }
 
 // stopLocked asks the process to stop (server.stop), after this reply.

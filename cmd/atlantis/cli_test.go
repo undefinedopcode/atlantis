@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -838,5 +839,36 @@ func TestSkill(t *testing.T) {
 	t.Setenv("REX_SESSION", "session:99999999-0")
 	if _, out := run("-S", filepath.Join(h, "none.sock"), "skill", "hook"); !strings.Contains(out, "block 1234abcd") {
 		t.Fatalf("hook inside: %q", out)
+	}
+}
+
+// atlantis _resume: run in a child (it replaces the process).
+func TestResumeHelper(t *testing.T) {
+	if f := os.Getenv("ATLANTIS_TEST_RESUME"); f != "" {
+		os.Exit(resumeHelper([]string{f}))
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "r.json")
+	helper := func(argv []string, cwd string) (int, string) {
+		data, _ := json.Marshal(map[string]any{"argv": argv, "cwd": cwd})
+		os.WriteFile(file, data, 0o600)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestResumeHelper$")
+		cmd.Env = append(os.Environ(), "ATLANTIS_TEST_RESUME="+file)
+		out, _ := cmd.CombinedOutput()
+		if _, err := os.Stat(file); err == nil {
+			t.Fatal("the file is left")
+		}
+		return cmd.ProcessState.ExitCode(), string(out)
+	}
+	// Arguments as they were (spaces, quotes, $), found on PATH, in cwd.
+	code, out := helper([]string{"sh", "-c", `printf '%s|' "$PWD" "$@"`, "x", "a b", `it's`, "$HOME"}, dir)
+	if code != 0 || out != dir+`|a b|it's|$HOME|` {
+		t.Fatalf("resumed: %d %q", code, out)
+	}
+	if code, out := helper([]string{"sh", "-c", "true"}, filepath.Join(dir, "gone")); code != 1 || !strings.Contains(out, "not resuming") {
+		t.Fatalf("a directory gone: %d %q", code, out)
+	}
+	if code, _ := helper([]string{"no-such-program-here"}, ""); code != 127 {
+		t.Fatalf("a program not found: %d", code)
 	}
 }

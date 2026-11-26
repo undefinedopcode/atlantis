@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1121,5 +1122,104 @@ func TestClientEvents(t *testing.T) {
 		if strings.Contains(fmt.Sprint(m), "\"cli\"") || strings.Contains(fmt.Sprint(m), "kind:cli") {
 			t.Fatalf("a command line announced: %v", m)
 		}
+	}
+}
+
+// A program says how to start it again (OSC 7577); after a restart it is.
+func TestProgramResumeAcrossARestart(t *testing.T) {
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		t.Skip("no sha256sum")
+	}
+	state, dir := t.TempDir(), t.TempDir()
+	script := filepath.Join(dir, "resumer")
+	os.WriteFile(script, []byte(`#!/bin/sh
+b() { printf '%s' "$1" | base64 | tr -d '\n'; }
+body="pid=$$:time=$(date +%s):argv=$(b "$0"),$(b "$1"):cwd=$(b "$PWD")"
+mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha256sum | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+echo "resumer $1 running"
+exec sleep 60
+`), 0o755)
+	// A stand-in for atlantis _resume: says what it was given.
+	helper := []string{"/bin/sh", "-c", `echo "helper: $(cat "$0")"`}
+	opts := Options{StateDir: state, Persist: true, ProgramResume: true, ResumeHelper: helper}
+	srv, url := startWith(t, opts)
+	r := connect(t, url, nil)
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh"}}}
+	first := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": "/tmp",
+		"command": []any{script, "first"}}}}
+	sid := r.must("session.create", map[string]any{"label": "resume", "initial_windows": []any{
+		map[string]any{"layout": shell}, map[string]any{"layout": first}}})["session_id"].(string)
+	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
+	windows := view["windows"].([]any)
+	shellBlock := windows[0].(map[string]any)["focused_block_id"].(string)
+	firstBlock := windows[1].(map[string]any)["focused_block_id"].(string)
+	typeText(r, sid, shellBlock, script+" prompt\r")
+	screen := func(r *rex, block string) string {
+		return r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
+			"args": map[string]any{"format": "plain", "trim": true, "unwrap": true}})["content"].(string)
+	}
+	records := func(block string) []any {
+		recs, _ := r.must("com.superlogical.terminal.program_resume", map[string]any{"session_id": sid,
+			"block_id": block})["records"].([]any)
+		return recs
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for (len(records(shellBlock)) == 0 || len(records(firstBlock)) == 0) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if rec := records(firstBlock); len(rec) != 1 || rec[0].(map[string]any)["first"] != true {
+		t.Fatalf("the first process's record: %v", rec)
+	}
+	if rec := records(shellBlock); len(rec) != 1 || rec[0].(map[string]any)["first"] == true {
+		t.Fatalf("the shell's program's record: %v (%s)", rec, screen(r, shellBlock))
+	}
+	srv.Close()
+
+	srv2, url2 := startWith(t, opts)
+	if n, err := srv2.RestoreSessions(); err != nil || n != 1 {
+		t.Fatalf("restored %d: %v", n, err)
+	}
+	r2 := connect(t, url2, nil)
+	r2.must("session.attach", map[string]any{"session_id": sid})
+	waitFor := func(block, want string, times int) string {
+		var got string
+		for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if got = screen(r2, block); strings.Count(got, want) >= times {
+				return got
+			}
+		}
+		t.Fatalf("no %q in:\n%s", want, got)
+		return ""
+	}
+	// The first process: the program again, its output after the old.
+	got := waitFor(firstBlock, "resumer first running", 2)
+	if !strings.Contains(got, "resuming "+script+" first") {
+		t.Fatalf("no banner:\n%s", got)
+	}
+	// The shell: the helper typed, with the argv and directory in a file.
+	want, _ := json.Marshal(map[string]any{"argv": []string{script, "prompt"}, "cwd": dir})
+	waitFor(shellBlock, "helper: "+string(want), 1)
+	files, _ := os.ReadDir(filepath.Join(state, "resume"))
+	if len(files) != 0 {
+		// The stand-in doesn't remove it; atlantis _resume does. A new
+		// start clears what is left.
+		srv2.clearResumeFiles()
+		if files, _ = os.ReadDir(filepath.Join(state, "resume")); len(files) != 0 {
+			t.Fatal("resume files left")
+		}
+	}
+
+	// Without ProgramResume, no token, and nothing resumed.
+	srv2.Close()
+	srv3, url3 := startWith(t, Options{StateDir: state, Persist: true})
+	srv3.RestoreSessions()
+	r3 := connect(t, url3, nil)
+	r3.must("session.attach", map[string]any{"session_id": sid})
+	time.Sleep(500 * time.Millisecond)
+	got = r3.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": firstBlock,
+		"args": map[string]any{"format": "plain", "trim": true}})["content"].(string)
+	if last := got[strings.LastIndex(got, "── restored"):]; strings.Contains(last, "resuming") || strings.Contains(last, "running") {
+		t.Fatalf("resumed without ProgramResume:\n%s", got)
 	}
 }

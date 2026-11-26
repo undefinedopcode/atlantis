@@ -330,7 +330,7 @@ func flagValue(args []string, name, def string) string {
 }
 
 // serveBoolFlags: atlantis serve's flags that take no value.
-var serveBoolFlags = map[string]bool{"allow-anonymous": true, "restore": true, "tailscale": true,
+var serveBoolFlags = map[string]bool{"allow-anonymous": true, "restore": true, "program-resume": true, "tailscale": true,
 	"tailscale-members": true, "version": true}
 
 // server start [SERVE-FLAGS...]: a server in the background, unless one

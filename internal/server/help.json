@@ -7632,6 +7632,58 @@
      "description": "Terminal program_status operation."
     },
     {
+     "name": "program_resume",
+     "invoke": {
+      "method": "com.superlogical.terminal.program_resume"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "records": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "pid": {
+           "type": "integer"
+          },
+          "argv": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "cwd": {
+           "type": "string"
+          },
+          "time": {
+           "type": "integer"
+          },
+          "first": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "pid",
+          "argv",
+          "time"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "records"
+      ],
+      "additionalProperties": false
+     },
+     "description": "atlantis: the terminal's program resume records (OSC 7577), most recent first: how each program asked to be started again. The first is what a restart resumes; first: the owner is the terminal's first process."
+    },
+    {
      "name": "pwd",
      "invoke": {
       "method": "com.superlogical.terminal.pwd"
