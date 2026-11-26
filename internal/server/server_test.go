@@ -1219,8 +1219,10 @@ exec sleep 60
 	rec := recs[0].(map[string]any)
 	owner, _ := rec["owner"].(map[string]any)
 	when, _ := time.Parse(time.RFC3339, fmt.Sprint(rec["reported_at"]))
+	tmp, _ := filepath.EvalSymlinks("/tmp") // /private/tmp on macOS
+	cwd, _ := filepath.EvalSymlinks(fmt.Sprint(rec["cwd"]))
 	if owner == nil || owner["pid"] == nil || rec["program"] != "resumer" || rec["chosen"] != true || rec["trusted"] != true ||
-		fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first"}) || rec["cwd"] != "/tmp" || time.Since(when) > time.Minute {
+		fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first"}) || cwd != tmp || time.Since(when) > time.Minute {
 		t.Fatalf("program_resume_records: %v", rec)
 	}
 	srv.Close()
