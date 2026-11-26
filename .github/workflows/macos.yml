@@ -37,10 +37,11 @@ jobs:
           go-version-file: go.mod
 
       # libghostty-vt depends only on the Ghostty revision and Zig version
-      # pinned in build.sh.
-      - name: Cache libghostty-vt
+      # pinned in build.sh. Saved as soon as it's built (below), so a job
+      # that fails later doesn't build it again next time.
+      - name: Restore libghostty-vt
         id: ghostty
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .build/ghostty-darwin-${{ matrix.arch }}
           key: ghostty-darwin-${{ matrix.arch }}-${{ hashFiles('scripts/build.sh') }}
@@ -53,6 +54,13 @@ jobs:
 
       - name: Build
         run: scripts/build.sh
+
+      - name: Save libghostty-vt
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .build/ghostty-darwin-${{ matrix.arch }}
+          key: ${{ steps.ghostty.outputs.cache-primary-key }}
 
       - name: Vet
         run: |

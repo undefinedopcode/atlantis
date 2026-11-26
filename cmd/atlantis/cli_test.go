@@ -455,8 +455,9 @@ func TestBlockCommands(t *testing.T) {
 	ts.waitScreen(t, "\none two", "-s", "work")
 	ts.ok(t, "block", "send-key", "-s", "work", "e", "c", "h", "o", "space", "H", "I", "enter")
 	ts.waitScreen(t, "\nHI", "-s", "work")
-	// Ctrl+C interrupts.
-	ts.ok(t, "send", "-s", "work", "sleep 100; echo not-interrupted\n")
+	// Ctrl+C interrupts. (&&: after the interrupted sleep, bash 3.2 (macOS's
+	// sh) goes on with a ; list, where newer shells drop it.)
+	ts.ok(t, "send", "-s", "work", "sleep 100 && echo not-interrupted\n")
 	time.Sleep(200 * time.Millisecond)
 	ts.ok(t, "send-key", "-s", "work", "ctrl+c")
 	ts.ok(t, "send", "-s", "work", "echo after\n")
@@ -847,7 +848,10 @@ func TestResumeHelper(t *testing.T) {
 	if f := os.Getenv("ATLANTIS_TEST_RESUME"); f != "" {
 		os.Exit(resumeHelper([]string{f}))
 	}
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // macOS: /var is /private/var
+	if err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(dir, "r.json")
 	helper := func(argv []string, cwd string) (int, string) {
 		data, _ := json.Marshal(map[string]any{"argv": argv, "cwd": cwd})

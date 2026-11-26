@@ -710,7 +710,9 @@ func TestByteStreams(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "batch_C")); !os.IsNotExist(err) {
 		t.Fatalf("failed batch kept: %v", err)
 	}
-	if bytes.Contains(term.got, []byte("c0")) {
+	// (Its paths would end in batch_C/c0; "c0" alone is in some
+	// temporary paths, as macOS's.)
+	if bytes.Contains(term.got, []byte("batch_C")) {
 		t.Fatal("a failed batch typed something")
 	}
 
@@ -970,7 +972,7 @@ func TestKeymapAndActions(t *testing.T) {
 
 func TestSessionsSurviveARestart(t *testing.T) {
 	state := t.TempDir()
-	work := filepath.Join(t.TempDir(), "proj")
+	work := filepath.Join(realTempDir(t), "proj")
 	os.Mkdir(work, 0o700)
 	srv, url := startWith(t, Options{StateDir: state, Persist: true})
 	r := connect(t, url, nil)
@@ -1023,7 +1025,7 @@ func TestSessionsSurviveARestart(t *testing.T) {
 	typeText(r2, sid, first, "pwd\r")
 	st2.until(t, work+"\r\n")
 	screen := r2.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": first,
-		"args": map[string]any{"format": "plain", "trim": true}})["content"].(string)
+		"args": map[string]any{"format": "plain", "trim": true, "unwrap": true}})["content"].(string)
 	m, re, p := strings.Index(screen, "marker 42"), strings.Index(screen, "restored: the server restarted"), strings.LastIndex(screen, work)
 	if m < 0 || re < m || p < re {
 		t.Fatalf("screen after the restart:\n%s", screen)
@@ -1196,8 +1198,11 @@ exec sleep 60
 	}
 	// The first process: the program again, its output after the old.
 	got := waitFor(firstBlock, "resumer first running", 2)
-	if !strings.Contains(got, "resuming "+script+" first") {
+	// The banner, cut to the screen's width (a long temporary path is).
+	if i := strings.Index(got, "resuming "); i < 0 {
 		t.Fatalf("no banner:\n%s", got)
+	} else if banner, _, _ := strings.Cut(got[i:], " ──"); !strings.HasPrefix("resuming "+script+" first", strings.TrimSuffix(banner, "...")) {
+		t.Fatalf("banner %q, for %s", banner, script)
 	}
 	// The shell: the helper typed, with the argv and directory in a file.
 	want, _ := json.Marshal(map[string]any{"argv": []string{script, "prompt"}, "cwd": dir})
@@ -1251,7 +1256,7 @@ func TestInspectHelpAndListDir(t *testing.T) {
 	}
 
 	// session.help: the catalogue, for an attached session.
-	root := t.TempDir()
+	root := realTempDir(t)
 	for _, d := range []string{"Alpha", "apple", ".hidden", "zoo", "denied"} {
 		os.Mkdir(filepath.Join(root, d), 0o755)
 	}
@@ -1733,4 +1738,15 @@ end}
 		!strings.Contains(fmt.Sprint(e["message"]), "no block") {
 		t.Fatalf("no block: %v", e)
 	}
+}
+
+// realTempDir is t.TempDir with symlinks resolved, as a process's working
+// directory is reported (macOS: /var is /private/var).
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
