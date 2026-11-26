@@ -83,6 +83,13 @@ command runs in (`$REX_BLOCK`), else the active window's focused one.
 
 `block capture|send|send-key` are the same.
 
+| | |
+|---|---|
+| `run [flags] -- COMMAND...` | the command in a new terminal, in a new window (`--split DIR`: beside a block). `--label`, `--cwd`, `--keep-open` (the terminal stays when the program ends, so its output can be read), `--focus=false` (leave focus alone), `--wait` (wait for the program; its exit status is `run`'s). Prints the block's short id |
+| `split [flags] [-- COMMAND...]` | a terminal beside a block (`-b`, else the focused one, or `$REX_BLOCK`'s): `--split right` (default), `left`, `above` or `below`; `--ratio PCT` the new one's share (50). A shell if no command. Otherwise as `run` |
+| `block ls` | a session's terminals (`-w WINDOW`: a window's; `-A`: every session's); `(here)` is `$REX_BLOCK` |
+| `block close BLOCK...` | closes terminals (their programs end); a window left empty closes, a session left empty ends |
+
 ## Clients and keymaps
 
 A CLIENT is an id, a label or an app's name.
@@ -103,6 +110,28 @@ A CLIENT is an id, a label or an app's name.
 | `api call METHOD [ARGS]` | any control method. ARGS is a JSON object, `@FILE` or `-` (standard input). `-s SESSION` adds `session_id` and attaches first, as session methods need. The answer as JSON (indented on a terminal); an error as `{"error": …}` on standard error, exit 1 |
 | `api list` | every method, terminal methods too, from the server's catalogue (`help.all`); `-q` names only |
 | `api describe METHOD` | a method's description and input and output schemas (`format` finds `com.superlogical.terminal.format`) |
+
+## Coding agents
+
+`atlantis skill setup` gives coding agents a guide (a skill) to these
+commands: how to open terminals beside their own, start a server and wait
+until it is ready, run tests and read their output, type into a REPL, and
+what not to touch. `skill show` prints it.
+
+| Agent | Skill | Hook |
+|---|---|---|
+| Claude Code | `~/.claude/skills/atlantis` (follows `CLAUDE_CONFIG_DIR`) | a `SessionStart` hook in `~/.claude/settings.json`: `atlantis skill hook`, which in an atlantis terminal tells the agent its session and block |
+| Codex, OpenCode, Pi | `~/.agents/skills/atlantis` | none |
+
+`setup` installs for the agents it finds (`--agent NAME`, repeatable, to
+choose); `--project` installs in the current repository's `.claude` and
+`.agents` instead. It keeps the rest of `settings.json` as it was, leaves an
+`atlantis` skill it didn't install alone unless `--force`, and is safe to run
+again. `--session-naming` adds a rule: agents name their session after their
+task (kept on later runs unless given again). `--dry-run` says what it
+would do. `skill status` shows each agent's skill and hook (current,
+outdated, missing, foreign); `skill remove` takes out what setup put in.
+The hook names the binary by its path: after moving it, run setup again.
 
 ## The server
 

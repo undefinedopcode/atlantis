@@ -714,3 +714,129 @@ func TestServerStartPieces(t *testing.T) {
 		t.Fatal("server start with an argument")
 	}
 }
+
+func TestRunAndSplit(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	ts := startTestServer(t, "")
+	ts.ok(t, "new", "work")
+	// run --wait: the program's status; --keep-open keeps its output.
+	code, out, errOut := ts.run(t, "run", "--label", "job", "--keep-open", "--wait", "--", "sh", "-c", "echo done here; exit 5")
+	if code != 5 || len(strings.TrimSpace(out)) != 8 {
+		t.Fatalf("run --wait: %d %q %s", code, out, errOut)
+	}
+	if got := ts.waitScreen(t, "done here", "-b", "job"); got == "" {
+		t.Fatal("run's output")
+	}
+	if labels := ts.ok(t, "window", "ls", "-q"); len(strings.Fields(labels)) != 2 {
+		t.Fatalf("run made no window: %s", labels)
+	}
+	// split: beside the focused block, 30% for the new one, below.
+	ts.ok(t, "split", "-w", "1", "--label", "side", "--split", "below", "--ratio", "30", "--focus=false")
+	var blocks map[string]any
+	json.Unmarshal([]byte(ts.ok(t, "block", "ls", "-w", "1", "--json")), &blocks)
+	rows := list(blocks, "blocks")
+	if len(rows) != 2 || str(rows[1], "label") != "side" || rows[0]["focused"] != true {
+		t.Fatalf("after split: %v", rows)
+	}
+	view := ts.jsonOf(t, "window", "inspect", "1")
+	data, _ := json.Marshal(view)
+	if !strings.Contains(string(data), `"direction":"vertical"`) || !strings.Contains(string(data), `"ratio":0.7`) {
+		t.Fatalf("split layout: %s", data)
+	}
+	if out := ts.ok(t, "block", "ls", "-A"); !strings.Contains(out, "work") || !strings.Contains(out, "side") {
+		t.Fatalf("block ls -A: %s", out)
+	}
+	ts.ok(t, "block", "close", "side")
+	if out := ts.ok(t, "block", "ls", "-w", "1", "-q"); len(strings.Fields(out)) != 1 {
+		t.Fatalf("after block close: %s", out)
+	}
+	if code, _, _ := ts.run(t, "block", "close", "nothing"); code != 1 {
+		t.Fatal("block close nothing")
+	}
+	if code, _, _ := ts.run(t, "run", "--split", "sideways", "--", "true"); code != 2 {
+		t.Fatal("run --split sideways")
+	}
+	if code, _, _ := ts.run(t, "run"); code != 2 {
+		t.Fatal("run nothing")
+	}
+}
+
+func TestSkill(t *testing.T) {
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	os.MkdirAll(filepath.Join(h, ".claude"), 0o755)
+	settings := filepath.Join(h, ".claude", "settings.json")
+	original := "{\n  \"zeta\": 1,\n  \"hooks\": {\"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"echo hi\"}]}]},\n  \"alpha\": [1.50, true]\n}\n"
+	os.WriteFile(settings, []byte(original), 0o600)
+	run := func(args ...string) (int, string) {
+		var out, errOut bytes.Buffer
+		code := runCLIWith(context.Background(), args, findCommand(args), &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+	if code, out := run("skill", "setup", "--dry-run"); code != 0 || !strings.Contains(out, "created") {
+		t.Fatalf("dry run: %d %s", code, out)
+	}
+	if data, _ := os.ReadFile(settings); string(data) != original {
+		t.Fatal("a dry run changed settings")
+	}
+	if code, out := run("skill", "setup"); code != 0 || strings.Contains(out, "Codex") {
+		t.Fatalf("setup (Claude Code only, Codex not installed): %d %s", code, out)
+	}
+	skill := filepath.Join(h, ".claude", "skills", "atlantis", "SKILL.md")
+	if data, err := os.ReadFile(skill); err != nil || !strings.HasPrefix(string(data), "---\nname: atlantis\n") {
+		t.Fatalf("SKILL.md: %v", err)
+	}
+	data, _ := os.ReadFile(settings)
+	s := string(data)
+	if !strings.Contains(s, "echo hi") || !strings.Contains(s, "skill hook") || strings.Index(s, "zeta") > strings.Index(s, "alpha") ||
+		!strings.Contains(s, "1.50") {
+		t.Fatalf("settings after setup:\n%s", s)
+	}
+	if _, out := run("skill", "setup"); strings.Contains(out, "added") || strings.Contains(out, "created") {
+		t.Fatalf("setup again: %s", out)
+	}
+	if _, out := run("skill", "status", "--json"); !strings.Contains(out, `"hook_state": "current"`) {
+		t.Fatalf("status: %s", out)
+	}
+	// Session naming: kept unless said again.
+	run("skill", "setup", "--session-naming")
+	run("skill", "setup")
+	if data, _ := os.ReadFile(skill); !strings.Contains(string(data), "session rename") {
+		t.Fatal("session naming not kept")
+	}
+	// Someone else's atlantis skill: left alone unless --force.
+	other := filepath.Join(h, ".agents", "skills", "atlantis")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "SKILL.md"), []byte("mine"), 0o644)
+	if code, _ := run("skill", "setup", "--agent", "codex"); code != 1 {
+		t.Fatal("a foreign skill replaced")
+	}
+	if code, _ := run("skill", "setup", "--agent", "codex", "--force"); code != 0 {
+		t.Fatal("--force")
+	}
+	if code, _ := run("skill", "remove"); code != 0 {
+		t.Fatal("remove")
+	}
+	if _, err := os.Stat(skill); err == nil {
+		t.Fatal("skill not removed")
+	}
+	if data, _ := os.ReadFile(settings); strings.Contains(string(data), "skill hook") || !strings.Contains(string(data), "echo hi") {
+		t.Fatalf("settings after remove:\n%s", data)
+	}
+	if code, _ := run("skill", "setup", "--agent", "nope"); code != 2 {
+		t.Fatal("--agent nope")
+	}
+	// The hook: nothing outside atlantis; where it is, inside.
+	t.Setenv("REX_BLOCK", "")
+	if _, out := run("skill", "hook"); out != "" {
+		t.Fatalf("hook outside: %q", out)
+	}
+	t.Setenv("REX_BLOCK", "block:1234abcd-0")
+	t.Setenv("REX_SESSION", "session:99999999-0")
+	if _, out := run("-S", filepath.Join(h, "none.sock"), "skill", "hook"); !strings.Contains(out, "block 1234abcd") {
+		t.Fatalf("hook inside: %q", out)
+	}
+}

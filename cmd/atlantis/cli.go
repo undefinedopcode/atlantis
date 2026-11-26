@@ -10,6 +10,7 @@ package main
 //	atlantis config check|reload
 //	atlantis window ls|new|inspect|focus|rename|close|move
 //	atlantis capture | send | send-key           (block capture|send|send-key)
+//	atlantis run | split, block ls|close
 //	atlantis client ls|inspect, actions, keymap
 //	atlantis events | wait | api call|list|describe
 //	atlantis server start|logs
@@ -47,14 +48,15 @@ type command struct {
 
 // cli is one invocation: global flags, where output goes.
 type cli struct {
-	server    string
-	timeout   time.Duration
-	autostart bool
-	verbose   bool
-	clientRef string // -C: a client, for commands about one
-	out, err  io.Writer
-	ctx       context.Context
-	name      string // the command's full name, for messages
+	server     string
+	timeout    time.Duration
+	autostart  bool
+	verbose    bool
+	clientRef  string // -C: a client, for commands about one
+	wantEvents bool   // keep the connection's events (for waiting on them)
+	out, err   io.Writer
+	ctx        context.Context
+	name       string // the command's full name, for messages
 }
 
 // exitError: an exit status of its own, the message (if any) already shown.
@@ -89,7 +91,18 @@ func commands() map[string]*command {
 		"send-key": sendKey,
 		"block": {summary: "blocks (terminals)", sub: map[string]*command{
 			"capture": capture, "send": send, "send-key": sendKey,
+			"ls":    {summary: "a session's blocks (-w: a window's; -A: every session's)", run: cmdBlockLs},
+			"close": {summary: "close terminals (their programs end): close BLOCK...", run: cmdBlockClose},
 		}},
+		"skill": {summary: "the guide coding agents (Claude Code, Codex, OpenCode, Pi) get for atlantis", sub: map[string]*command{
+			"status": {summary: "what is installed where", run: cmdSkillStatus},
+			"setup":  {summary: "install it (and Claude Code's session hook): setup [--agent NAME] [--project] [--session-naming]", run: cmdSkillSetup},
+			"remove": {summary: "take it out again", run: cmdSkillRemove},
+			"show":   {summary: "print the guide", run: cmdSkillShow},
+			"hook":   {summary: "(Claude Code's SessionStart hook: where the agent is)", run: cmdSkillHook},
+		}},
+		"run":   {summary: "a command in a new terminal (a window, or --split DIR beside a block): run [--wait] -- COMMAND...", run: cmdRun},
+		"split": {summary: "a terminal beside a block (right, or --split DIR): split [-- COMMAND...]", run: cmdSplit},
 		"client": {summary: "the clients connected", sub: map[string]*command{
 			"ls":      {summary: "clients (--all: command lines too)", run: cmdClientLs},
 			"inspect": {summary: "a client, its sessions and actions: inspect [CLIENT]", run: cmdClientInspect},
@@ -339,7 +352,11 @@ func (c *cli) connect(start bool) (*client.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := client.Dial(c.ctx, ep, client.Options{Timeout: c.timeout})
+	opts := client.Options{Timeout: c.timeout}
+	if c.wantEvents {
+		opts.Events = 4096
+	}
+	conn, err := client.Dial(c.ctx, ep, opts)
 	var de *client.DialError
 	if err == nil || !start || !c.autostart || c.server != "" || !errors.As(err, &de) {
 		return conn, err
@@ -356,8 +373,10 @@ func (c *cli) connect(start bool) (*client.Conn, error) {
 		nc.Close()
 	}
 	fmt.Fprintf(c.err, "atlantis: started a server (its log: %s/server.log)\n", defaultStateDir())
-	return client.Dial(c.ctx, ep, client.Options{Timeout: c.timeout})
+	return client.Dial(c.ctx, ep, opts)
 }
+
+func (c *cli) env(name string) string { return os.Getenv(name) }
 
 func (c *cli) call(conn *client.Conn, method string, payload object) (object, error) {
 	r, err := conn.Call(c.ctx, method, payload)
