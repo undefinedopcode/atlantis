@@ -54,6 +54,13 @@ func TestValidation(t *testing.T) {
 	refused("rows a string", terminalCreator+".resize", map[string]any{"session_id": sid, "block_id": a,
 		"args": map[string]any{"rows": "x", "columns": 80}}, "rows")
 
+	// A method newer than the connection's revision, before its arguments.
+	old := connect(t, url, map[string]any{"api_revision": 21, "api_min_revision": 8})
+	if _, e := old.call("session.transfer_window", map[string]any{}); e == nil || e["code"] != "revision_too_low" ||
+		!strings.Contains(e["message"].(string), "needs API revision 22, but this connection uses revision 21") {
+		t.Fatalf("transfer_window at 21: %v", e)
+	}
+
 	// Both bounds spellings Rex takes.
 	r.must("session.float_block", map[string]any{"session_id": sid, "block_id": a, "bounds": []any{0.1, 0.1, 0.5, 0.5}})
 }

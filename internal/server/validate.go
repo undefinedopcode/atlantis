@@ -53,6 +53,36 @@ func loadSchemas() {
 	}
 }
 
+// methodRevisions: the API revision each method came in, below which Rex
+// refuses it with revision_too_low (probed on the official server: every
+// method called at revision 0). Methods of revision 0 aren't listed.
+var methodRevisions = map[string]int{
+	"com.superlogical.terminal.modes":                  3,
+	"com.superlogical.terminal.blob_read":              6,
+	"session.set_layer_state":                          9,
+	"com.superlogical.terminal.upload_begin":           11,
+	"com.superlogical.terminal.download_begin":         13,
+	"com.superlogical.terminal.ports":                  15,
+	"focus_history.reverse":                            19,
+	"client.undo_close":                                20,
+	"session.transfer_window":                          22,
+	"com.superlogical.fs.upload_begin":                 23,
+	"com.superlogical.fs.download_begin":               23,
+	"com.superlogical.terminal.program_resume_records": 24,
+}
+
+// checkRevision refuses a method newer than the connection's revision, as
+// Rex does, before looking at its arguments.
+func checkRevision(method string, rev int) error {
+	need, ok := methodRevisions[method]
+	if !ok || rev >= need {
+		return nil
+	}
+	return &apiError{"revision_too_low", fmt.Sprintf(
+		"method %q needs API revision %d, but this connection uses revision %d (the server supports %d to %d)",
+		method, need, rev, apiMinRevision, apiRevision)}
+}
+
 // validateRequest checks a request's payload against its method's schema.
 // A method the catalogue doesn't describe isn't checked.
 func validateRequest(method string, a object) error {

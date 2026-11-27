@@ -86,16 +86,22 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	case "hosts.remove":
 		return s.hostsRemoveLocked(a)
 	case "block_creator.list":
-		return object{"creators": []any{object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
+		creators := []any{}
+		if !s.opts.NoFS {
+			creators = append(creators, s.fsCreatorEntry())
+		}
+		creators = append(creators, object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
 			"description": "A terminal that runs a shell or any other command-line program.",
 			"api":         terminalAPI(),
 			"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell",
-				"description": "A terminal that runs the user's shell, or a command you choose."}}}}}, nil
+				"description": "A terminal that runs the user's shell, or a command you choose."}}})
+		return object{"creators": creators}, nil
 	}
 
 	// The rest are about a session (and perhaps a block in it).
 	if !strings.HasPrefix(method, "session.") && !strings.HasPrefix(method, "block.") &&
-		!strings.HasPrefix(method, terminalCreator+".") && method != "data.connect" && method != "client.key" {
+		!strings.HasPrefix(method, terminalCreator+".") && !strings.HasPrefix(method, fsCreator+".") &&
+		method != "data.connect" && method != "client.key" {
 		return nil, &apiError{"method_not_found", "method not implemented: " + method}
 	}
 	v := s.session(str(a, "session_id"))
@@ -352,7 +358,8 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 	// Block methods.
 	switch {
 	case method == "session.describe_block", method == "block.close", method == "client.key",
-		method == "block.event", method == "block.method", strings.HasPrefix(method, terminalCreator+"."):
+		method == "block.event", method == "block.method", strings.HasPrefix(method, terminalCreator+"."),
+		strings.HasPrefix(method, fsCreator+"."):
 	default:
 		return nil, &apiError{"method_not_found", "method not implemented: " + method}
 	}
@@ -395,16 +402,24 @@ func (s *Server) dispatch(c *client, method string, a object) (any, error) {
 		if args == nil {
 			args = object{}
 		}
-		return s.terminalMethod(c, v, b, str(a, "method"), args)
+		return s.blockMethodLocked(c, v, b, str(a, "method"), args)
 	}
 	if name, ok := strings.CutPrefix(method, b.Creator+"."); ok {
 		args, _ := a["args"].(map[string]any)
 		if args == nil {
 			args = object{}
 		}
-		return s.terminalMethod(c, v, b, name, args)
+		return s.blockMethodLocked(c, v, b, name, args)
 	}
 	return nil, &apiError{"method_not_found", "method not implemented: " + method}
+}
+
+// blockMethodLocked runs a method of the block's creator.
+func (s *Server) blockMethodLocked(c *client, v *model.Session, b *model.Block, name string, args object) (any, error) {
+	if fsOf(b) != nil {
+		return s.fsMethod(c, v, b, name, args)
+	}
+	return s.terminalMethod(c, v, b, name, args)
 }
 
 func step(method string) int {

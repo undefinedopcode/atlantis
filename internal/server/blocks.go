@@ -23,6 +23,9 @@ const (
 
 // factory starts a terminal for each block a layout asks for.
 func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, error) {
+	if spec.Flavor == fsFlavor {
+		return s.newFSBlock(spec)
+	}
 	if spec.Flavor != shellFlavor {
 		return nil, bad("unknown block flavor " + spec.Flavor)
 	}

@@ -76,6 +76,7 @@ func serve(args []string) {
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
 	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
 	restore := flag.Bool("restore", true, "keep sessions across restarts (in the state directory)")
+	noFS := flag.Bool("no-fs", false, "leave out the fs block, so that clients cannot copy files to or from this machine with rex cp")
 	resume := flag.Bool("program-resume", os.Geteuid() != 0,
 		"let programs say how to start them again (OSC 7577), and do so on restore (default off as root)")
 	configPath := flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
@@ -105,7 +106,7 @@ func serve(args []string) {
 		defer f.Close()
 		traceTo = f
 	}
-	srv := server.New(server.Options{Shell: *shell, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
+	srv := server.New(server.Options{Shell: *shell, NoFS: *noFS, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
 		Stop: func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }})

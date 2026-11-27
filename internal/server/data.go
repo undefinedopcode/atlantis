@@ -40,6 +40,20 @@ type ticket struct {
 	kind     string
 	upload   *uploadFile
 	download string
+	// An fs block's transfer (fs.go).
+	fsUp   *fsUpload
+	fsDown *fsDownload
+}
+
+// fsBlock: the fs block a ticket holds a waiting place in, if any.
+func (t *ticket) fsBlock() *fsBlock {
+	switch {
+	case t.fsUp != nil:
+		return t.fsUp.block
+	case t.fsDown != nil:
+		return t.fsDown.block
+	}
+	return nil
 }
 
 // dataStream is an open (or recently lost) terminal stream, resumable by its
@@ -87,6 +101,9 @@ func (s *Server) sweepLocked() {
 		if now.After(t.expires) {
 			if t.upload != nil {
 				go t.upload.batch.fail(errors.New("the upload never connected"))
+			}
+			if f := t.fsBlock(); f != nil {
+				f.release()
 			}
 			delete(s.tickets, tok)
 		}
@@ -149,6 +166,11 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		key := base64.RawURLEncoding.EncodeToString(hello[1:])
 		t := s.tickets[key]
 		delete(s.tickets, key) // a ticket works once, even if this fails
+		if t != nil {
+			if f := t.fsBlock(); f != nil {
+				f.release() // no longer waiting
+			}
+		}
 		if t == nil || time.Now().After(t.expires) || t.principal.Key() != principal.Key() {
 			break
 		}
@@ -168,9 +190,14 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
-			if t.upload != nil {
+			switch {
+			case t.fsUp != nil:
+				s.serveFSUpload(ctx, conn, t.fsUp)
+			case t.fsDown != nil:
+				s.serveFSDownload(ctx, conn, t.fsDown)
+			case t.upload != nil:
 				s.serveUpload(ctx, conn, t.upload)
-			} else {
+			default:
 				s.serveDownload(ctx, conn, t.download)
 			}
 			return

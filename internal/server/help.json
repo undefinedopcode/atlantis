@@ -9288,6 +9288,130 @@
      "description": "Terminal write operation."
     }
    ]
+  },
+  {
+   "creator": "com.superlogical.fs",
+   "flavors": [
+    "com.superlogical.fs.fs"
+   ],
+   "methods": [
+    {
+     "name": "download_begin",
+     "invoke": {
+      "method": "com.superlogical.fs.download_begin"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "type": "string"
+       },
+       "paths": {
+        "type": [
+         "null",
+         "array"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "recursive": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "ref",
+       "paths"
+      ],
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "ticket": {
+        "type": "string"
+       },
+       "expires_in_ms": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "roots": {
+        "type": "integer"
+       },
+       "entries": {
+        "type": "integer"
+       },
+       "size": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "ticket",
+       "expires_in_ms",
+       "roots",
+       "entries",
+       "size"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Send files and directories (paths may be patterns) to the client as a tar over a rex.data.bytes.v1 stream."
+    },
+    {
+     "name": "upload_begin",
+     "invoke": {
+      "method": "com.superlogical.fs.upload_begin"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "ref": {
+        "type": "string"
+       },
+       "path": {
+        "type": "string"
+       },
+       "roots": {
+        "type": "integer"
+       },
+       "entries": {
+        "type": "integer"
+       },
+       "size": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "ref",
+       "roots",
+       "entries",
+       "size"
+      ],
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "ticket": {
+        "type": "string"
+       },
+       "expires_in_ms": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "ticket",
+       "expires_in_ms",
+       "path"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Receive files and directories from the client as a tar over a rex.data.bytes.v1 stream, put in place by cp's rules once all of it has arrived."
+    }
+   ]
   }
  ]
 }

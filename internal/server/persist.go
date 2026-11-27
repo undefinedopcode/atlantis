@@ -182,7 +182,9 @@ func (s *Server) RestoreSessions() (int, error) {
 		}
 		for id, b := range v.Blocks {
 			if err := s.restoreBlock(v.ID, b, extras[id], when); err != nil {
-				s.opts.Logf("restoring %s: %v", id, err)
+				if err != errFSNotRestored {
+					s.opts.Logf("restoring %s: %v", id, err)
+				}
 				v.RemoveBlock(id)
 			}
 		}
@@ -194,7 +196,14 @@ func (s *Server) RestoreSessions() (int, error) {
 	return n, nil
 }
 
+// errFSNotRestored: fs blocks are left out of a restore, as in Rex; their
+// clients have gone with the server.
+var errFSNotRestored = errors.New("fs blocks are not restored")
+
 func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string]any, when string) error {
+	if b.Creator == fsCreator {
+		return errFSNotRestored
+	}
 	if b.Creator != terminalCreator || b.Flavor != shellFlavor {
 		return fmt.Errorf("can't restore a %s block", b.Flavor)
 	}

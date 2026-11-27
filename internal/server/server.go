@@ -34,7 +34,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 21
+	apiRevision    = 24
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20
@@ -66,6 +66,9 @@ type Options struct {
 	// ResumeHelper runs a resumed command in a restored shell: it is
 	// typed, with a file holding {argv, cwd}, at the shell's prompt.
 	ResumeHelper []string
+	// NoFS leaves out the fs block (fs.go), so rex cp can't copy files to
+	// or from this machine.
+	NoFS bool
 	// Stop ends the process (server.stop); nil: it can't be stopped so.
 	Stop func()
 	// ExitEmpty: Empty() reports when the last session has gone.
@@ -444,7 +447,11 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// Refused before anything runs, as Rex refuses it (validate.go).
-		if err := validateRequest(req.Method, args); err != nil {
+		err = checkRevision(req.Method, c.revision)
+		if err == nil {
+			err = validateRequest(req.Method, args)
+		}
+		if err != nil {
 			s.mu.Lock()
 			if !s.closed && c.conn == conn {
 				s.respondLocked(c, conn, id, req.Method, c.seq, nil, err)

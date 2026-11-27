@@ -24,12 +24,19 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–21. It answers
-  `min(client api_revision, 21)`; a client naming none gets 21. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–24. It answers
+  `min(client api_revision, 24)`; a client naming none gets 24. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
   `client{id, reconnect_token, resumed?}`.
+- **Methods by revision.** A method newer than the connection's
+  revision is refused with `revision_too_low` before its arguments are
+  looked at, as Rex does: `modes` (3), `blob_read` (6),
+  `session.set_layer_state` (9), the terminal's `upload_begin` (11) and
+  `download_begin` (13), `ports` (15), `focus_history.reverse` (19),
+  `client.undo_close` (20), `session.transfer_window` (22), the fs
+  block's methods (23) and `program_resume_records` (24).
 - **Revisions in the status.** `server.status`, and so the `server_status`
   in a `session.bootstrap` reply, carry `api_revision` and
   `api_min_revision` too (API revision 2). Rex's app reads them from a
@@ -379,6 +386,56 @@ relative path starts at the terminal's foreground program's directory
 (`not_found` / `bad_request` otherwise). The server sends binary messages
 of at most 64 KiB, then closes 1000; a read error closes 1011.
 
+
+## The fs block (`rex cp`, revision 23)
+
+`com.superlogical.fs`, flavor `com.superlogical.fs.fs`, copies trees of
+files to and from a client. It has no view: a client makes it with
+`session.new_block` (so it needs a session; `rex cp` uses whichever it
+finds) and closes it with `block.close`. Its one option, `working_dir`
+(absolute or `~`, must be a directory; default home), is where relative
+paths start; it doesn't limit what can be reached. `--no-fs` leaves the
+block out (not listed, not creatable). fs blocks aren't kept across a
+restart. A block holds at most 16 transfers whose stream hasn't opened
+(`conflict` past that).
+
+Both methods hand out a `rex.data.bytes.v1` ticket for one stream that
+carries a plain PAX tar: relative `/` names, a directory before what it
+holds, regular files, directories and symlinks with their permission
+bits (no setuid, setgid or sticky) and times; no owners. Each side ends
+its output with an empty binary message. The stream closes 1000 when
+done, 4006 `data stream broke a rule` when the tar breaks one, 1011
+`data provider failed` when files can't be read or written.
+
+**Upload.** `upload_begin {ref: "upload:<uuid>", path?, roots, entries,
+size}` → `{ticket, expires_in_ms, path}` (absolute). `path` follows cp:
+an existing directory is copied into; otherwise the one root takes that
+name (a trailing `/` says it must be a directory; empty is the working
+directory). The call refuses two or more roots onto one name, a missing
+parent (`not_found`), and a size that would leave less than 2 GiB free
+(`too_large`). The server sends its empty message at once; the tar is
+unpacked into a hidden `.rex-upload-*` directory beside the destination
+and checked as hostile: absolute or `..` names, a name twice, hard
+links, devices, writing through a symlink the tar made, an entry before
+its directory, more entries, roots or bytes than announced, and a tar
+without its end marker are refused. Only after the client's empty
+message and the whole tar checking out are the top-level entries moved
+into place: a file replaces a file, a directory is merged into an
+existing one, and a file against a directory (either way) is refused
+before anything moves. The staging directory is always removed.
+
+**Download.** `download_begin {ref: "download:<uuid>", paths,
+recursive?}` → `{ticket, expires_in_ms, roots, entries, size}`. Each
+path may be a `filepath.Match` pattern (no `**`); each match becomes a
+top-level entry named by its last part. A named symlink is followed;
+links inside directories are sent as links; devices, FIFOs and sockets
+inside are skipped. Refused: a directory without `recursive`, a pattern
+matching nothing (`not_found`), a bad pattern, two matches with one
+name, and a match that isn't a file or directory. The tree is walked
+during the call and the stream sends exactly what was counted; a file
+that shrinks or can't be read by then closes 1011 without the empty
+message. The client's empty message may come at once; anything else it
+sends is dropped.
 
 ## Sessions across restarts
 

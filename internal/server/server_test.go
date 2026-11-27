@@ -85,7 +85,7 @@ func connect(t *testing.T, url string, hello map[string]any) *rex {
 	}
 	hello["type"] = "hello"
 	if _, ok := hello["api_revision"]; !ok {
-		hello["api_revision"], hello["api_min_revision"] = 18, 8
+		hello["api_revision"], hello["api_min_revision"] = apiRevision, 8
 	}
 	hello["client"] = map[string]any{"name": "test", "kind": "app", "platform": "linux"}
 	r.write(hello)
@@ -260,7 +260,7 @@ func typeText(r *rex, session, block, text string) {
 func TestHandshake(t *testing.T) {
 	_, url := start(t)
 	r := connect(t, url, nil)
-	if r.welcome["api_revision"] != 18.0 || r.welcome["protocol"] != controlProtocol {
+	if r.welcome["api_revision"] != float64(apiRevision) || r.welcome["protocol"] != controlProtocol {
 		t.Fatalf("welcome %v", r.welcome)
 	}
 	c := r.welcome["client"].(map[string]any)
