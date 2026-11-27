@@ -8,8 +8,9 @@ show it, so it can be checked against Rex itself.
 ## Build
 
 ```sh
-scripts/build.sh          # bin/atlantis
-eval "$(scripts/build.sh env)"; go test -race ./...
+make                      # bin/atlantis (scripts/build.sh)
+make test                 # go test -race ./...
+make install              # ~/.local/bin/atlantis; PREFIX=/usr/local for another
 ```
 
 Terminals are kept in libghostty-vt (the snapshots clients start from), built
