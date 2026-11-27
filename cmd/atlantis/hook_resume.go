@@ -9,9 +9,10 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/undefinedopcode/atlantis/internal/proc"
 	"github.com/undefinedopcode/atlantis/internal/resume"
@@ -57,25 +58,24 @@ func readHookInput(r *os.File) hookInput {
 }
 
 // claudeAbove: the Claude Code process this hook runs under, and its
-// arguments after the program. CLAUDE_PID, if Claude Code set it and it is
-// above us; otherwise the nearest process above that is claude.
+// arguments after the program: the nearest process above that is claude,
+// in this hook's session (its terminal's). Not CLAUDE_PID: one inherited
+// from a Claude Code further out (a claude started from another's shell)
+// would name that one.
 func claudeAbove(rule *resume.Rule) (int, []string) {
-	want, _ := strconv.Atoi(os.Getenv("CLAUDE_PID"))
-	var found int
-	var foundArgs []string
+	ours, err := unix.Getsid(0)
+	if err != nil {
+		return 0, nil
+	}
 	for pid, i := os.Getppid(), 0; pid > 1 && i < 32; pid, i = proc.Parent(pid), i+1 {
-		args, ok := resume.ProgramArgs(rule, resume.Live(pid, 0))
-		if !ok {
-			continue
+		if sid, err := unix.Getsid(pid); err != nil || sid != ours {
+			return 0, nil // out of this terminal's session
 		}
-		if want == 0 || pid == want {
+		if args, ok := resume.ProgramArgs(rule, resume.Live(pid, 0)); ok {
 			return pid, args
 		}
-		if found == 0 {
-			found, foundArgs = pid, args
-		}
 	}
-	return found, foundArgs
+	return 0, nil
 }
 
 // claudeResumeReport is the OSC 7577 sequence to write, or "" and why not.
