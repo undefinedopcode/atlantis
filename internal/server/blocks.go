@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -389,8 +390,9 @@ func formatMethod(t *term.Terminal, args object) (any, error) {
 
 // resumeRecords is program_resume_records: the terminal's records, newest
 // first, as Rex describes them. The newest is the one a restart resumes
-// (when program resume is on), and atlantis resumes it without asking:
-// a record is only taken when it is signed with the terminal's token.
+// (when program resume is on and a rule trusts it, see package resume);
+// resume_command is what it would run, when that isn't the command as
+// reported.
 func (s *Server) resumeRecords(t *term.Terminal) []any {
 	out := []any{}
 	for i, r := range t.ResumeRecords() {
@@ -407,11 +409,20 @@ func (s *Server) resumeRecords(t *term.Terminal) []any {
 		if r.Cwd != "" {
 			rec["cwd"] = r.Cwd
 		}
-		if s.opts.ProgramResume {
-			if i == 0 {
-				rec["chosen"] = true
+		if i == 0 {
+			rec["chosen"] = true
+		}
+		v, _ := s.resumeVerdict(t, r)
+		rec["trusted"] = v.Trusted
+		if v.Rule != "" {
+			rec["rule"] = v.Rule
+		}
+		if v.Trusted {
+			if !slices.Equal(v.Command, r.Argv) {
+				rec["resume_command"] = v.Command // what a restart runs (atlantis's addition)
 			}
-			rec["trusted"], rec["rule"] = true, "osc7577_token"
+		} else {
+			rec["untrusted_reason"] = v.Reason
 		}
 		out = append(out, rec)
 	}

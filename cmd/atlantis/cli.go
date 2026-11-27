@@ -99,7 +99,7 @@ func commands() map[string]*command {
 			"setup":  {summary: "install it (and Claude Code's session hook): setup [--agent NAME] [--project] [--session-naming]", run: cmdSkillSetup},
 			"remove": {summary: "take it out again", run: cmdSkillRemove},
 			"show":   {summary: "print the guide", run: cmdSkillShow},
-			"hook":   {summary: "(Claude Code's SessionStart hook: where the agent is)", run: cmdSkillHook},
+			"hook":   {summary: "(Claude Code's SessionStart hook: where the agent is, and how to resume it)", run: cmdSkillHook},
 		}},
 		"run":   {summary: "a command in a new terminal (a window, or --split DIR beside a block): run [--wait] -- COMMAND...", run: cmdRun},
 		"split": {summary: "a terminal beside a block (right, or --split DIR): split [-- COMMAND...]", run: cmdSplit},

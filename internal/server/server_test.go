@@ -1186,22 +1186,29 @@ body="pid=$$:time=$(date +%s):argv=$(b "$0"),$(b "$1"):cwd=$(b "$PWD")"
 mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha256sum | cut -c1-64)
 printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
 echo "resumer $1 running"
-exec sleep 60
+sleep 60
 `), 0o755)
+	// A rule that trusts it (a script that went on to exec another program
+	// wouldn't be: the process that reported has to be the program).
+	cfg := filepath.Join(state, "init.lua")
+	os.WriteFile(cfg, []byte(fmt.Sprintf(`rex.set("resume.trust.resumer", { command = { %q, { "first", "prompt" } } })`, script)), 0o644)
 	// A stand-in for atlantis _resume: says what it was given.
 	helper := []string{"/bin/sh", "-c", `echo "helper: $(cat "$0")"`}
-	opts := Options{StateDir: state, Persist: true, ProgramResume: true, ResumeHelper: helper}
+	opts := Options{StateDir: state, Persist: true, ProgramResume: true, ResumeHelper: helper, ConfigPath: cfg}
 	srv, url := startWith(t, opts)
 	r := connect(t, url, nil)
 	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh"}}}
 	first := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": "/tmp",
 		"command": []any{script, "first"}}}}
+	other := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": "/tmp",
+		"command": []any{script, "other"}}}}
 	sid := r.must("session.create", map[string]any{"label": "resume", "initial_windows": []any{
-		map[string]any{"layout": shell}, map[string]any{"layout": first}}})["session_id"].(string)
+		map[string]any{"layout": shell}, map[string]any{"layout": first}, map[string]any{"layout": other}}})["session_id"].(string)
 	view := r.must("session.attach", map[string]any{"session_id": sid})["view"].(map[string]any)
 	windows := view["windows"].([]any)
 	shellBlock := windows[0].(map[string]any)["focused_block_id"].(string)
 	firstBlock := windows[1].(map[string]any)["focused_block_id"].(string)
+	otherBlock := windows[2].(map[string]any)["focused_block_id"].(string)
 	typeText(r, sid, shellBlock, script+" prompt\r")
 	screen := func(r *rex, block string) string {
 		return r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
@@ -1233,9 +1240,18 @@ exec sleep 60
 	when, _ := time.Parse(time.RFC3339, fmt.Sprint(rec["reported_at"]))
 	tmp, _ := filepath.EvalSymlinks("/tmp") // /private/tmp on macOS
 	cwd, _ := filepath.EvalSymlinks(fmt.Sprint(rec["cwd"]))
-	if owner == nil || owner["pid"] == nil || rec["program"] != "resumer" || rec["chosen"] != true || rec["trusted"] != true ||
+	if owner == nil || owner["pid"] == nil || rec["program"] != "resumer" || rec["chosen"] != true || rec["trusted"] != true || rec["rule"] != "resumer" ||
 		fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first"}) || cwd != tmp || time.Since(when) > time.Minute {
 		t.Fatalf("program_resume_records: %v", rec)
+	}
+	// No rule names "other": reported, not trusted, so not saved.
+	for end := time.Now().Add(5 * time.Second); len(records(otherBlock)) == 0 && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	recs = r.must("com.superlogical.terminal.program_resume_records", map[string]any{"session_id": sid,
+		"block_id": otherBlock})["records"].([]any)
+	if len(recs) != 1 || recs[0].(map[string]any)["trusted"] != false || recs[0].(map[string]any)["untrusted_reason"] != "no_rule" {
+		t.Fatalf("untrusted record: %v", recs)
 	}
 	srv.Close()
 
@@ -1262,6 +1278,10 @@ exec sleep 60
 		t.Fatalf("no banner:\n%s", got)
 	} else if banner, _, _ := strings.Cut(got[i:], " ──"); !strings.HasPrefix("resuming "+script+" first", strings.TrimSuffix(banner, "...")) {
 		t.Fatalf("banner %q, for %s", banner, script)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := screen(r2, otherBlock); strings.Count(got, "resumer other running") != 1 || strings.Contains(got, "resuming") {
+		t.Fatalf("resumed what no rule trusts:\n%s", got)
 	}
 	// The shell: the helper typed, with the argv and directory in a file.
 	want, _ := json.Marshal(map[string]any{"argv": []string{script, "prompt"}, "cwd": dir})

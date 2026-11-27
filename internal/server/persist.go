@@ -57,7 +57,7 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 				extra["shell"] = sh
 			}
 			if s.opts.ProgramResume {
-				if r := resumeOf(t); r != nil {
+				if r := s.resumeOf(t); r != nil {
 					extra["resume"] = r
 				}
 			}

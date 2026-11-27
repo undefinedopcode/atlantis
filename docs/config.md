@@ -41,6 +41,66 @@ Prompts need a client at API revision 17 or later. Actions run one at a
 time per configuration (a Lua state isn't concurrent), so one waiting on
 a prompt holds up others until it is answered.
 
+## Resume rules
+
+After a restart, a terminal whose program said how to start it again
+(OSC 7577, docs/protocol.md) runs that command, if a rule trusts it. Rules
+are settings, as in Rex:
+
+```lua
+rex.set("resume.trust.claude.dir", { "~/code", "/srv/work" })   -- only there
+rex.set("resume.trust.claude.flags.--dangerously-skip-permissions", false)
+rex.set("resume.trust.codex", false)                            -- never
+rex.set("resume.trust.nvim", {
+  command = { "nvim", "-S", rex.match.under("~/.local/state/nvim/sessions") },
+})
+rex.set("resume.trust.lazygit", { command = { "lazygit" }, dir = "~/code" })
+rex.set("resume.defaults", false)                               -- no built-in rules
+```
+
+- **Built in:** `claude` (`claude --resume <uuid>`, Claude Code's flags from
+  its `--help`: 45 kept, such as `--model` and `--permission-mode`, and 12
+  dropped, such as `--continue`; `--print` and the other flags aren't
+  listed, so such a run isn't resumed), `codex` (`codex resume <uuid>`) and
+  `opencode` (`opencode --session <id>`).
+- **A rule** is `command` (the program's name, which matches only that
+  name, or an absolute path; then strings, `{ "a", "b" }` for either,
+  `rex.match.uuid`, `rex.match.id` (1–128 letters, digits, `_`) or
+  `rex.match.under(dir)`), `flags` (`["--x"] = "keep"` or `"drop"`, or
+  `{ "keep", values = 1 | "optional" | "many" }`) and `dir` (one or a
+  list; `~` is the server's home). A rule without `flags` trusts its
+  command with nothing after it.
+- **Changes** to a rule (`.dir`, `.command`, `.flags.<flag>`) and whole
+  rules apply in order. A mistake leaves the rule out, with a warning at
+  its line; `resume.defaults = false` leaves out every built-in rule,
+  changed or not, but not one set in full. Other `rex.set` keys are
+  Rex's; atlantis warns and ignores them.
+- **What is checked**, while the program runs: the command matches a rule;
+  the process that reported is the program the command starts (`claude`,
+  `/path/to/claude`, `node /path/to/claude`, a script under its
+  interpreter); only shells stand between it and the terminal's first
+  process (not a sandbox); every flag it was started with is listed, with
+  the right values; and its directory is allowed. The command a restart
+  runs is the reported command part and then **the flags the rule keeps
+  from the process's own command line**: nothing else the program said.
+  At the restart, the rules then in force must trust the saved command
+  again (links followed, for `dir` and `rex.match.under`). A record no
+  rule trusts when the server stops isn't saved.
+- `program_resume_records` gives each record's `trusted` and `rule`, or
+  `untrusted_reason` (`no_rule`, `program_differs`, `wrapped`,
+  `flag_not_listed`, `flag_value`, `flags_differ`, `dir_not_allowed`,
+  `launch_unreadable`, `config_incomplete`), and `resume_command` when a
+  restart would run something other than the command as reported.
+  `atlantis config check` lists the rules in force, what the file changed,
+  and those not in force. If the file has never loaded, nothing is
+  trusted until it does.
+
+Claude Code doesn't report for itself. `atlantis skill setup` installs a
+`SessionStart` hook (`atlantis skill hook`) that reports `claude --resume
+<session> <flags>` for it, signed with the terminal's token: in atlantis's
+terminals, Rex's, and PuddleJumper's local tabs. Rex's own hook (`rex
+skill setup`) works with atlantis too.
+
 ## Methods
 
 - `client.keymap {actions?, defaults?, overrides?, server_actions?}` →

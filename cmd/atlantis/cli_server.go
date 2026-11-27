@@ -12,6 +12,7 @@ import (
 
 	"github.com/undefinedopcode/atlantis/internal/client"
 	"github.com/undefinedopcode/atlantis/internal/config"
+	"github.com/undefinedopcode/atlantis/internal/resume"
 	"github.com/undefinedopcode/atlantis/internal/server"
 )
 
@@ -174,6 +175,9 @@ func cmdConfigCheck(c *cli, args []string) error {
 		"hosts": len(cfg.Hosts), "diagnostics": nonNil(cfg.Diagnostics)}
 	if cfg.Err != nil {
 		report["error"] = cfg.Err.Error()
+	} else {
+		rules, off := resumeRulesReport(cfg.Resume)
+		report["resume_rules"], report["resume_rules_omitted"] = rules, off
 	}
 	if *asJSON {
 		if err := c.printJSON(report); err != nil {
@@ -198,6 +202,7 @@ func nonNil(v []any) []any {
 func printConfigReport(c *cli, cfg *config.Config) {
 	if !cfg.Exists {
 		fmt.Fprintf(c.out, "%s: no file (an empty configuration)\n", cfg.Path)
+		printResumeRules(c, cfg.Resume)
 		return
 	}
 	if cfg.Err != nil {
@@ -205,6 +210,7 @@ func printConfigReport(c *cli, cfg *config.Config) {
 		return
 	}
 	fmt.Fprintf(c.out, "%s: ok\n", cfg.Path)
+	defer printResumeRules(c, cfg.Resume)
 	fmt.Fprintf(c.out, "  %d action(s), %d binding(s), %d unbinding(s), %d mode(s), %d host(s)\n",
 		len(cfg.Actions), len(cfg.Bindings), len(cfg.Removals), len(cfg.Modes), len(cfg.Hosts))
 	for _, a := range cfg.Actions {
@@ -231,6 +237,71 @@ func printConfigReport(c *cli, cfg *config.Config) {
 		fmt.Fprintf(c.out, "  bind    %-20s %s\n", text, str(b, "action"))
 	}
 	printDiagnostics(c, cfg.Diagnostics)
+}
+
+// resumeRulesReport: the program resume rules in force and those not, for
+// --json.
+func resumeRulesReport(rs *resume.Rules) ([]any, []any) {
+	rules, off := []any{}, []any{}
+	if rs == nil {
+		return rules, off
+	}
+	for _, r := range rs.List {
+		o := object{"name": r.Name, "command": r.CommandText(), "source": r.Source}
+		if len(r.Dirs) > 0 {
+			o["dir"] = r.Dirs
+		}
+		if r.HasFlag {
+			flags := object{}
+			for name, f := range r.Flags {
+				fo := object{"action": map[bool]string{true: "keep", false: "drop"}[f.Keep]}
+				if f.Values != "" {
+					fo["values"] = f.Values
+				}
+				flags[name] = fo
+			}
+			o["flags"] = flags
+		}
+		if len(r.Changes) > 0 {
+			o["changes"] = r.Changes
+		}
+		rules = append(rules, o)
+	}
+	for _, s := range rs.Off {
+		off = append(off, s)
+	}
+	return rules, off
+}
+
+// printResumeRules: which programs a restored terminal may start again.
+func printResumeRules(c *cli, rs *resume.Rules) {
+	if rs == nil {
+		return
+	}
+	fmt.Fprintf(c.out, "resume rules: %d\n", len(rs.List))
+	for _, r := range rs.List {
+		where := r.Source
+		if where != "built in" {
+			where = filepath.Base(where)
+		}
+		fmt.Fprintf(c.out, "  %s (%s)\n    command: %s\n", r.Name, where, r.CommandText())
+		if len(r.Dirs) > 0 {
+			fmt.Fprintf(c.out, "    dir: %s\n", strings.Join(r.Dirs, ", "))
+		}
+		if r.HasFlag {
+			kept, dropped := r.FlagCounts()
+			fmt.Fprintf(c.out, "    flags: %d kept, %d dropped\n", kept, dropped)
+		}
+		for _, ch := range r.Changes {
+			fmt.Fprintf(c.out, "      %s\n", ch)
+		}
+	}
+	if len(rs.Off) > 0 {
+		fmt.Fprintln(c.out, "  not in force:")
+		for _, s := range rs.Off {
+			fmt.Fprintf(c.out, "    %s\n", s)
+		}
+	}
 }
 
 func printDiagnostics(c *cli, diags []any) (errors int) {

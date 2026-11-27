@@ -245,9 +245,10 @@ as root).
 
 `program_resume_records` answers `{records:[{owner:{pid, name}, program,
 cwd?, reported_at, chosen?, trusted?, rule?, command}]}`, newest first.
-`chosen` marks the record a restart resumes (the newest, with program
-resume on); atlantis asks no one before resuming a signed record, so with
-program resume on every record is `trusted`, by rule `osc7577_token`.
+`chosen` marks the newest, the record a restart resumes if a trust rule
+trusts it (`trusted`, `rule`; else `untrusted_reason`; and atlantis's
+`resume_command`, what would run, when it isn't `command`). The rules are
+Rex's `resume.trust` settings, in init.lua: docs/config.md.
 `program_resume`, atlantis's own form from before, answers
 `{records:[{pid, argv, cwd?, time, first?}]}` (`first`: the owner is the
 terminal's first process).

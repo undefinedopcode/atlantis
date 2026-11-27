@@ -19,6 +19,10 @@
 //	rex.layout.block{flavor, options}, rex.layout.split(direction, ratio,
 //	                                                    before, after)
 //	rex.log(…)
+//	rex.set(key, value)                         -- a setting; atlantis knows
+//	                                            -- resume.* (program resume's
+//	                                            -- trust rules, see package resume)
+//	rex.match.uuid, rex.match.id, rex.match.under(dir)  -- in a rule's command
 //
 // The file runs with Lua's standard libraries and the server's permissions;
 // require finds modules beside it.
@@ -40,6 +44,8 @@ import (
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
+
+	"github.com/undefinedopcode/atlantis/internal/resume"
 )
 
 // LoadTimeout bounds running the file itself.
@@ -92,6 +98,11 @@ type Config struct {
 	Modes       []any // {name, exclusive}
 	Hosts       []object
 	Diagnostics []any
+	// Settings are rex.set's, in order (only the keys atlantis knows).
+	Settings []Setting
+	// Resume is the program resume rules in force with this file (nil when
+	// it failed to load).
+	Resume *resume.Rules
 
 	mu     sync.Mutex // one action at a time: a Lua state isn't concurrent
 	state  *lua.LState
@@ -99,6 +110,14 @@ type Config struct {
 	host   Host   // while an action runs
 	runCtx object // and its ctx (session_id, block_id, …)
 	queued []queuedAction
+}
+
+// Setting is one rex.set: tables keep their list part under "1", "2", …
+// beside their other keys, and rex.match values are {"__rexmatch": kind}.
+type Setting struct {
+	Key    string
+	Value  any
+	Source string // init.lua:12
 }
 
 type queuedAction struct {
@@ -112,6 +131,7 @@ func Load(path string, logf func(string, ...any)) *Config {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		c.Hash = ""
+		c.buildResume()
 		return c
 	}
 	c.Exists = true
@@ -141,7 +161,21 @@ func Load(path string, logf func(string, ...any)) *Config {
 		L.Close()
 		return &Config{Path: path, Exists: true, Hash: c.Hash, Err: errors.New(shortError(err))}
 	}
+	c.buildResume()
 	return c
+}
+
+// buildResume makes the resume rules from the file's resume.* settings,
+// its warnings among the file's.
+func (c *Config) buildResume() {
+	var ops []resume.Op
+	for _, st := range c.Settings {
+		ops = append(ops, resume.Op{Key: st.Key, Value: st.Value, Source: st.Source})
+	}
+	c.Resume = resume.Build(ops, resume.Home())
+	for _, d := range c.Resume.Diagnostics {
+		c.Diagnostics = append(c.Diagnostics, object{"severity": "warning", "source": d.Source, "message": d.Message})
+	}
 }
 
 // hashDir hashes the file and the Lua modules beside it, so a change to a
@@ -276,8 +310,22 @@ func (c *Config) install() {
 	L.SetGlobal("rex", rex)
 	L.SetFuncs(rex, map[string]lua.LGFunction{
 		"action": c.luaAction, "bind": c.luaBind, "unbind": c.luaUnbind, "mode": c.luaMode, "host": c.luaHost,
-		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog,
+		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog, "set": c.luaSet,
 	})
+	match := L.NewTable()
+	for _, kind := range []string{"uuid", "id"} {
+		m := L.NewTable()
+		m.RawSetString("__rexmatch", lua.LString(kind))
+		match.RawSetString(kind, m)
+	}
+	match.RawSetString("under", L.NewFunction(func(L *lua.LState) int {
+		m := L.NewTable()
+		m.RawSetString("__rexmatch", lua.LString("under"))
+		m.RawSetString("dir", lua.LString(L.CheckString(1)))
+		L.Push(m)
+		return 1
+	}))
+	rex.RawSetString("match", match)
 	block := L.NewTable()
 	block.RawSetString("call", L.NewFunction(c.luaBlockCall))
 	rex.RawSetString("block", block)
@@ -615,6 +663,70 @@ func (c *Config) luaBlockCall(L *lua.LState) int {
 	}
 	L.Push(toLua(L, out))
 	return 1
+}
+
+// luaSet is rex.set(key, value). atlantis knows resume.*; another key is
+// let be with a warning (it may be one of Rex's).
+func (c *Config) luaSet(L *lua.LState) int {
+	key := L.CheckString(1)
+	if !c.loading() {
+		L.RaiseError("rex.set works while the file loads, not in an action")
+	}
+	if key != "resume" && !strings.HasPrefix(key, "resume.") {
+		c.warn("setting: %s: atlantis doesn't have this setting, so it is ignored", key)
+		return 0
+	}
+	v, err := settingValue(L.Get(2), 0)
+	if err != nil {
+		c.warn("setting: %s: %v", key, err)
+		return 0
+	}
+	c.Settings = append(c.Settings, Setting{Key: key, Value: v, Source: c.where()})
+	return 0
+}
+
+// settingValue: a Lua value for a setting. Unlike fromLua, a table may mix
+// a list part and keys ({ "keep", values = 1 }).
+func settingValue(v lua.LValue, depth int) (any, error) {
+	t, ok := v.(*lua.LTable)
+	if !ok {
+		return fromLua(v)
+	}
+	if depth > 16 {
+		return nil, errors.New("table nested too deeply")
+	}
+	n, count := t.Len(), 0
+	t.ForEach(func(lua.LValue, lua.LValue) { count++ })
+	if n == count {
+		out := make([]any, 0, n)
+		for i := 1; i <= n; i++ {
+			e, err := settingValue(t.RawGetInt(i), depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, e)
+		}
+		return out, nil
+	}
+	out := object{}
+	var err error
+	t.ForEach(func(k, e lua.LValue) {
+		if err != nil {
+			return
+		}
+		var key string
+		switch x := k.(type) {
+		case lua.LString:
+			key = string(x)
+		case lua.LNumber:
+			key = x.String()
+		default:
+			err = errors.New("table keys must be strings or numbers")
+			return
+		}
+		out[key], err = settingValue(e, depth+1)
+	})
+	return out, err
 }
 
 func (c *Config) luaLog(L *lua.LState) int {

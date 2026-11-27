@@ -184,3 +184,49 @@ func TestMerge(t *testing.T) {
 		t.Fatalf("modes %v", m)
 	}
 }
+
+// rex.set's resume settings become trust rules, Lua tables and all.
+func TestResumeSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "init.lua")
+	os.WriteFile(path, []byte(`
+rex.set("resume.trust.codex", false)
+rex.set("resume.trust.claude.dir", { "~/code", "/srv/work" })
+rex.set("resume.trust.claude.flags.--model", { "keep", values = 1 })
+rex.set("resume.trust.nvim", {
+  command = { "nvim", "-S", rex.match.under("~/.local/state/nvim/sessions") },
+})
+rex.set("resume.trust.lazygit", { command = { "lazygit" }, dir = "~/code" })
+rex.set("resume.trust.bad", { command = { "x", rex.match.uuid }, flags = { ["--y"] = "keeep" } })
+rex.set("font.size", 13)
+`), 0o644)
+	c := Load(path, nil)
+	if c.Err != nil {
+		t.Fatal(c.Err)
+	}
+	var names []string
+	for _, r := range c.Resume.List {
+		names = append(names, r.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"claude", "lazygit", "nvim", "opencode"}) {
+		t.Fatalf("rules: %v", names)
+	}
+	claude := c.Resume.List[0]
+	if len(claude.Dirs) != 2 || claude.Changes[1] != "--model kept (init.lua:4)" {
+		t.Fatalf("claude: %v %v", claude.Dirs, claude.Changes)
+	}
+	if got := c.Resume.List[2].CommandText(); got != "nvim -S <path under ~/.local/state/nvim/sessions>" {
+		t.Fatalf("nvim: %s", got)
+	}
+	var msgs []string
+	for _, d := range c.Diagnostics {
+		msgs = append(msgs, d.(object)["source"].(string)+": "+d.(object)["message"].(string))
+	}
+	if len(msgs) != 2 || !strings.Contains(msgs[0], "init.lua:10: setting: font.size: atlantis doesn't have this setting") ||
+		!strings.Contains(msgs[1], `init.lua:9: setting: resume.trust.bad: flags: "--y": unknown action "keeep"`) {
+		t.Fatalf("diagnostics: %q", msgs)
+	}
+	// No file: the built-in rules.
+	if c := Load(filepath.Join(t.TempDir(), "none.lua"), nil); len(c.Resume.List) != 3 {
+		t.Fatalf("no file: %v", c.Resume.List)
+	}
+}

@@ -551,6 +551,8 @@ func cmdSkillShow(c *cli, args []string) error {
 // tells the agent where it is (its standard output is added to the
 // agent's context); elsewhere, nothing. It never fails the session.
 func cmdSkillHook(c *cli, args []string) error {
+	// How to resume this Claude Code, in any terminal that takes it.
+	reportClaudeResume(readHookInput(os.Stdin))
 	block, session := os.Getenv("REX_BLOCK"), os.Getenv("REX_SESSION")
 	if block == "" {
 		return nil

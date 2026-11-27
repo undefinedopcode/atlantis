@@ -152,7 +152,7 @@ what not to touch. `skill show` prints it.
 
 | Agent | Skill | Hook |
 |---|---|---|
-| Claude Code | `~/.claude/skills/atlantis` (follows `CLAUDE_CONFIG_DIR`) | a `SessionStart` hook in `~/.claude/settings.json`: `atlantis skill hook`, which in an atlantis terminal tells the agent its session and block |
+| Claude Code | `~/.claude/skills/atlantis` (follows `CLAUDE_CONFIG_DIR`) | a `SessionStart` hook in `~/.claude/settings.json`: `atlantis skill hook`, which in an atlantis terminal tells the agent its session and block, and in any terminal that gives out an `OSC7577_TOKEN` reports how to resume the session (docs/config.md, Resume rules) |
 | Codex, OpenCode, Pi | `~/.agents/skills/atlantis` | none |
 
 `setup` installs for the agents it finds (`--agent NAME`, repeatable, to
@@ -182,7 +182,7 @@ The hook names the binary by its path: after moving it, run setup again.
 
 | | |
 |---|---|
-| `config check [PATH]` | loads it here as the server would (default `$REX_CONFIG`, else `~/.config/rex/init.lua`) and lists its actions, bindings and diagnostics; exit 1 if it fails to load |
+| `config check [PATH]` | loads it here as the server would (default `$REX_CONFIG`, else `~/.config/rex/init.lua`) and lists its actions, bindings, resume rules and diagnostics; exit 1 if it fails to load |
 | `config reload` | the server reads its configuration again and clients fetch their keymaps; exit 1 if it fails to load (the previous one stays). Local only |
 
 ## Exit status

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/proc"
+	"github.com/undefinedopcode/atlantis/internal/resume"
 	"github.com/undefinedopcode/atlantis/internal/term"
 )
 
@@ -18,8 +19,10 @@ import (
 //
 // With Options.ProgramResume, each terminal's first process gets a token
 // to sign reports with. When sessions are saved, a terminal's most recent
-// live record goes with it: its argv, and its directory (the record's, else
-// the owner's own). On restore:
+// live record goes with it, if a trust rule (package resume) trusts it:
+// the command as the rule has it, and its directory (the record's, else
+// the owner's own). On restore the rules in force then must trust it too,
+// and:
 //
 //   - If the owner was the terminal's first process (a block started with
 //     a command), the command is the restored block's first process again.
@@ -32,24 +35,40 @@ import (
 //   - A record's own directory having gone means no resume; a resume that
 //     fails isn't tried again.
 
-// resumeOf is a terminal's record to save, or nil.
-func resumeOf(t *term.Terminal) map[string]any {
+// resumeOf is a terminal's record to save, or nil: its most recent, if a
+// rule trusts it, as the rule has it (resumeVerdict). One no rule trusts
+// when the server stops is never saved.
+func (s *Server) resumeOf(t *term.Terminal) map[string]any {
 	recs := t.ResumeRecords()
 	if len(recs) == 0 {
 		return nil
 	}
 	r := recs[0]
-	argv := make([]any, len(r.Argv))
-	for i, a := range r.Argv {
+	v, cwd := s.resumeVerdict(t, r)
+	if !v.Trusted {
+		return nil
+	}
+	argv := make([]any, len(v.Command))
+	for i, a := range v.Command {
 		argv[i] = a
 	}
-	out := map[string]any{"argv": argv, "first": r.First}
+	out := map[string]any{"argv": argv, "first": r.First, "rule": v.Rule}
 	if r.Cwd != "" {
 		out["cwd"], out["cwd_given"] = r.Cwd, true
-	} else if d := proc.Cwd(r.Pid); d != "" {
-		out["cwd"] = d
+	} else if cwd != "" {
+		out["cwd"] = cwd
 	}
 	return out
+}
+
+// resumeVerdict: what the rules in force make of a live record, and the
+// directory it would resume in.
+func (s *Server) resumeVerdict(t *term.Terminal, r term.ResumeRecord) (resume.Verdict, string) {
+	cwd := r.Cwd
+	if cwd == "" {
+		cwd = proc.Cwd(r.Pid)
+	}
+	return s.resumeRules.Load().Check(r.Argv, cwd, resume.Live(r.Pid, t.Pid())), cwd
 }
 
 // resumePlan: what a saved record asks for, if it can be done.
@@ -79,6 +98,18 @@ func (s *Server) planResume(extra map[string]any) (*resumePlan, string) {
 	p.first, _ = r["first"].(bool)
 	p.cwd, _ = r["cwd"].(string)
 	name := filepath.Base(p.argv[0])
+	// The rules in force now decide, as at the save.
+	v := s.resumeRules.Load().CheckSaved(p.argv, p.cwd)
+	if !v.Trusted {
+		reason := "not_trusted"
+		if v.Reason == resume.ConfigIncomplete {
+			reason = "settings_incomplete"
+		}
+		s.opts.Logf("terminal: not resuming saved program, starting a shell program=%s reason=%s trust_reason=%s rule=%q",
+			name, reason, v.Reason, v.Rule)
+		return nil, fmt.Sprintf("not resuming %s: no rule trusts it (%s)", name, v.Reason)
+	}
+	s.opts.Logf("terminal: resuming saved program program=%s rule=%s", name, v.Rule)
 	if p.cwd != "" {
 		if fi, err := os.Stat(p.cwd); err != nil || !fi.IsDir() {
 			if given, _ := r["cwd_given"].(bool); given {

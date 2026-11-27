@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -28,6 +29,7 @@ import (
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/resume"
 )
 
 const (
@@ -76,18 +78,21 @@ type Options struct {
 
 // Server is a Rex server.
 type Server struct {
-	mu           sync.Mutex
-	opts         Options
-	hostID       string
-	instanceID   string
-	started      time.Time
-	sessions     []*model.Session
-	clients      map[string]*client // by reconnect token
-	tickets      map[string]*ticket
-	calls        map[string]*pendingCall // waiting for client.reply
-	cfg          *config.Config
-	cfgGen       uint64
-	cfgErr       error  // the last load's failure, if it failed
+	mu         sync.Mutex
+	opts       Options
+	hostID     string
+	instanceID string
+	started    time.Time
+	sessions   []*model.Session
+	clients    map[string]*client // by reconnect token
+	tickets    map[string]*ticket
+	calls      map[string]*pendingCall // waiting for client.reply
+	cfg        *config.Config
+	cfgGen     uint64
+	cfgErr     error // the last load's failure, if it failed
+	// resumeRules: which programs may be resumed (built-in ones until the
+	// configuration loads).
+	resumeRules  atomic.Pointer[resume.Rules]
 	cfgHash      string // the file's hash at the last load, even a failed one
 	hostsHash    string
 	shells       map[string]string // each terminal block's shell, for restoring
@@ -118,12 +123,14 @@ func New(o Options) *Server {
 	if o.Logf == nil {
 		o.Logf = log.Printf
 	}
-	return &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
+	s := &Server{opts: o, hostID: uuid(), instanceID: uuid(), started: time.Now(),
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
 		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}}
+	s.resumeRules.Store(resume.Builtins())
+	return s
 }
 
 // SetHostID keeps the host id stable across restarts.

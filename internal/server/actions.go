@@ -11,6 +11,7 @@ import (
 
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/resume"
 )
 
 // Keymaps and actions.
@@ -592,9 +593,12 @@ func (s *Server) LoadConfig() {
 	if cfg.Err != nil {
 		s.opts.Logf("config %s: %v", cfg.Path, cfg.Err)
 		s.cfg = &config.Config{Path: cfg.Path, Exists: true}
+		// No load has worked: nothing is trusted to resume until one does.
+		s.resumeRules.Store(resume.IncompleteRules())
 		return
 	}
 	s.cfg = cfg
+	s.resumeRules.Store(cfg.Resume)
 	s.hostsHash = s.hostsHashLocked()
 }
 
@@ -615,6 +619,7 @@ func (s *Server) ReloadConfig() object {
 	} else {
 		old := s.cfg
 		s.cfg = cfg
+		s.resumeRules.Store(cfg.Resume)
 		go old.Close() // once any action running in it ends
 		diagnostics = append(diagnostics, cfg.Diagnostics...)
 	}
