@@ -63,7 +63,12 @@ func (c *Config) installRex(rex *lua.LTable) {
 		if err != nil {
 			L.ArgError(1, err.Error())
 		}
-		data, err := json.Marshal(v)
+		var data []byte
+		if o, ok := L.Get(2).(*lua.LTable); ok && lua.LVAsBool(o.RawGetString("indent")) {
+			data, err = json.MarshalIndent(v, "", "  ")
+		} else {
+			data, err = json.Marshal(v)
+		}
 		if err != nil {
 			L.ArgError(1, err.Error())
 		}

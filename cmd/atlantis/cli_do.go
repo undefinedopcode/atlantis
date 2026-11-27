@@ -13,6 +13,9 @@ package main
 // Arguments are KEY=VALUE pairs typed by the action's schema (n=2 is a
 // number where the schema says number, a string where it says string), or
 // one JSON object with --args (@FILE, or - for standard input).
+//
+// A name ending .lua or with a slash, -, or -e LUA is a script, run here
+// (cli_doscript.go).
 
 import (
 	"encoding/json"
@@ -20,29 +23,54 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/undefinedopcode/atlantis/internal/client"
 )
 
 func cmdDo(c *cli, args []string) error {
-	fs := c.flags("ACTION [KEY=VALUE...] [--args JSON|@FILE|-] [-s SESSION] [-b BLOCK] [--origin ORIGIN] [--json]")
+	fs := c.flags("ACTION|SCRIPT.lua|-e LUA|- [KEY=VALUE...] [--args JSON|@FILE|-] [-s SESSION] [-b BLOCK] [--origin ORIGIN] [--json] [--all] [--for DURATION] [--fail-fast]")
 	tf := addTargetFlags(fs, false, true)
 	argsJSON := fs.String("args", "", "the arguments as a JSON object (@FILE, or - for standard input)")
 	origin := fs.String("origin", "cli", "the origin reported: key, palette, api or cli")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	fs.StringVar(origin, "o", "cli", "the origin")
+	inline := fs.String("e", "", "a script given inline: the Lua to run")
+	all := fs.Bool("all", false, "a script hears every session (and the server's events)")
+	forTime := fs.Duration("for", 0, "a script with handlers or timers stops after this long")
+	failFast := fs.Bool("fail-fast", false, "a script exits at the first error in a handler or timer")
 	words, rest, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	words = append(words, rest...)
+	if *inline != "" {
+		return c.doScript(scriptRun{name: "-e", source: *inline, pairs: words, argsJSON: *argsJSON, tf: tf,
+			all: *all, forTime: *forTime, failFast: *failFast, asJSON: *asJSON})
+	}
 	if len(words) == 0 {
-		return usageError{"do ACTION [KEY=VALUE...]"}
+		return usageError{"do ACTION|SCRIPT.lua|- [KEY=VALUE...]"}
 	}
 	name, pairs := words[0], words[1:]
-	if strings.HasSuffix(name, ".lua") || strings.ContainsAny(name, `/\`) || name == "-" {
-		return usageError{"atlantis do runs actions; Lua scripts aren't supported yet (put it in init.lua as an action)"}
+	if isScript(name) {
+		r := scriptRun{name: name, pairs: pairs, argsJSON: *argsJSON, tf: tf, all: *all, forTime: *forTime,
+			failFast: *failFast, asJSON: *asJSON}
+		var data []byte
+		if name == "-" {
+			data, err = io.ReadAll(c.stdin())
+			r.name = "stdin"
+		} else {
+			data, err = os.ReadFile(name)
+			r.dir = filepath.Dir(name)
+		}
+		if err != nil {
+			return err
+		}
+		r.source = string(data)
+		return c.doScript(r)
 	}
 	// A wait of the command's own only if --timeout says so: an action may
 	// ask a question and wait for an answer.
@@ -81,31 +109,10 @@ func cmdDo(c *cli, args []string) error {
 	// The client, for a client action (or an init.lua action's queued ones).
 	var target object
 	findTarget := func() (object, error) {
-		if target != nil {
-			return target, nil
+		if target == nil {
+			target, err = c.appFor(conn, name)
 		}
-		clients, err := listClients(c, conn)
-		if err != nil {
-			return nil, err
-		}
-		if c.clientRef != "" {
-			target, err = c.findClient(conn, clients, c.clientRef)
-			return target, err
-		}
-		var apps []object
-		for _, cl := range clients {
-			if shownClient(cl, conn) {
-				apps = append(apps, cl)
-			}
-		}
-		switch len(apps) {
-		case 1:
-			target = apps[0]
-			return target, nil
-		case 0:
-			return nil, fmt.Errorf("no app is connected to perform %s", name)
-		}
-		return nil, usageError{"which client? -C CLIENT or REX_CLIENT (atlantis client ls)"}
+		return target, err
 	}
 
 	// The arguments, typed by the action's schema.
@@ -209,6 +216,31 @@ func cmdDo(c *cli, args []string) error {
 		result = r["result"]
 	}
 	return printResult(c, result, *asJSON)
+}
+
+// appFor: the client to perform name on: -C's (or $REX_CLIENT's), else
+// the only app connected.
+func (c *cli) appFor(conn *client.Conn, name string) (object, error) {
+	clients, err := listClients(c, conn)
+	if err != nil {
+		return nil, err
+	}
+	if c.clientRef != "" {
+		return c.findClient(conn, clients, c.clientRef)
+	}
+	var apps []object
+	for _, cl := range clients {
+		if shownClient(cl, conn) {
+			apps = append(apps, cl)
+		}
+	}
+	switch len(apps) {
+	case 1:
+		return apps[0], nil
+	case 0:
+		return nil, fmt.Errorf("no app is connected to perform %s", name)
+	}
+	return nil, usageError{"which client? -C CLIENT or REX_CLIENT (atlantis client ls)"}
 }
 
 func addWhere(p object, sessionID, blockID string) {

@@ -125,6 +125,7 @@ type Config struct {
 	host   Host   // while an action runs
 	runCtx object // and its ctx (session_id, block_id, …)
 	queued []queuedAction
+	do     *doRun // a script run with do; nil for init.lua
 }
 
 // Setting is one rex.set: tables keep their list part under "1", "2", …
@@ -382,7 +383,9 @@ func (c *Config) install() {
 	c.installRex(rex)
 }
 
-func (c *Config) loading() bool { return c.host == nil }
+// loading: the file itself is running (init.lua's load, or a script's top
+// level), so it can declare actions.
+func (c *Config) loading() bool { return c.host == nil || (c.do != nil && c.do.top) }
 
 func (c *Config) luaAction(L *lua.LState) int {
 	t := L.CheckTable(1)
@@ -602,7 +605,19 @@ func (c *Config) luaPerform(L *lua.LState) int {
 
 func (c *Config) luaQueue(L *lua.LState) int {
 	c.running(L, "rex.client.queue")
-	c.queued = append(c.queued, queuedAction{L.CheckString(1), argsAt(L, 2)})
+	action, args := L.CheckString(1), argsAt(L, 2)
+	if c.do != nil { // a script: performed now, on the app it targets
+		if c.do.opts.Queue == nil {
+			L.RaiseError("rex.client.queue: performing %q: no app to perform it", action)
+		}
+		sid, _ := c.runCtx["session_id"].(string)
+		bid, _ := c.runCtx["block_id"].(string)
+		if err := c.do.opts.Queue(L.Context(), action, args, sid, bid); err != nil {
+			L.RaiseError("rex.client.queue: performing %q: %s", action, err.Error())
+		}
+		return 0
+	}
+	c.queued = append(c.queued, queuedAction{action, args})
 	return 0
 }
 

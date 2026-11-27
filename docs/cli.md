@@ -115,6 +115,7 @@ A CLIENT is an id, a label or an app's name.
 | `actions` | the server's: its configuration's (`lua`) and the terminal's (`block`), with their keys. `-C CLIENT`: that client's |
 | `keymap [--request FILE\|-]` | the merged keymap, as a client gets it: `KEYS MODE ACTION ARGS SOURCE`, modes, diagnostics. `--request` sends a client's `client.keymap` request (its actions and default bindings), to see exactly what it gets; exit 1 if the configuration has errors |
 | `do ACTION [KEY=VALUE...]` | performs an action, as `rex do`: see below |
+| `do SCRIPT.lua\|-e LUA\|- [KEY=VALUE...]` | runs a Lua script here, as `rex do`: see below |
 
 `do` runs a configured action (a name without a dot, from init.lua) or a
 block action or method (`com.superlogical.terminal.reset`) on the server,
@@ -132,14 +133,37 @@ or `--args JSON` (`@FILE`, `-` for standard input). The session and block
 are `-s`/`-b`, else where it runs (`$REX_SESSION`, `$REX_BLOCK`), else the
 only session and its focused block; an init.lua action may run with none.
 The result is printed: text as it is, anything else as JSON (`--json`:
-always). It waits until the action is done; `--timeout` limits that. Lua
-scripts (`rex do ./x.lua`, `-e`) aren't supported yet.
+always). It waits until the action is done; `--timeout` limits that.
 
 ```sh
 atlantis do dev_layout branch=main
 atlantis -C PuddleJumper do client.tab.goto index=2
 atlantis do client.web.open url=https://example.com
 atlantis do com.superlogical.terminal.reset -s work
+```
+
+A name ending `.lua` or holding a slash is a script, as is `-` (standard
+input) or `-e LUA`. It runs here (not on the server), as `rex do` runs one:
+top to bottom, with Rex's Lua API (docs/config.md has the functions
+init.lua has, and `rex.session_id`, `rex.block_id`, `rex.args`, `rex.on`,
+`rex.wait`, `rex.sleep`, `rex.after`, `rex.every`, `rex.stop`,
+`rex.invoke`). Its arguments are typed by how they're written (`n=2` a
+number, `on=true` a boolean, else a string), or `--args JSON`; what it
+returns is printed as JSON (`--json` indented), an error as `Error: …` with
+exit 1, `rex.stop(n)` exits n. It acts on `-s`/`-b`'s session and block,
+else the ones it runs in. A script with handlers or timers keeps running
+(`listening: …` on standard error) until `rex.stop`, `--for DURATION`, its
+session ending, or Ctrl-C; handlers hear that session's events, or every
+session's and the server's with `--all`. An error in a handler or timer is
+printed and the script goes on (`--fail-fast`: exit 1). `rex.client.queue`
+performs on the app (as for actions, `-C` picks it) straight away;
+`rex.ui` can't ask from a script; `io.popen` and `os.execute` are gone (use
+`rex.exec`).
+
+```sh
+atlantis do ./layout.lua -s build
+atlantis do -e 'return rex.call("session.list")'
+atlantis do events.lua --all -C PuddleJumper   # handlers, until Ctrl-C
 ```
 
 ## Events, waiting, the API

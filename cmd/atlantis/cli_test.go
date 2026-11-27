@@ -1042,3 +1042,107 @@ func TestUnknownWord(t *testing.T) {
 		}
 	}
 }
+
+// atlantis do SCRIPT: Lua run here, as rex do runs it: its result as JSON,
+// arguments, rex.invoke, rex.wait, handlers and timers, rex.stop's status,
+// and rex.client.queue performed on the app.
+func TestDoScript(t *testing.T) {
+	t.Setenv("REX_SESSION", "")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("REX_CLIENT", "")
+	ts := startTestServer(t, "rex.action{name = 'hello', title = 'Hello', run = function(ctx, a) return 'hi ' .. a.who end}\n")
+	ts.ok(t, "new", "work")
+	dir := t.TempDir()
+	script := filepath.Join(dir, "s.lua")
+	write := func(src string) {
+		if err := os.WriteFile(script, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if out := ts.ok(t, "do", "-e", `return {name = rex.args.name, n = rex.args.n + 1, on = rex.args.on}`, "name=rex", "n=2", "on=true"); out != `{"n":3,"name":"rex","on":true}`+"\n" {
+		t.Fatalf("-e: %q", out)
+	}
+	write(`return "hello " .. (rex.args.name or "world")`)
+	if out := ts.ok(t, "do", script, "--args", `{"name": "true"}`); out != `"hello true"`+"\n" {
+		t.Fatalf("file: %q", out)
+	}
+	if code, _, errOut := ts.run(t, "do", "-e", `error("no tests found", 0)`); code != 1 || errOut != "Error: no tests found\n" {
+		t.Fatalf("error: %d %q", code, errOut)
+	}
+	if code, _, _ := ts.run(t, "do", "-e", `rex.stop(3)`); code != 3 {
+		t.Fatalf("rex.stop: %d", code)
+	}
+	if out := ts.ok(t, "do", "-s", "work", "-e", `rex.action{name = 'mine', title = 'Mine', run = function(ctx, a) return a.x end}
+		return {rex.invoke('mine', {x = 'own'}), rex.invoke('hello', {who = 'w'}), io.popen == nil, rex.session_id ~= nil}`); out != `["own","hi w",true,true]`+"\n" {
+		t.Fatalf("invoke: %q", out)
+	}
+
+	// A split whose program exits at once: rex.wait still sees it.
+	write(`local split, err = rex.session.new_split{direction = 'horizontal', side = 'after', focus = false,
+		layout = rex.layout.block{flavor = 'com.superlogical.terminal.shell', options = {command = {'sh', '-c', 'exit 4'}, exit = {on_completion = false}}}}
+		if err then error(err, 0) end
+		local ev = rex.wait('terminal.child_exited', {block_id = split.block_ids[1]}, 10)
+		return ev.exit_code`)
+	if out := ts.ok(t, "do", "-s", "work", script); out != "4\n" {
+		t.Fatalf("wait: %q", out)
+	}
+
+	// A handler (the event's session for calls), a timer, rex.stop with a
+	// status, and an error in a handler that the script outlives.
+	write(`local n = 0
+		rex.on('terminal.child_exited', function(ctx, ev)
+		  n = n + 1
+		  if n == 1 then error('first') end
+		  local v = rex.session.view{}
+		  if v and ctx.block_id then rex.stop(ev.exit_code) end
+		end)
+		local function run(code) rex.session.new_window{layout = rex.layout.block{flavor = 'com.superlogical.terminal.shell', options = {command = {'sh', '-c', 'exit ' .. code}}}} end
+		rex.after(0.1, function() run(5) end)
+		rex.after(0.6, function() run(6) end)`)
+	code, out, errOut := ts.run(t, "do", "-s", "work", "--for", "8s", script)
+	if code != 6 || !strings.Contains(errOut, "listening: 1 handler, 2 timers, session work") || !strings.Contains(errOut, "Error: "+script+":4: first") {
+		t.Fatalf("handlers: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := ts.run(t, "do", "-s", "work", "--fail-fast", "--for", "8s", script); code != 1 || strings.Count(errOut, "first") != 1 {
+		t.Fatalf("--fail-fast: %d %q", code, errOut)
+	}
+	if code, _, _ := ts.run(t, "do", "-s", "work", "--for", "300ms", "-e", `rex.on('terminal.bell', function() end)`); code != 0 {
+		t.Fatalf("--for: %d", code)
+	}
+
+	// rex.client.queue: performed on the app, now.
+	ctx := context.Background()
+	app, err := client.Dial(ctx, client.Endpoint{Socket: ts.sock}, client.Options{Name: "PuddleJumper", Kind: "app", Events: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if _, err := app.Call(ctx, "client.keymap", object{"actions": []any{
+		object{"name": "client.notify", "kind": "client", "title": "Notify"}}}); err != nil {
+		t.Fatal(err)
+	}
+	performed := make(chan object, 1)
+	go func() {
+		for m := range app.Events() {
+			p := asObject(m["payload"])
+			if str(p, "type") == "client_perform_requested" {
+				req := asObject(p["payload"])
+				app.Call(ctx, "client.reply", object{"call_id": req["call_id"], "result": object{}})
+				performed <- req
+				return
+			}
+		}
+	}()
+	if out := ts.ok(t, "do", "-s", "work", "-e", `rex.client.queue('client.notify', {title = 'T'}); return 'queued'`); out != `"queued"`+"\n" {
+		t.Fatalf("queue: %q", out)
+	}
+	select {
+	case req := <-performed:
+		if str(req, "action") != "client.notify" || str(asObject(req["args"]), "title") != "T" {
+			t.Fatalf("performed %v", req)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the app wasn't asked to perform client.notify")
+	}
+}
