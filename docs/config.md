@@ -108,13 +108,18 @@ skill setup`) works with atlantis too.
   exists, instance_id}}`. Layers apply in order: the client's `defaults`,
   the configuration, the client's `overrides`; each layer's removals drop
   earlier bindings, and later bindings come first (clients take the first
-  match). `actions` lists the configuration's actions (kind `lua`) and the
-  block actions (kind `block`), unless `server_actions` is `configured` or
-  `none`. A client that declares its `actions` is warned of configuration
-  bindings to actions nobody has.
+  match). `actions` lists the configuration's actions (kind `lua`; a
+  category of `Actions` unless the configuration names one) and the block
+  actions (kind `block`), unless `server_actions` is `configured` or `none`.
+  As in Rex, the block actions are every method of every block type, in name
+  order: Clear Terminal and Reset Terminal have a title and the `Pane`
+  category, for a palette; the rest are API methods, listed with their
+  description and `args` schema and no title. A client that declares its
+  `actions` is warned of configuration bindings to actions nobody has.
 - `client.action {action, origin?, args?, session_id?, block_id?}` →
-  `{result?}`. Runs a configured action, or `com.superlogical.terminal.clear`
-  / `.reset` on the block (default: the session's focused one). A client's
+  `{result?}`. Runs a configured action, or a block action on the block
+  (default: the session's focused one): its `args` are checked against the
+  method's schema, and a block of another type is a `conflict`. A client's
   actions run in order, apart from its other requests, so it can answer
   prompts meanwhile. A Lua error is `action_failed`; an unknown action
   `not_found`.

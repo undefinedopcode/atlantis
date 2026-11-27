@@ -382,6 +382,10 @@ func (c *Config) luaAction(L *lua.LState) int {
 		if rec["title"] == nil {
 			rec["title"] = name
 		}
+		// Rex's palette group when the configuration names none.
+		if rec["category"] == nil {
+			rec["category"] = "Actions"
+		}
 		if v := t.RawGetString("args"); v != lua.LNil {
 			if schema, err := fromLua(v); err == nil {
 				rec["args"] = schema

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -21,7 +22,8 @@ import (
 // client's overrides, in that order, later layers first in the result.
 //
 // client.action runs one of the server's actions: a configured (Lua) one,
-// or a block action (com.superlogical.terminal.clear / .reset). It runs
+// or a block action (any method of a block type, as Rex has them: on the
+// target block, its arguments checked against the method's schema). It runs
 // apart from the client's other requests, in order with its other actions,
 // so the client can answer prompts (client_prompt_requested) while it
 // waits.
@@ -51,21 +53,70 @@ type callReply struct {
 	err    error
 }
 
-// blockActions are the actions every terminal block has.
-var blockActions = []object{
-	{"name": terminalCreator + ".clear", "kind": "block", "title": "Clear Terminal", "category": "Terminal",
-		"keywords": "clear screen scrollback"},
-	{"name": terminalCreator + ".reset", "kind": "block", "title": "Reset Terminal", "category": "Terminal",
-		"keywords": "reset terminal state"},
+// Block actions, as Rex lists them in client.keymap: every method of every
+// block type the server has, kind "block", in name order. Most are API
+// methods, with their description and arguments; the two a person runs
+// (from a palette or a key) have a title and a category, and no arguments.
+var paletteBlockActions = map[string]object{
+	terminalCreator + ".clear": {"title": "Clear Terminal", "category": "Pane",
+		"description": "Clear the screen and the scrollback; the line being typed stays.",
+		"keywords":    "terminal clear screen scrollback erase cmd+k ctrl+l"},
+	terminalCreator + ".reset": {"title": "Reset Terminal", "category": "Pane",
+		"description": "Put the terminal back as it started, with the screen and scrollback cleared.",
+		"keywords":    "terminal reset clear scrollback emulator ris"},
 }
 
-func isBlockAction(name string) bool {
-	for _, a := range blockActions {
-		if a["name"] == name {
-			return true
+// blockActionList: the block actions client.keymap lists.
+func (s *Server) blockActionList() []any {
+	var out []any
+	types, _ := help()["block_types"].([]any)
+	for _, t := range types {
+		to, _ := t.(map[string]any)
+		if str(to, "creator") == fsCreator && s.opts.NoFS {
+			continue
+		}
+		ms, _ := to["methods"].([]any)
+		for _, m := range ms {
+			mo, _ := m.(map[string]any)
+			inv, _ := mo["invoke"].(map[string]any)
+			name, _ := inv["method"].(string)
+			if name == "" {
+				continue
+			}
+			a := object{"name": name, "kind": "block"}
+			if p, ok := paletteBlockActions[name]; ok {
+				for k, v := range p {
+					a[k] = v
+				}
+			} else {
+				if d := str(mo, "description"); d != "" {
+					a["description"] = d
+				}
+				if sc, ok := mo["args_schema"]; ok {
+					a["args"] = sc
+				}
+			}
+			out = append(out, a)
 		}
 	}
-	return false
+	sort.Slice(out, func(i, j int) bool { return str(asObj(out[i]), "name") < str(asObj(out[j]), "name") })
+	return out
+}
+
+// blockAction: the creator and method a block action names
+// ("com.superlogical.terminal.clear": the terminal's clear), if the server
+// has it.
+func (s *Server) blockAction(name string) (creator, method string, ok bool) {
+	schemasOnce.Do(loadSchemas)
+	if _, known := blockSchemas[name]; !known {
+		return "", "", false
+	}
+	i := strings.LastIndexByte(name, '.')
+	creator, method = name[:i], name[i+1:]
+	if creator == fsCreator && s.opts.NoFS {
+		return "", "", false
+	}
+	return creator, method, true
 }
 
 // serveAsync answers a request from its own goroutine (or the client's
@@ -167,12 +218,22 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 		s.mu.Unlock()
 		return nil, err
 	}
-	if isBlockAction(name) {
+	if creator, method, ok := s.blockAction(name); ok {
 		defer s.mu.Unlock()
 		if b == nil {
-			return nil, bad(name + " needs a terminal block")
+			return nil, bad(name + " needs a block")
 		}
-		result, err := s.terminalMethod(c, v, b, strings.TrimPrefix(name, terminalCreator+"."), args)
+		if b.Creator != creator {
+			return nil, &apiError{"conflict", fmt.Sprintf("action %q is for %s blocks, but block %s is a %s block",
+				name, creator, b.ID, b.Creator)}
+		}
+		if err := checkRevision(name, c.revision); err != nil {
+			return nil, err
+		}
+		if err := checkValue(blockSchemas[name], map[string]any(args), "root"); err != nil {
+			return nil, err
+		}
+		result, err := s.blockMethodLocked(c, v, b, method, args)
 		if err != nil {
 			return nil, err
 		}
@@ -230,7 +291,7 @@ func (e *codedError) Error() string { return e.msg }
 func (e *codedError) Code() string  { return e.code }
 
 func (h *actionHost) Call(ctx context.Context, method string, payload object) (any, error) {
-	if method == "client.action" && !isBlockAction(str(payload, "action")) {
+	if _, _, block := h.s.blockAction(str(payload, "action")); method == "client.action" && !block {
 		return nil, &codedError{"bad_request", "an action can't run another configured action through rex.call; call its function"}
 	}
 	err := checkRevision(method, h.c.revision)
@@ -534,9 +595,9 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 			known[str(rec, "name")] = true
 		}
 		if scope != "configured" {
-			for _, act := range blockActions {
+			for _, act := range s.blockActionList() {
 				actions = append(actions, act)
-				known[str(act, "name")] = true
+				known[str(asObj(act), "name")] = true
 			}
 		}
 	}

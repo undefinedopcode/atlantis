@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -865,12 +866,31 @@ func TestKeymapAndActions(t *testing.T) {
 	if len(km["modes"].([]any)) != 2 {
 		t.Fatalf("modes %v", km["modes"])
 	}
+	// The configured actions, then every block method, as Rex lists them:
+	// two with a title (for a palette), the rest with their arguments.
 	var names []string
+	byName := map[string]map[string]any{}
 	for _, a := range km["actions"].([]any) {
-		names = append(names, a.(map[string]any)["name"].(string))
+		ao := a.(map[string]any)
+		names = append(names, ao["name"].(string))
+		byName[ao["name"].(string)] = ao
 	}
-	if strings.Join(names, " ") != "greet fails com.superlogical.terminal.clear com.superlogical.terminal.reset" {
+	if strings.Join(names[:2], " ") != "greet fails" || !slices.IsSorted(names[2:]) {
 		t.Fatalf("actions %v", names)
+	}
+	for _, n := range []string{"clear", "reset", "pwd", "write", "format"} {
+		if a := byName["com.superlogical.terminal."+n]; a == nil || a["kind"] != "block" {
+			t.Fatalf("block action %s: %v", n, a)
+		}
+	}
+	if a := byName["com.superlogical.terminal.clear"]; a["title"] != "Clear Terminal" || a["category"] != "Pane" || a["args"] != nil {
+		t.Fatalf("clear %v", a)
+	}
+	if a := byName["com.superlogical.terminal.write"]; a["title"] != nil || a["args"] == nil || a["description"] == nil {
+		t.Fatalf("write %v", a)
+	}
+	if a := byName["greet"]; a["category"] != "Actions" {
+		t.Fatalf("a configured action's category: %v", a["category"])
 	}
 	diags := fmt.Sprint(km["diagnostics"])
 	if !strings.Contains(diags, "unknown action no.such.action") || strings.Contains(diags, "greet") {
@@ -919,6 +939,19 @@ func TestKeymapAndActions(t *testing.T) {
 	}
 	if _, e := ui.call("client.action", map[string]any{"action": "com.superlogical.terminal.clear", "session_id": sid}); e != nil {
 		t.Fatalf("clear: %v", e)
+	}
+	// Any block method runs as an action, on the session's focused block,
+	// its arguments checked as Rex checks them.
+	if r, e := ui.call("client.action", map[string]any{"action": "com.superlogical.terminal.title", "session_id": sid}); e != nil || r["result"] == nil {
+		t.Fatalf("title: %v %v", r, e)
+	}
+	if r, e := ui.call("client.action", map[string]any{"action": "com.superlogical.terminal.write", "session_id": sid,
+		"args": map[string]any{"data": "x"}}); e != nil || r["result"].(map[string]any)["bytes_written"] != 1.0 {
+		t.Fatalf("write: %v %v", r, e)
+	}
+	if _, e := ui.call("client.action", map[string]any{"action": "com.superlogical.terminal.write", "session_id": sid}); e["code"] != "bad_request" ||
+		!strings.Contains(e["message"].(string), `required: missing properties: ["data"]`) {
+		t.Fatalf("write without data: %v", e)
 	}
 
 	// An old client can't be prompted.
