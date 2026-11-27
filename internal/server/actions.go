@@ -382,6 +382,15 @@ func (s *Server) performOn(ctx context.Context, requester, target *client, p obj
 		s.mu.Unlock()
 		return nil, &apiError{"not_supported", "the client has no action " + action}
 	}
+	// Arguments as the action declared them, as Rex checks (none declared:
+	// anything goes).
+	if sc, ok := target.argSchemas[action]; ok {
+		args, _ := p["args"].(map[string]any)
+		if err := checkActionArgs(sc, args, ""); err != nil {
+			s.mu.Unlock()
+			return nil, bad(fmt.Sprintf("arguments for %q: %s", action, err))
+		}
+	}
 	ev := object{"action": action, "origin": "api",
 		"requester": object{"client_id": requester.id, "info": requester.info}}
 	for _, f := range []string{"args", "origin", "session_id", "block_id"} {
@@ -558,6 +567,7 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 		}
 		c.actions = map[string]bool{}
 		c.actionList = []any{}
+		c.argSchemas = map[string]map[string]any{}
 		for _, x := range list {
 			o := asObj(x)
 			if n := str(o, "name"); n != "" && !c.actions[n] {
@@ -568,6 +578,10 @@ func (s *Server) keymapLocked(c *client, a object) (any, error) {
 					if v := str(o, k); v != "" {
 						shown[k] = v
 					}
+				}
+				if sc, ok := o["args"].(map[string]any); ok {
+					shown["args"] = sc
+					c.argSchemas[n] = sc
 				}
 				c.actionList = append(c.actionList, shown)
 			}

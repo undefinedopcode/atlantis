@@ -3,7 +3,9 @@ package server
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -353,4 +355,71 @@ func enumList(e []any) string {
 		parts[i] = fmt.Sprint(x)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// checkActionArgs checks an action's arguments against the schema its
+// client declared, saying what is wrong as Rex does: missing required
+// property "x", unknown property "x", "x" must be integer, not string.
+func checkActionArgs(schema map[string]any, v any, path string) error {
+	name := func(p string) string { return strconv.Quote(p) }
+	if t, ok := schema["type"]; ok && v != nil && !typeMatches(t, v) {
+		if path == "" {
+			return fmt.Errorf("must be %s, not %s", typeName(t), jsonType(v))
+		}
+		return fmt.Errorf("%s must be %s, not %s", name(path), typeName(t), jsonType(v))
+	}
+	if e, ok := schema["enum"].([]any); ok && v != nil {
+		found := false
+		for _, x := range e {
+			found = found || reflect.DeepEqual(x, v)
+		}
+		if !found {
+			return fmt.Errorf("%s is not one of the allowed values", name(path))
+		}
+	}
+	join := func(k string) string {
+		if path == "" {
+			return k
+		}
+		return path + "." + k
+	}
+	if o, isObj := v.(map[string]any); isObj || v == nil && path == "" {
+		props, _ := schema["properties"].(map[string]any)
+		if req, ok := schema["required"].([]any); ok {
+			for _, r := range req {
+				if k, _ := r.(string); k != "" {
+					if _, has := o[k]; !has {
+						return fmt.Errorf("missing required property %s", name(join(k)))
+					}
+				}
+			}
+		}
+		keys := make([]string, 0, len(o))
+		for k := range o {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			ps, known := props[k].(map[string]any)
+			if !known {
+				if schema["additionalProperties"] == false {
+					return fmt.Errorf("unknown property %s", name(join(k)))
+				}
+				continue
+			}
+			if err := checkActionArgs(ps, o[k], join(k)); err != nil {
+				return err
+			}
+		}
+	}
+	if a, ok := v.([]any); ok {
+		if items, ok := schema["items"].(map[string]any); ok {
+			for i, x := range a {
+				if err := checkActionArgs(items, x, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

@@ -152,6 +152,12 @@ config.md),
 `focus_history.reverse`, `block_creator.list`,
 `help.all`, `session.help` (the same catalogue, for an attached session).
 
+A client's actions in `client.keymap` may declare `args`, a JSON schema
+(an object's `properties`, `required`, `additionalProperties`).
+`client.perform` checks the arguments against it before asking the client,
+as Rex does, with Rex's messages (`arguments for "client.tab.goto": "index"
+must be integer, not string`); `client.list` shows it.
+
 Error codes: `bad_request`, `not_found`, `session_not_found`, `conflict` (not
 attached), `method_not_found`, `not_supported`, `resource_exhausted`,
 `internal`.

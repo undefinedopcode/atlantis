@@ -881,7 +881,10 @@ func TestKeymapAndActions(t *testing.T) {
 
 	// The keymap: client defaults, then init.lua, later first.
 	km := ui.must("client.keymap", map[string]any{
-		"actions": []any{map[string]any{"name": "client.copy", "kind": "client"}, map[string]any{"name": "client.tab.new", "kind": "client"}},
+		"actions": []any{map[string]any{"name": "client.copy", "kind": "client"}, map[string]any{"name": "client.tab.new", "kind": "client"},
+			map[string]any{"name": "client.tab.goto", "kind": "client", "args": map[string]any{"type": "object",
+				"properties": map[string]any{"index": map[string]any{"type": "integer"}}, "required": []any{"index"},
+				"additionalProperties": false}}},
 		"defaults": []any{map[string]any{"name": "rexia", "bindings": []any{
 			map[string]any{"keys": []any{"ctrl+shift+t"}, "action": "client.tab.new"},
 			map[string]any{"keys": []any{"ctrl+shift+c"}, "action": "client.copy"},
@@ -1026,6 +1029,31 @@ func TestKeymapAndActions(t *testing.T) {
 	if _, e := cli.call("client.perform", map[string]any{"client_id": ui.welcome["client"].(map[string]any)["id"],
 		"action": "client.unknown"}); e["code"] != "not_supported" {
 		t.Fatalf("undeclared action: %v", e)
+	}
+	// Arguments are checked against the schema the client declared, with
+	// Rex's messages; it never hears of bad ones.
+	for args, want := range map[string]string{
+		`{}`:                   `arguments for "client.tab.goto": missing required property "index"`,
+		`{"index":"x"}`:        `arguments for "client.tab.goto": "index" must be integer, not string`,
+		`{"index":1.5}`:        `arguments for "client.tab.goto": "index" must be integer, not number`,
+		`{"index":1,"x":true}`: `arguments for "client.tab.goto": unknown property "x"`,
+	} {
+		var a map[string]any
+		json.Unmarshal([]byte(args), &a)
+		if _, e := cli.call("client.perform", map[string]any{"client_id": ui.welcome["client"].(map[string]any)["id"],
+			"action": "client.tab.goto", "args": a}); e["code"] != "bad_request" || e["message"] != want {
+			t.Errorf("goto %s: %v", args, e)
+		}
+	}
+	listed := false
+	for _, c := range ui.must("client.list", map[string]any{})["clients"].([]any) {
+		acts, _ := asObj(c)["actions"].([]any)
+		for _, a := range acts {
+			listed = listed || str(asObj(a), "name") == "client.tab.goto" && asObj(a)["args"] != nil
+		}
+	}
+	if !listed {
+		t.Error("client.list doesn't show client.tab.goto's arguments")
 	}
 	if _, e := ui.call("client.reply", map[string]any{"call_id": "call:nope", "result": 1}); e["code"] != "not_found" {
 		t.Fatalf("stray reply: %v", e)

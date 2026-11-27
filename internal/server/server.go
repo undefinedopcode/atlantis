@@ -220,11 +220,12 @@ type client struct {
 	listening   bool // gets server-wide events (after bootstrap / attach_all)
 	lostAt      time.Time
 	connectedAt time.Time
-	revision    int             // the negotiated API revision
-	done        chan struct{}   // closed when this connection ends
-	actions     map[string]bool // the client's own actions (client.keymap); nil: none declared
-	actionList  []any           // those actions as declared: name, title, category
-	script      *config.Script  // its own Lua (client.set_script); nil: none
+	revision    int                       // the negotiated API revision
+	done        chan struct{}             // closed when this connection ends
+	actions     map[string]bool           // the client's own actions (client.keymap); nil: none declared
+	actionList  []any                     // those actions as declared: name, title, category, args
+	argSchemas  map[string]map[string]any // their argument schemas, where declared (client.perform checks them)
+	script      *config.Script            // its own Lua (client.set_script); nil: none
 	// lastActive: its last request, for choosing who performs an action.
 	lastActive time.Time
 }
