@@ -1,6 +1,8 @@
 # tmux import: proof of concept
 
-What `atlantis import tmux` would do, as scripts: rebuild a tmux session
+`atlantis import tmux` (docs/cli.md) does this now; these scripts are the
+proof of concept it started from, and `make-session.sh` still makes a
+handy session to try it on. What they do: rebuild a tmux session
 as a Rex session with `session.create`. Windows, splits and their ratios,
 working directories and scrollback (with colours) come back; running
 programs other than a shell don't (they're reported on stderr).

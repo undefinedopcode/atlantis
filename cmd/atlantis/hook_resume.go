@@ -72,22 +72,33 @@ func claudeAbove(rule *resume.Rule) (int, []string) {
 	return 0, nil
 }
 
+// claudeResumeArgv: the Claude Code process above this hook, and the
+// command that resumes its session (claude --resume <id> and the flags the
+// rule keeps), or why there is none.
+func claudeResumeArgv(in hookInput) (int, []string, string) {
+	if !hookUUID.MatchString(in.SessionID) {
+		return 0, nil, "no session id from Claude Code"
+	}
+	rule := resume.ClaudeRule()
+	pid, args := claudeAbove(rule)
+	if pid == 0 {
+		return 0, nil, "no claude process above this hook"
+	}
+	argv, reason := resume.Report(rule, []string{"claude", "--resume", strings.ToLower(in.SessionID)}, args)
+	if reason != "" {
+		return 0, nil, "claude's flags: " + reason
+	}
+	return pid, argv, ""
+}
+
 // claudeResumeReport is the OSC 7577 sequence to write, or "" and why not.
 func claudeResumeReport(in hookInput, token string, now time.Time) (string, string) {
 	if token == "" {
 		return "", "the terminal gave no OSC7577_TOKEN"
 	}
-	if !hookUUID.MatchString(in.SessionID) {
-		return "", "no session id from Claude Code"
-	}
-	rule := resume.ClaudeRule()
-	pid, args := claudeAbove(rule)
-	if pid == 0 {
-		return "", "no claude process above this hook"
-	}
-	argv, reason := resume.Report(rule, []string{"claude", "--resume", strings.ToLower(in.SessionID)}, args)
-	if reason != "" {
-		return "", "claude's flags: " + reason
+	pid, argv, why := claudeResumeArgv(in)
+	if why != "" {
+		return "", why
 	}
 	parts := make([]string, len(argv))
 	for i, a := range argv {

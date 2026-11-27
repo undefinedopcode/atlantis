@@ -40,6 +40,7 @@ bin/atlantis client ls              # client inspect, actions, keymap
 bin/atlantis events --all           # wait, api call|list|describe
 bin/atlantis split --wait -- make   # run, block ls|close
 bin/atlantis skill setup            # the guide for coding agents (Claude Code, ...)
+bin/atlantis import tmux work       # a tmux session rebuilt here (--kill: moved)
 source <(bin/atlantis completion bash)  # or zsh, fish: names from the server
 bin/atlantis server start           # in the background; server logs -f
 bin/atlantis server status          # server stop [--discard], config check|reload

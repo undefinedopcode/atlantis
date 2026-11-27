@@ -6,10 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 // resumeHelper is "atlantis _resume FILE", which a restored shell runs to
-// start a program again as it asked (OSC 7577): FILE holds {argv, cwd}. It
+// start a program again as it asked (OSC 7577): FILE holds {argv, cwd,
+// after_pid?}; with after_pid (atlantis import tmux, moving a program from
+// tmux) it first waits, up to 10 s, for that process to be gone, so the
+// two never run at once. It
 // is read and removed, then the program replaces this process, so it runs
 // as the shell's foreground job, found on the shell's PATH, its arguments
 // as they were (never shell source).
@@ -25,12 +29,23 @@ func resumeHelper(args []string) int {
 		return 1
 	}
 	var r struct {
-		Argv []string `json:"argv"`
-		Cwd  string   `json:"cwd"`
+		Argv     []string `json:"argv"`
+		Cwd      string   `json:"cwd"`
+		AfterPid int      `json:"after_pid"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil || len(r.Argv) == 0 {
 		fmt.Fprintln(os.Stderr, "atlantis: nothing to resume")
 		return 1
+	}
+	if r.AfterPid > 0 {
+		deadline := time.Now().Add(10 * time.Second)
+		for syscall.Kill(r.AfterPid, 0) == nil {
+			if time.Now().After(deadline) {
+				fmt.Fprintf(os.Stderr, "atlantis: not resuming %s: process %d is still running\n", r.Argv[0], r.AfterPid)
+				return 1
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	if r.Cwd != "" {
 		if err := os.Chdir(r.Cwd); err != nil {
@@ -48,9 +63,13 @@ func resumeHelper(args []string) int {
 	return 126
 }
 
+// helperExecutable: this program's path, for its _resume helper (a test
+// sets it to a built atlantis).
+var helperExecutable = os.Executable
+
 // resumeHelperArgv: this binary's _resume, for the server to type.
 func resumeHelperArgv() []string {
-	exe, err := os.Executable()
+	exe, err := helperExecutable()
 	if err != nil {
 		return nil
 	}

@@ -14,6 +14,7 @@ package main
 //	atlantis client ls|inspect, actions, keymap
 //	atlantis events | wait | api call|list|describe
 //	atlantis server start|logs
+//	atlantis import tmux                         a tmux session, rebuilt here
 //	atlantis version
 //
 // Flags may come before or after a command's arguments; "--" ends them.
@@ -116,6 +117,7 @@ func commands() map[string]*command {
 			"describe": {summary: "a method's description and schemas: describe METHOD", run: cmdAPIDescribe},
 		}},
 		"keymap": {summary: "the keymap a client gets: keymap [--request FILE]", run: cmdKeymap},
+		"import": {summary: "a tmux session as a session here: import tmux [SESSION] [-L NAME] [--kill]", run: cmdImport},
 		"new":    sessionNew,
 		"ls":     sessionLs,
 		"kill":   sessionKill,

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The agent guide: a skill for coding agents (Claude Code, Codex, OpenCode,
@@ -552,7 +553,13 @@ func cmdSkillShow(c *cli, args []string) error {
 // agent's context); elsewhere, nothing. It never fails the session.
 func cmdSkillHook(c *cli, args []string) error {
 	// How to resume this Claude Code, in any terminal that takes it.
-	reportClaudeResume(readHookInput(os.Stdin))
+	in := readHookInput(os.Stdin)
+	reportClaudeResume(in)
+	// Kept by terminal too, for `atlantis import tmux`: in a tmux pane the
+	// report above goes nowhere.
+	if why := saveClaudeRecord(in, time.Now()); why != "" && os.Getenv("ATLANTIS_HOOK_DEBUG") != "" {
+		fmt.Fprintln(os.Stderr, "atlantis skill hook: not keeping Claude Code's resume record:", why)
+	}
 	block, session := os.Getenv("REX_BLOCK"), os.Getenv("REX_SESSION")
 	if block == "" {
 		return nil

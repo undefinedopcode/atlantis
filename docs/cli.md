@@ -164,6 +164,29 @@ task (kept on later runs unless given again). `--dry-run` says what it
 would do. `skill status` shows each agent's skill and hook (current,
 outdated, missing, foreign); `skill remove` takes out what setup put in.
 The hook names the binary by its path: after moving it, run setup again.
+In any terminal, the hook also keeps Claude Code's resume command for that
+terminal in `<state>/claude-sessions/` (the latest session started there),
+which `import tmux` uses.
+
+## Importing from tmux
+
+`import tmux [SESSION] [-L NAME | --tmux-socket PATH] [--label L] [--kill]`
+rebuilds a tmux session (the only one, or SESSION) as a new session: its
+windows in order, the active one active, the same splits in the same
+proportions (tmux's many-way splits become nested two-way ones), each pane
+in its working directory. Both of tmux's layout formats are read.
+
+Programs can't move: tmux owns them. With the server on this host, each
+pane's scrollback (with its colours) is shown again before its shell
+starts, and a pane that was running something gets a shell and a note on
+standard error. Claude Code is the exception, with `--kill`: when its
+session hook kept a record for that pane and the resume rules trust it, the
+new shell resumes it (`claude --resume <id>` and its flags) once the tmux
+session, and the old claude with it, has ended. Without `--kill` the tmux
+session is left alone and nothing is restarted, so nothing runs twice.
+`--dry-run` prints the `session.create` request instead. Only the
+server's API is used, so it works with Rex's own server too. With the
+server elsewhere, only the layout and directories come over.
 
 ## The server
 
