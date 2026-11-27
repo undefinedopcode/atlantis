@@ -20,5 +20,9 @@ func Name(pid int) string { return name(pid) }
 // Parent is the process's parent's pid.
 func Parent(pid int) int { return parent(pid) }
 
+// TTY is the path of the process's controlling terminal ("/dev/pts/3",
+// "/dev/ttys004"), or "".
+func TTY(pid int) string { return tty(pid) }
+
 // UID is the user ID a process runs as, or -1 if it can't be read.
 func UID(pid int) int { return uid(pid) }

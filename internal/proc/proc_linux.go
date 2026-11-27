@@ -66,3 +66,15 @@ func uid(pid int) int {
 	}
 	return -1
 }
+
+// tty: the terminal its standard streams are on (its controlling one, for
+// a program in a terminal).
+func tty(pid int) string {
+	for _, fd := range []string{"0", "1", "2"} {
+		if t, err := os.Readlink(path(pid, "fd/"+fd)); err == nil &&
+			(strings.HasPrefix(t, "/dev/pts/") || strings.HasPrefix(t, "/dev/tty")) {
+			return t
+		}
+	}
+	return ""
+}

@@ -20,6 +20,7 @@ import "C"
 import (
 	"bytes"
 	"encoding/binary"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -118,4 +119,21 @@ func cstring(b []byte) string {
 		b = b[:i]
 	}
 	return string(b)
+}
+
+// tty: the controlling terminal's device, found among /dev/ttys*.
+func tty(pid int) string {
+	k := kinfo(pid)
+	if k == nil || k.Eproc.Tdev == -1 {
+		return ""
+	}
+	want := uint64(uint32(k.Eproc.Tdev))
+	matches, _ := filepath.Glob("/dev/ttys*")
+	for _, m := range matches {
+		var st unix.Stat_t
+		if unix.Stat(m, &st) == nil && uint64(uint32(st.Rdev)) == want {
+			return m
+		}
+	}
+	return ""
 }

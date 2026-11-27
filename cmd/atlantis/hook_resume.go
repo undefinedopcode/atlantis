@@ -58,19 +58,13 @@ func readHookInput(r *os.File) hookInput {
 }
 
 // claudeAbove: the Claude Code process this hook runs under, and its
-// arguments after the program: the nearest process above that is claude,
-// in this hook's session (its terminal's). Not CLAUDE_PID: one inherited
-// from a Claude Code further out (a claude started from another's shell)
-// would name that one.
+// arguments after the program: the nearest process above that is claude.
+// (Not CLAUDE_PID: one inherited from a Claude Code further out, a claude
+// started from another's shell, would name that one. And not by session:
+// Claude Code starts its hooks in a session of their own, with no
+// terminal.)
 func claudeAbove(rule *resume.Rule) (int, []string) {
-	ours, err := unix.Getsid(0)
-	if err != nil {
-		return 0, nil
-	}
 	for pid, i := os.Getppid(), 0; pid > 1 && i < 32; pid, i = proc.Parent(pid), i+1 {
-		if sid, err := unix.Getsid(pid); err != nil || sid != ours {
-			return 0, nil // out of this terminal's session
-		}
 		if args, ok := resume.ProgramArgs(rule, resume.Live(pid, 0)); ok {
 			return pid, args
 		}
@@ -107,21 +101,18 @@ func claudeResumeReport(in hookInput, token string, now time.Time) (string, stri
 	return "\x1b]7577;" + body + ":mac=" + hex.EncodeToString(mac[:]) + "\x1b\\", ""
 }
 
-// terminalOf opens the terminal to report on: ours, else the one Claude
-// Code's own output goes to.
+// terminalOf opens the terminal to report on: Claude Code's own (the hook
+// has none of its own: it runs in a session of its own), else ours.
 func terminalOf(pid int) (*os.File, error) {
+	if t := proc.TTY(pid); t != "" {
+		if f, err := os.OpenFile(t, os.O_WRONLY|unix.O_NOCTTY, 0); err == nil {
+			return f, nil
+		}
+	}
 	if f, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
 		return f, nil
 	}
-	for _, fd := range []string{"1", "2", "0"} {
-		target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd))
-		if err == nil && (strings.HasPrefix(target, "/dev/pts/") || strings.HasPrefix(target, "/dev/tty")) {
-			if f, err := os.OpenFile(target, os.O_WRONLY, 0); err == nil {
-				return f, nil
-			}
-		}
-	}
-	return nil, fmt.Errorf("no terminal to report on")
+	return nil, fmt.Errorf("no terminal to report on (claude's, pid %d, or the hook's)", pid)
 }
 
 // reportClaudeResume does it; why it didn't goes to the log with

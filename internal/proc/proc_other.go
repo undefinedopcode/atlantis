@@ -3,6 +3,7 @@
 package proc
 
 func cwd(int) string    { return "" }
+func tty(int) string    { return "" }
 func argv(int) []string { return nil }
 func exe(int) string    { return "" }
 func name(int) string   { return "" }
