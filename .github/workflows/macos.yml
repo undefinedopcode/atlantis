@@ -4,9 +4,9 @@
 # artifact.
 name: macOS
 
+# Not on push to main for now: run it from the Actions tab (workflow_dispatch)
+# or on a pull request.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
