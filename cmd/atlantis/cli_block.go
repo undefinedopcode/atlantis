@@ -35,7 +35,7 @@ func cmdCapture(c *cli, args []string) error {
 	f := *format
 	switch f {
 	case "text", "plain":
-		f = "plain"
+		f = "text" // Rex's name; atlantis takes "plain" too
 	case "html", "vt":
 	default:
 		return usageError{"--format is text, html or vt"}

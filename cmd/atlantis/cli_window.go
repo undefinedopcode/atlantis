@@ -121,7 +121,7 @@ func (c *cli) target(tf targetFlags, windowRef string, wantBlock bool) (*target,
 		t.window = windowOf(t.view, here)
 		if t.window == nil {
 			for _, w := range windows {
-				if w["active"] == true {
+				if windowActive(t.view, w) {
 					t.window = w
 				}
 			}
@@ -262,7 +262,7 @@ func cmdWindowLs(c *cli, args []string) error {
 		view := asObject(r["view"])
 		for i, w := range list(view, "windows") {
 			rows = append(rows, object{"session_id": s.ID, "session_label": s.Label, "window_id": str(w, "window_id"),
-				"label": str(w, "label"), "index": i + 1, "blocks": len(blockRefs(view, w)), "active": w["active"] == true})
+				"label": str(w, "label"), "index": i + 1, "blocks": len(blockRefs(view, w)), "active": windowActive(view, w)})
 		}
 	}
 	if *asJSON {
@@ -399,7 +399,7 @@ func cmdWindowInspect(c *cli, args []string) error {
 	}
 	w := t.window
 	active := ""
-	if w["active"] == true {
+	if windowActive(t.view, w) {
 		active = "  (active)"
 	}
 	fmt.Fprintf(c.out, "%s  %s  in %s%s\n", str(w, "window_id"), str(w, "label"), t.session.Label, active)
@@ -611,4 +611,13 @@ func placeBefore(items []sessionRef, id, before, after string, index int, kind s
 		return others[at].ID, nil
 	}
 	return "", nil
+}
+
+// windowActive: whether a view's window is its active one (Rex gives the
+// view's active_window_id; atlantis also marks the window).
+func windowActive(view, w object) bool {
+	if id := str(view, "active_window_id"); id != "" {
+		return str(w, "window_id") == id
+	}
+	return w["active"] == true
 }
