@@ -128,14 +128,31 @@ func baseName(p string) string {
 	return p
 }
 
+// notInherited: the server's own terminal identity, which isn't a block's:
+// the terminal and multiplexer it was started in. A block that inherited
+// TMUX would think it ran inside that tmux (Claude Code asks it whether it
+// is in control mode, and with a tmux -CC client attached there, turns its
+// fullscreen renderer off). Nor its resume token (the spec: never passed on).
+var notInherited = []string{"TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", resumeEnv,
+	"TMUX", "TMUX_PANE", "STY", "WINDOW", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_PANE_ID",
+	"ITERM_SESSION_ID", "KITTY_WINDOW_ID", "KITTY_PID", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET",
+	"KONSOLE_DBUS_SESSION", "KONSOLE_VERSION", "VTE_VERSION", "WT_SESSION", "ALACRITTY_WINDOW_ID"}
+
+func inherited(e string) bool {
+	name, _, _ := strings.Cut(e, "=")
+	for _, n := range notInherited {
+		if name == n {
+			return false
+		}
+	}
+	return true
+}
+
 func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 	cmd.Dir = o.Cwd
 	env := []string{}
 	for _, e := range os.Environ() {
-		// The server's own terminal identity isn't the block's.
-		// Nor is its resume token (the spec: never passed on).
-		if strings.HasPrefix(e, "TERM_PROGRAM=") || strings.HasPrefix(e, "TERM_PROGRAM_VERSION=") ||
-			strings.HasPrefix(e, resumeEnv+"=") {
+		if !inherited(e) {
 			continue
 		}
 		env = append(env, e)

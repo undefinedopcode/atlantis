@@ -317,3 +317,19 @@ func TestKnownKey(t *testing.T) {
 		}
 	}
 }
+
+// The server's own terminal and multiplexer aren't a block's: a block that
+// inherited TMUX would ask that tmux about itself (Claude Code turns its
+// fullscreen renderer off when a tmux -CC client is attached there).
+func TestServerTerminalIdentityNotInherited(t *testing.T) {
+	for _, e := range []string{"TMUX=/tmp/tmux-1/default,1,1", "TMUX_PANE=%1", "TERM_PROGRAM=tmux", "STY=1.x", "OSC7577_TOKEN=x"} {
+		if inherited(e) {
+			t.Errorf("%s is passed on", e)
+		}
+	}
+	for _, e := range []string{"HOME=/h", "PATH=/bin", "TMUXINATOR_CONFIG=/x", "LANG=C"} {
+		if !inherited(e) {
+			t.Errorf("%s isn't passed on", e)
+		}
+	}
+}
