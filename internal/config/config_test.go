@@ -77,28 +77,33 @@ rex.action{name = 'hello', title = 'Hello', category = 'Test',
     rex.client.queue('client.tab.new')
     return {greeting = h.greet(args.name or ctx.client_id), echoed = r.echo.x, second = r.list[2]}
   end}
-rex.action{name = 'ask', run = function(ctx)
+rex.action{name = 'ask', title = 'Ask', run = function(ctx)
   local text, why = rex.ui.input{title = 'Name?'}
   if not text then return why end
   local id = rex.ui.pick{title = 'Pick', items = {{id = 'a'}, {id = 'b'}}}
   return text .. ':' .. id .. ':' .. rex.perform('client.copy')
 end}
-rex.action{name = 'boom', run = function() rex.call('fail') end}
+rex.action{name = 'boom', title = 'Boom', run = function() rex.call('fail') end}
 rex.bind('ctrl+shift+H', 'hello', {name = 'x'})
 rex.bind('resize/h>l', 'hello')
 rex.bind('nope+q', 'hello')
 rex.unbind('ctrl+shift+t')
+rex.action{name = 'untitled', run = function() end}
 `})
 	c := Load(path, t.Logf)
 	if c.Err != nil {
 		t.Fatal(c.Err)
 	}
 	defer c.Close()
-	if len(c.Actions) != 3 || c.Actions[0].Record["title"] != "Hello" || c.Actions[1].Record["title"] != "ask" {
+	if len(c.Actions) != 3 || c.Actions[0].Record["title"] != "Hello" || c.Actions[1].Record["title"] != "Ask" {
 		t.Fatalf("actions %v", c.Actions)
 	}
-	if len(c.Hosts) != 1 || len(c.Diagnostics) != 2 {
+	if len(c.Hosts) != 1 || len(c.Diagnostics) != 3 {
 		t.Fatalf("hosts %v diagnostics %v", c.Hosts, c.Diagnostics)
+	}
+	// As Rex: an action without a title is an error, and left out.
+	if d := c.Diagnostics[2].(map[string]any); d["severity"] != "error" || d["message"] != `rex.action: field "title" is required` {
+		t.Fatalf("untitled: %v", d)
 	}
 	if !strings.Contains(c.Diagnostics[1].(map[string]any)["message"].(string), "modifier") {
 		t.Fatalf("diagnostics %v", c.Diagnostics)

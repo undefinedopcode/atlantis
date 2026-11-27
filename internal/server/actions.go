@@ -272,9 +272,8 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 		}
 		return nil, err
 	}
-	// client_actions is required. atlantis performs actions queued with
-	// rex.client.queue on an app itself once the action returns; a command
-	// line gets them back, as Rex gives them, to have performed where it says.
+	// client_actions is required: what the action queued with
+	// rex.client.queue, for the caller to perform, as Rex gives it.
 	queued := host.deferred
 	if queued == nil {
 		queued = []any{}
@@ -301,10 +300,9 @@ func (h *actionHost) commandLine() bool {
 	return h.c.info["kind"] == "cli"
 }
 
+// Defer: every queued action goes back to the caller in client_actions, as
+// Rex does; the caller performs them (an app itself, atlantis do on -C).
 func (h *actionHost) Defer(action string, args object) bool {
-	if !h.commandLine() {
-		return false
-	}
 	q := object{"action": action}
 	if len(args) > 0 {
 		q["args"] = args

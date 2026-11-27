@@ -867,7 +867,7 @@ rex.action{name = 'greet', title = 'Greet', run = function(ctx, args)
   return {answer = name, sessions = #sessions.sessions, session = ctx.session_id, block = ctx.block_id,
           origin = ctx.origin, copied = copied, arg = args.n}
 end}
-rex.action{name = 'fails', run = function() error('it broke') end}
+rex.action{name = 'fails', title = 'Fails', run = function() error('it broke') end}
 rex.bind('ctrl+shift+g', 'greet', {n = 1})
 rex.bind('ctrl+shift+u', 'no.such.action')
 rex.unbind('ctrl+shift+t')
@@ -2388,13 +2388,15 @@ func TestActionFromCommandLine(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "init.lua")
 	os.WriteFile(cfgPath, []byte(`
-rex.action{name = 'deploy', run = function(ctx)
+rex.action{name = 'deploy', title = 'Deploy', run = function(ctx)
   local where = rex.ui.input{title = 'Where?'}
   rex.client.queue('client.copy', {what = where})
   rex.client.queue('client.tab.new')
   return where
 end}
-rex.action{name = 'now', run = function() return rex.perform('client.copy', {}) end}
+rex.action{name = 'now', title = 'Now', run = function() return rex.perform('client.copy', {}) end}
+rex.action{name = 'queues', title = 'Queues', run = function() rex.client.queue('client.tab.new', {n = 1}); return 'q' end}
+rex.action{name = 'queuefails', title = 'Queue Fails', run = function() rex.client.queue('client.tab.new'); error('no') end}
 `), 0o600)
 	_, url := startWith(t, Options{ConfigPath: cfgPath, StateDir: dir})
 	app1 := connect(t, url, nil)
@@ -2436,6 +2438,20 @@ rex.action{name = 'now', run = function() return rex.perform('client.copy', {}) 
 	got, _ := json.Marshal(r.p["client_actions"])
 	if string(got) != `[{"action":"client.copy","args":{"what":"prod"}},{"action":"client.tab.new"}]` {
 		t.Fatalf("client_actions %s", got)
+	}
+	// An app gets its queued actions back too, as from Rex: it performs
+	// them; the server doesn't ask it to. A failed action's are dropped.
+	asked := false
+	p, e := app1.serving("client.action", map[string]any{"action": "queues"}, func(string, map[string]any) map[string]any {
+		asked = true
+		return map[string]any{"result": nil}
+	})
+	got, _ = json.Marshal(p["client_actions"])
+	if e != nil || asked || p["result"] != "q" || string(got) != `[{"action":"client.tab.new","args":{"n":1}}]` {
+		t.Fatalf("an app's queue: %v %v asked=%v", p, e, asked)
+	}
+	if p, e := app1.call("client.action", map[string]any{"action": "queuefails"}); e["code"] != "action_failed" || p != nil {
+		t.Fatalf("a failed action's queue: %v %v", p, e)
 	}
 	if _, e := cli.call("client.action", map[string]any{"action": "now"}); e["code"] != "action_failed" ||
 		!strings.Contains(e["message"].(string), "rex.perform needs an app") {

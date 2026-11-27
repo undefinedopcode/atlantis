@@ -8,6 +8,9 @@ beside it. Reload with `server.config_reload` (Unix socket only) or
 `SIGHUP`. A file that fails to load leaves the previous one in use, and
 the error appears in `client.keymap`'s diagnostics.
 
+As in Rex, `rex.action` needs a `name`, a non-empty `title` and `run`;
+one without a title is left out with an error (the rest still loads).
+
 ```lua
 rex.action{
   name = 'new_shell', title = 'New Shell', category = 'Session',
@@ -30,9 +33,9 @@ While an action runs:
 | | |
 |---|---|
 | `rex.call(method, payload)` | any control method, as the client that ran the action; errors raise `"<code>: <message>"` |
-| `rex.perform(action, args?)` | runs one of that client's own actions (`client_perform_requested`) and gives its result |
+| `rex.perform(action, args?)` | atlantis only (Rex has none, so a configuration that uses it fails there): runs one of the calling app's own actions now (`client_perform_requested`) and gives its result; from a command line, fails |
 | `rex.block.call(creator, method, args?)` | a block method on the block the action runs for, as Rex's: `rex.block.call('com.superlogical.terminal', 'write', {data = 'git status\r'})`. Gives the result, or `nil` and `"<code>: <message>"` (not raised); an action run without a block gets `nil, "bad_request: …"` |
-| `rex.client.queue(action, args?)` | the same, once the action has returned |
+| `rex.client.queue(action, args?)` | as Rex: one of the caller's own actions, for it to perform once the action has returned. It comes back to the caller in `client.action`'s `client_actions`, in order (the server performs none); a failed action's are dropped |
 | `rex.ui.input{title, placeholder?, value?, confirm?}` | the text, or `nil, 'cancelled'` |
 | `rex.ui.pick{title, items = {{id, title?, …}}, multiple?, allow_other?}` | the id (ids if `multiple`; `{text}` for another answer), or `nil, 'cancelled'` |
 | `rex.log(…)` | to the server log |
@@ -123,10 +126,10 @@ skill setup`) works with atlantis too.
   actions run in order, apart from its other requests, so it can answer
   prompts meanwhile. A Lua error is `action_failed`; an unknown action
   `not_found`. `origin` is key, palette or api (anything else counts as
-  api; `script` is refused). An app's queued client actions are performed
-  on it, so `client_actions` is empty; a command line (client kind `cli`)
-  gets them back there, as Rex gives them, its prompts go to every app
-  connected (the first answer counts), and `rex.perform` fails.
+  api; `script` is refused). `client_actions`: what it queued with
+  `rex.client.queue`, for the caller to perform, as Rex gives it. For a
+  command line (client kind `cli`), prompts go to every app connected
+  (the first answer counts) and `rex.perform` fails.
 - `client.perform {action, args?, client_id?, origin?, session_id?,
   block_id?, timeout_ms?}` → `{performed_by, result?}`. Without
   `client_id`, the most recently active other client that declared its

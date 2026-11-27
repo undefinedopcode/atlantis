@@ -254,7 +254,7 @@ func TestSessionCommands(t *testing.T) {
 }
 
 func TestServerCommands(t *testing.T) {
-	ts := startTestServer(t, "rex.action{name = 'hello', run = function() return 'hi' end}\nrex.bind('ctrl+h', 'hello')\n")
+	ts := startTestServer(t, "rex.action{name = 'hello', title = 'Hello', run = function() return 'hi' end}\nrex.bind('ctrl+h', 'hello')\n")
 	st := ts.jsonOf(t, "server", "status")
 	if str(st, "server") != "atlantis" || asObject(st["config"])["exists"] != true {
 		t.Fatalf("status %v", st)

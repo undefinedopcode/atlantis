@@ -9,10 +9,13 @@
 //	rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
 //	rex.call(method, payload) → reply          -- the control API, as the caller
 //	rex.perform(action, args?) → result        -- a client action, on the caller
+//	                                           -- now (atlantis only; Rex has none)
 //	rex.block.call(creator, method, args?)     -- a block method on the action's
 //	  → result | nil, 'code: message'          -- block ("com.superlogical.terminal",
 //	                                           -- "write", {data = 'ls\r'})
-//	rex.client.queue(action, args?)            -- the same, after the action ends
+//	rex.client.queue(action, args?)            -- one for the caller to perform once
+//	                                           -- the action has returned (Rex's:
+//	                                           -- client.action's client_actions)
 //	rex.ui.input{title, placeholder?, value?, confirm?} → text | nil, 'cancelled'
 //	rex.ui.pick{title, items = {{id, title?, subtitle?, …}}, multiple?,
 //	            allow_other?} → id (or ids, or {text = …}) | nil, 'cancelled'
@@ -305,6 +308,12 @@ func (c *Config) where() string {
 	return filepath.Base(w)
 }
 
+// fail reports a mistake that leaves something out, as Rex reports one
+// (severity error; the rest of the file still loads).
+func (c *Config) fail(format string, a ...any) {
+	c.Diagnostics = append(c.Diagnostics, object{"severity": "error", "source": c.where(), "message": fmt.Sprintf(format, a...)})
+}
+
 func (c *Config) warn(format string, a ...any) {
 	c.Diagnostics = append(c.Diagnostics, object{"severity": "warning", "source": c.where(), "message": fmt.Sprintf(format, a...)})
 }
@@ -382,15 +391,15 @@ func (c *Config) luaAction(L *lua.LState) int {
 		c.warn("rex.action %s needs a run function", name)
 	case c.Find(name) != nil:
 		c.warn("rex.action %s is declared twice; the first is kept", name)
+	case lua.LVAsString(t.RawGetString("title")) == "":
+		// As Rex: an action needs a title (for a palette); it is left out.
+		c.fail(`rex.action: field "title" is required`)
 	default:
 		rec := object{"name": name, "kind": "lua", "source": c.where()}
 		for _, f := range []string{"title", "category", "description", "keywords"} {
 			if v, ok := t.RawGetString(f).(lua.LString); ok {
 				rec[f] = string(v)
 			}
-		}
-		if rec["title"] == nil {
-			rec["title"] = name
 		}
 		// Rex's palette group when the configuration names none.
 		if rec["category"] == nil {
