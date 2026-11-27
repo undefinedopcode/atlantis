@@ -500,7 +500,7 @@ func TestBlockCommands(t *testing.T) {
 
 func TestClientCommands(t *testing.T) {
 	ts := startTestServer(t, "rex.action{name = 'hello', title = 'Hello', run = function() return 'hi' end}\n"+
-		"rex.bind('ctrl+shift+h', 'hello')\nrex.mode{name = 'resize', exclusive = true}\nrex.bind('resize/h', 'hello', {n = 1})\n")
+		"rex.bind('ctrl+shift+h', 'hello')\nrex.mode('resize', {exclusive = true})\nrex.bind('resize/h', 'hello', {n = 1})\n")
 	ctx := context.Background()
 	app, err := client.Dial(ctx, client.Endpoint{Socket: ts.sock}, client.Options{Name: "PuddleJumper", Kind: "app"})
 	if err != nil {

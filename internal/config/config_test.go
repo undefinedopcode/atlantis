@@ -2,7 +2,9 @@ package config
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,7 +69,7 @@ func TestLoadAndRun(t *testing.T) {
 		"helpers.lua": `return { greet = function(n) return 'hi ' .. n end }`,
 		"init.lua": `
 local h = require('helpers')
-rex.mode{name = 'resize', exclusive = true}
+rex.mode('resize', {exclusive = true})
 rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
 rex.host{label = 'Bad'}
 rex.action{name = 'hello', title = 'Hello', category = 'Test',
@@ -83,7 +85,7 @@ rex.action{name = 'ask', title = 'Ask', run = function(ctx)
   local id = rex.ui.pick{title = 'Pick', items = {{id = 'a'}, {id = 'b'}}}
   return text .. ':' .. id .. ':' .. rex.perform('client.copy')
 end}
-rex.action{name = 'boom', title = 'Boom', run = function() rex.call('fail') end}
+rex.action{name = 'boom', title = 'Boom', run = function() local r, err = rex.call('fail'); return {r = r, err = err} end}
 rex.bind('ctrl+shift+H', 'hello', {name = 'x'})
 rex.bind('resize/h>l', 'hello')
 rex.bind('nope+q', 'hello')
@@ -136,8 +138,9 @@ rex.action{name = 'untitled', run = function() end}
 	if out, _ := c.Run(context.Background(), "ask", nil, nil, h); out != "cancelled" {
 		t.Fatalf("cancelled: %v", out)
 	}
-	if _, err := c.Run(context.Background(), "boom", nil, nil, &host{}); err == nil || !strings.Contains(err.Error(), "no") {
-		t.Fatalf("boom: %v", err)
+	// As Rex: a failed call gives nil and why, not an error.
+	if out, err := c.Run(context.Background(), "boom", nil, nil, &host{}); err != nil || fmt.Sprint(out) != "map[err:no]" {
+		t.Fatalf("boom: %v %v", out, err)
 	}
 	if _, err := c.Run(context.Background(), "missing", nil, nil, h); err != ErrUnknownAction {
 		t.Fatal(err)
@@ -233,5 +236,43 @@ rex.set("font.size", 13)
 	// No file: the built-in rules.
 	if c := Load(filepath.Join(t.TempDir(), "none.lua"), nil); len(c.Resume.List) != 3 {
 		t.Fatalf("no file: %v", c.Resume.List)
+	}
+}
+
+// The rest of Rex's API that configurations use: rex.session.* (the
+// action's session filled in), rex.exec, rex.layout.horizontal/vertical,
+// rex.json; and rex.call before any action runs.
+func TestRexAPI(t *testing.T) {
+	path := write(t, map[string]string{"init.lua": `
+local early, why = rex.call('session.list')
+rex.action{name = 'api', title = 'API', run = function(ctx)
+  local view = rex.session.view{}
+  local other = rex.session.view{session_id = 'session:other'}
+  local r = rex.exec({'sh', '-c', 'cat; echo err >&2; exit 3'}, {stdin = 'in', cwd = '/', env = {X = 'y'}})
+  local env = rex.exec({'sh', '-c', 'printf %s "$X"'}, {env = {X = 'y'}})
+  local missing, mwhy = rex.exec({'no-such-program-atlantis'})
+  local slow = rex.exec({'sleep', '5'}, {timeout = 0.1})
+  local b = rex.layout.block{flavor = 'f', options = {}}
+  return {view = view.echo.session_id, other = other.echo.session_id, code = r.code, ok = r.ok, out = r.stdout, err = r.stderr,
+          env = env.stdout, missing = missing == nil and mwhy ~= nil, slow = slow.timed_out, sig = slow.signal,
+          h = rex.layout.horizontal(0.3, b, b).split.direction, v = rex.layout.vertical(0.5, b, b).split.ratio,
+          json = rex.json.encode({a = {1, 2}}), dec = rex.json.decode('{"x":[1,true]}').x[2],
+          early = early == nil and why}
+end}
+`})
+	c := Load(path, t.Logf)
+	if c.Err != nil {
+		t.Fatal(c.Err)
+	}
+	defer c.Close()
+	out, err := c.Run(context.Background(), "api", map[string]any{"session_id": "session:mine"}, nil, &host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(out)
+	want := `{"code":3,"dec":true,"early":"rex.call works only while an action runs","env":"y","err":"err\n","h":"horizontal",` +
+		`"json":"{\"a\":[1,2]}","missing":true,"ok":false,"other":"session:other","out":"in","sig":"SIGTERM","slow":true,"v":0.5,"view":"session:mine"}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }

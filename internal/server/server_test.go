@@ -857,7 +857,7 @@ func (r *rex) serving(method string, payload map[string]any, answer func(kind st
 }
 
 const testConfig = `
-rex.mode{name = 'resize', exclusive = true}
+rex.mode('resize', {exclusive = true})
 rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
 rex.action{name = 'greet', title = 'Greet', run = function(ctx, args)
   local sessions = rex.call('session.list', {})

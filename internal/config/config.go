@@ -5,9 +5,14 @@
 //	           args? (a JSON schema), run = function(ctx, args) … end}
 //	rex.bind('ctrl+shift+n', 'x', args?)       -- 'mode/keys', 'a>b' sequences
 //	rex.unbind('ctrl+shift+n', action?)        -- drops an earlier layer's binding
-//	rex.mode{name = 'resize', exclusive = true}
+//	rex.mode('resize', {exclusive = true})
 //	rex.host{label = 'Build', endpoints = {'build.example.ts.net'}}
-//	rex.call(method, payload) → reply          -- the control API, as the caller
+//	rex.call(method, payload) → reply | nil, 'code: message' -- the control API,
+//	                                           -- as the caller
+//	rex.session.<method>(args)                 -- rex.call('session.<method>'), with
+//	                                           -- the action's session_id
+//	rex.exec(argv, opts?) → {code, ok, stdout, stderr, …} | nil, why
+//	rex.json.encode(v), rex.json.decode(s)
 //	rex.perform(action, args?) → result        -- a client action, on the caller
 //	                                           -- now (atlantis only; Rex has none)
 //	rex.block.call(creator, method, args?)     -- a block method on the action's
@@ -19,8 +24,8 @@
 //	rex.ui.input{title, placeholder?, value?, confirm?} → text | nil, 'cancelled'
 //	rex.ui.pick{title, items = {{id, title?, subtitle?, …}}, multiple?,
 //	            allow_other?} → id (or ids, or {text = …}) | nil, 'cancelled'
-//	rex.layout.block{flavor, options}, rex.layout.split(direction, ratio,
-//	                                                    before, after)
+//	rex.layout.block{flavor, options}, rex.layout.horizontal(ratio, a, b)
+//	(side by side), rex.layout.vertical(ratio, a, b) (stacked)
 //	rex.log(…)
 //	rex.set(key, value)                         -- a setting; atlantis knows
 //	                                            -- resume.* (program resume's
@@ -374,6 +379,7 @@ func (c *Config) install() {
 		return 1
 	}))
 	rex.RawSetString("layout", layout)
+	c.installRex(rex)
 }
 
 func (c *Config) loading() bool { return c.host == nil }
@@ -485,17 +491,25 @@ func (c *Config) luaUnbind(L *lua.LState) int {
 	return 0
 }
 
+// luaMode is rex.mode(name, {exclusive = bool}?), as Rex has it.
 func (c *Config) luaMode(L *lua.LState) int {
 	if !c.loading() {
 		L.RaiseError("rex.mode works only while the configuration loads")
 	}
-	t := L.CheckTable(1)
-	name := lua.LVAsString(t.RawGetString("name"))
-	if !modeName.MatchString(name) || name == "root" {
+	name, ok := L.Get(1).(lua.LString)
+	if !ok {
+		c.fail("rex.mode: expected a string, got %s", L.Get(1).Type().String())
+		return 0
+	}
+	if !modeName.MatchString(string(name)) || name == "root" {
 		c.warn("rex.mode needs a name of a-z, 0-9, _ or -")
 		return 0
 	}
-	c.Modes = append(c.Modes, object{"name": name, "exclusive": lua.LVAsBool(t.RawGetString("exclusive"))})
+	exclusive := false
+	if t, ok := L.Get(2).(*lua.LTable); ok {
+		exclusive = lua.LVAsBool(t.RawGetString("exclusive"))
+	}
+	c.Modes = append(c.Modes, object{"name": string(name), "exclusive": exclusive})
 	return 0
 }
 
@@ -553,29 +567,11 @@ func raise(L *lua.LState, err error) {
 	L.RaiseError("%s", err.Error())
 }
 
+// luaCall is rex.call(method, payload?): as Rex, a failed call gives nil
+// and "code: message" rather than raising.
 func (c *Config) luaCall(L *lua.LState) int {
-	h := c.running(L, "rex.call")
 	method := L.CheckString(1)
-	payload := object{}
-	if v := L.Get(2); v != lua.LNil {
-		p, err := fromLua(v)
-		o, ok := p.(object)
-		if err != nil || !ok {
-			if t, isT := v.(*lua.LTable); isT && t.Len() == 0 { // {} reads as an empty array
-				o, ok = object{}, true
-			}
-		}
-		if !ok {
-			L.ArgError(2, "payload must be a table of named values")
-		}
-		payload = o
-	}
-	out, err := h.Call(L.Context(), method, payload)
-	if err != nil {
-		raise(L, err)
-	}
-	L.Push(toLua(L, out))
-	return 1
+	return c.callResult(L, "rex.call", method, tableArg(L, 2))
 }
 
 func argsAt(L *lua.LState, n int) object {

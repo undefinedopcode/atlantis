@@ -24,15 +24,25 @@ rex.action{
 rex.bind('ctrl+shift+n', 'new_shell')           -- 'a>b' is a sequence
 rex.bind('resize/h', 'pane.resize', {dx = -1})  -- 'mode/keys' binds in a mode
 rex.unbind('ctrl+shift+t')                      -- drops the client's default
-rex.mode{name = 'resize', exclusive = true}
+rex.mode('resize', {exclusive = true})
 rex.host{label = 'Build host', endpoints = {'build.example.ts.net'}}
 ```
+
+Layouts: `rex.layout.block{flavor, options}` is one block;
+`rex.layout.horizontal(ratio, a, b)` puts `a` beside `b` (`a` gets `ratio`
+of the width) and `rex.layout.vertical(ratio, a, b)` stacks them, as in Rex.
+`rex.layout.split(direction, ratio, before, after)` is atlantis's older
+spelling of the same thing. A bigger example, written for PuddleJumper and
+loading on Rex and atlantis alike, is PuddleJumper's `examples/rex/init.lua`.
 
 While an action runs:
 
 | | |
 |---|---|
-| `rex.call(method, payload)` | any control method, as the client that ran the action; errors raise `"<code>: <message>"` |
+| `rex.call(method, payload)` | any control method, as the client that ran the action: the reply, or `nil` and `"<code>: <message>"` (not raised, as in Rex) |
+| `rex.session.<method>(args)` | `rex.call('session.<method>', args)` with the action's `session_id` filled in when left out: `rex.session.view{}`, `rex.session.new_split{anchor_id = ctx.block_id, direction = 'horizontal', side = 'after', layout = …}` |
+| `rex.exec(argv, opts?)` | runs a program on the server's machine (no shell) and waits: `{code, ok, stdout, stderr, timed_out, signal?}`, or `nil` and why when it can't start. `opts`: `cwd`, `env` (`{NAME = value}`, `false` removes one), `clear_env`, `stdin`, `timeout` (seconds; SIGTERM, then SIGKILL 2 s later), `stdout = false` / `stderr = false`. Works while the file loads too |
+| `rex.json.encode(v)`, `rex.json.decode(s)` | JSON; decode gives `nil` and why for bad JSON |
 | `rex.perform(action, args?)` | atlantis only (Rex has none, so a configuration that uses it fails there): runs one of the calling app's own actions now (`client_perform_requested`) and gives its result; from a command line, fails |
 | `rex.block.call(creator, method, args?)` | a block method on the block the action runs for, as Rex's: `rex.block.call('com.superlogical.terminal', 'write', {data = 'git status\r'})`. Gives the result, or `nil` and `"<code>: <message>"` (not raised); an action run without a block gets `nil, "bad_request: …"` |
 | `rex.client.queue(action, args?)` | as Rex: one of the caller's own actions, for it to perform once the action has returned. It comes back to the caller in `client.action`'s `client_actions`, in order (the server performs none); a failed action's are dropped |
