@@ -220,7 +220,7 @@ func (s *Server) fsUploadBeginLocked(c *client, v *model.Session, b *model.Block
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		if mustBeDir {
-			return nil, missing("not found: " + p + ": no such directory")
+			return nil, bad(p + ": is not a directory") // as Rex words it
 		}
 		parent := filepath.Dir(p)
 		pi, perr := os.Stat(parent)
