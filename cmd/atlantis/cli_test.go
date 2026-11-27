@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -996,6 +997,48 @@ func TestCompletion(t *testing.T) {
 		out := ts.ok(t, "completion", shell)
 		if !strings.Contains(out, "atlantis __complete") || strings.Contains(out, "@NAME@") {
 			t.Errorf("completion %s:\n%s", shell, out)
+		}
+	}
+}
+
+func TestDoTypedValue(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		typ  any
+		want any
+		bad  bool
+	}{
+		{"2", "integer", int64(2), false},
+		{"2.5", "integer", nil, true},
+		{"2.5", "number", 2.5, false},
+		{"true", "boolean", true, false},
+		{"42", "string", "42", false},
+		{"42", nil, "42", false},
+		{"null", []any{"string", "null"}, nil, false},
+		{"x", []any{"integer", "string"}, "x", false},
+		{"[1,2]", "array", []any{1.0, 2.0}, false},
+		{`{"a":1}`, "array", nil, true},
+		{`{"a":1}`, "object", map[string]any{"a": 1.0}, false},
+	} {
+		got, err := typedValue(c.in, c.typ)
+		if (err != nil) != c.bad || (!c.bad && fmt.Sprint(got) != fmt.Sprint(c.want)) {
+			t.Errorf("typedValue(%q, %v) = %v, %v", c.in, c.typ, got, err)
+		}
+	}
+}
+
+func TestUnknownWord(t *testing.T) {
+	for args, want := range map[string]string{
+		"pickle":                      "pickle",
+		"-S http://x pickle":          "pickle",
+		"-v pickle":                   "pickle",
+		"ls":                          "",
+		"do greet":                    "",
+		"--listen 127.0.0.1:1 pickle": "", // serve's flags: serve refuses the word
+		"":                            "",
+	} {
+		if got := unknownWord(strings.Fields(args)); got != want {
+			t.Errorf("unknownWord(%q) = %q, want %q", args, got, want)
 		}
 	}
 }

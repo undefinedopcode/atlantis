@@ -109,6 +109,7 @@ func commands() map[string]*command {
 			"inspect": {summary: "a client, its sessions and actions: inspect [CLIENT]", run: cmdClientInspect},
 		}},
 		"actions": {summary: "the server's actions (-C CLIENT: a client's)", run: cmdActions},
+		"do":      {summary: "perform an action (init.lua's, a block's, or -C CLIENT's): do ACTION [KEY=VALUE...] [--args JSON]", run: cmdDo},
 		"events":  {summary: "what happens on the server, until interrupted: events [-s SESSION] [--all] [--json]", run: cmdEvents},
 		"wait":    {summary: "until a block's program ends (its status), or a window or session goes: wait TARGET", run: cmdWait},
 		"api": {summary: "the control API itself", sub: map[string]*command{
@@ -179,6 +180,31 @@ func findCommand(args []string) int {
 		return -1
 	}
 	return -1
+}
+
+// unknownWord: the first word, global flags aside, when it is no command
+// (a server flag before any word: none, serve reads the rest).
+func unknownWord(args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if globalWithValue[a] {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if strings.HasPrefix(a, "-S=") || strings.HasPrefix(a, "--server=") || strings.HasPrefix(a, "--timeout=") ||
+				strings.HasPrefix(a, "-C=") || strings.HasPrefix(a, "--client=") ||
+				strings.HasPrefix(a, "--autostart") || a == "-v" || a == "--verbose" {
+				continue
+			}
+			return ""
+		}
+		if _, ok := commands()[a]; ok {
+			return ""
+		}
+		return a
+	}
+	return ""
 }
 
 // runCLI runs the command at args[at]; the other arguments are its own and

@@ -88,7 +88,9 @@ func connect(t *testing.T, url string, hello map[string]any) *rex {
 	if _, ok := hello["api_revision"]; !ok {
 		hello["api_revision"], hello["api_min_revision"] = apiRevision, 8
 	}
-	hello["client"] = map[string]any{"name": "test", "kind": "app", "platform": "linux"}
+	if _, ok := hello["client"]; !ok {
+		hello["client"] = map[string]any{"name": "test", "kind": "app", "platform": "linux"}
+	}
 	r.write(hello)
 	r.welcome = r.read()
 	if r.welcome["type"] != "welcome" {
@@ -2360,4 +2362,83 @@ func TestRexRequiredReplyFields(t *testing.T) {
 	// Closing the last window ends the session, but still gives a revision.
 	cw := c.must("session.close_window", map[string]any{"session_id": sid, "window_id": win["window_id"]})
 	need("session.close_window", cw, "revision")
+}
+
+// awaitEvent reads until an event of this kind arrives, and gives its payload.
+func (r *rex) awaitEvent(kind string) map[string]any {
+	r.t.Helper()
+	for {
+		m := r.read()
+		if m["type"] != "event" {
+			continue
+		}
+		ev := m["payload"].(map[string]any)
+		if ev["type"] == kind {
+			p, _ := ev["payload"].(map[string]any)
+			return p
+		}
+	}
+}
+
+// An action run from a command line: its prompt goes to every app (the
+// first answer counts, the others' prompts end), its queued client actions
+// come back in client_actions as Rex gives them, and rex.perform, which
+// needs the caller to perform, fails.
+func TestActionFromCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "init.lua")
+	os.WriteFile(cfgPath, []byte(`
+rex.action{name = 'deploy', run = function(ctx)
+  local where = rex.ui.input{title = 'Where?'}
+  rex.client.queue('client.copy', {what = where})
+  rex.client.queue('client.tab.new')
+  return where
+end}
+rex.action{name = 'now', run = function() return rex.perform('client.copy', {}) end}
+`), 0o600)
+	_, url := startWith(t, Options{ConfigPath: cfgPath, StateDir: dir})
+	app1 := connect(t, url, nil)
+	app2 := connect(t, url, nil)
+	cli := connect(t, url, map[string]any{"client": map[string]any{"name": "atlantis", "kind": "cli", "platform": "go"}})
+
+	type reply struct{ p, e map[string]any }
+	done := make(chan reply, 1)
+	go func() {
+		cli.next++
+		id := fmt.Sprint(cli.next)
+		cli.write(map[string]any{"type": "request", "id": id, "method": "client.action",
+			"payload": map[string]any{"action": "deploy", "origin": "cli"}})
+		for {
+			m := cli.read()
+			if m["type"] == "response" && m["id"] == id {
+				p, _ := m["payload"].(map[string]any)
+				e, _ := m["error"].(map[string]any)
+				done <- reply{p, e}
+				return
+			}
+		}
+	}()
+	first := app1.awaitEvent("client_prompt_requested")
+	second := app2.awaitEvent("client_prompt_requested")
+	if first["prompt"].(map[string]any)["title"] != "Where?" || first["call_id"] == second["call_id"] {
+		t.Fatalf("prompts %v %v", first, second)
+	}
+	app2.next++
+	app2.write(map[string]any{"type": "request", "id": fmt.Sprint(app2.next), "method": "client.reply",
+		"payload": map[string]any{"call_id": second["call_id"], "result": map[string]any{"text": "prod"}}})
+	if ended := app1.awaitEvent("client_prompt_ended"); ended["call_id"] != first["call_id"] {
+		t.Fatalf("app1's prompt ended: %v", ended)
+	}
+	r := <-done
+	if r.e != nil || r.p["result"] != "prod" {
+		t.Fatalf("deploy: %v %v", r.p, r.e)
+	}
+	got, _ := json.Marshal(r.p["client_actions"])
+	if string(got) != `[{"action":"client.copy","args":{"what":"prod"}},{"action":"client.tab.new"}]` {
+		t.Fatalf("client_actions %s", got)
+	}
+	if _, e := cli.call("client.action", map[string]any{"action": "now"}); e["code"] != "action_failed" ||
+		!strings.Contains(e["message"].(string), "rex.perform needs an app") {
+		t.Fatalf("rex.perform from a command line: %v", e)
+	}
 }

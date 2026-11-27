@@ -21,6 +21,10 @@ list sessions (`--autostart=false` to not), with only the socket, no TCP
 listener; its log is `<state>/server.log`.
 
 `atlantis serve` (or `server run`, or no command) runs the server itself.
+A word that is no command is refused (`Error: unknown command "pickle" for
+"atlantis"`, exit 1), as are words after serve's flags: nothing is started.
+A server binds its socket and port before it restores sessions, so one
+already running stops a second before it starts any program.
 
 ## Global flags
 
@@ -110,6 +114,33 @@ A CLIENT is an id, a label or an app's name.
 | `client inspect [CLIENT]` | its sessions and the actions it declared (CLIENT, else `-C`) |
 | `actions` | the server's: its configuration's (`lua`) and the terminal's (`block`), with their keys. `-C CLIENT`: that client's |
 | `keymap [--request FILE\|-]` | the merged keymap, as a client gets it: `KEYS MODE ACTION ARGS SOURCE`, modes, diagnostics. `--request` sends a client's `client.keymap` request (its actions and default bindings), to see exactly what it gets; exit 1 if the configuration has errors |
+| `do ACTION [KEY=VALUE...]` | performs an action, as `rex do`: see below |
+
+`do` runs a configured action (a name without a dot, from init.lua) or a
+block action or method (`com.superlogical.terminal.reset`) on the server,
+and any other name, a client's own (`client.tab.goto`, `pane.split`), on
+the client `-C` names, else `$REX_CLIENT`, else the only app connected.
+An init.lua action's `rex.client.queue` actions go to that client too, in
+order, once it returns; it can ask with `rex.ui.input` or `rex.ui.pick`,
+and every app connected shows the question (the first answer counts).
+`rex.perform` needs an app as the caller, so from here it fails: queue
+instead.
+
+Arguments are `KEY=VALUE` pairs typed by the action's schema (`index=2` is
+a number where it says integer, `name=42` a string where it says string),
+or `--args JSON` (`@FILE`, `-` for standard input). The session and block
+are `-s`/`-b`, else where it runs (`$REX_SESSION`, `$REX_BLOCK`), else the
+only session and its focused block; an init.lua action may run with none.
+The result is printed: text as it is, anything else as JSON (`--json`:
+always). It waits until the action is done; `--timeout` limits that. Lua
+scripts (`rex do ./x.lua`, `-e`) aren't supported yet.
+
+```sh
+atlantis do dev_layout branch=main
+atlantis -C PuddleJumper do client.tab.goto index=2
+atlantis do client.web.open url=https://example.com
+atlantis do com.superlogical.terminal.reset -s work
+```
 
 ## Events, waiting, the API
 

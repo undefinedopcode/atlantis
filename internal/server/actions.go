@@ -195,13 +195,15 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	if name == "" {
 		return nil, bad("action is required")
 	}
+	// As Rex: key, palette or api; script only from rex.invoke; anything
+	// else counts as api.
 	origin := str(a, "origin")
 	switch origin {
-	case "":
-		origin = "api"
-	case "api", "key", "palette", "menu", "mouse":
+	case "key", "palette", "menu", "mouse":
+	case "script":
+		return nil, bad("origin script is only for rex.invoke")
 	default:
-		return nil, bad("origin must be api, key, palette, menu or mouse")
+		origin = "api"
 	}
 	args := object{}
 	if v, ok := a["args"]; ok && v != nil {
@@ -258,7 +260,8 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, maxPerformTimeout)
 	defer cancel()
-	result, err := cfg.Run(ctx, name, info, args, &actionHost{s: s, c: c})
+	host := &actionHost{s: s, c: c}
+	result, err := cfg.Run(ctx, name, info, args, host)
 	if err != nil {
 		var ae *config.ActionError
 		if errors.As(err, &ae) {
@@ -270,9 +273,13 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 		return nil, err
 	}
 	// client_actions is required. atlantis performs actions queued with
-	// rex.client.queue on the client itself once the action returns, so none
-	// are left for the caller.
-	out := object{"client_actions": []any{}}
+	// rex.client.queue on an app itself once the action returns; a command
+	// line gets them back, as Rex gives them, to have performed where it says.
+	queued := host.deferred
+	if queued == nil {
+		queued = []any{}
+	}
+	out := object{"client_actions": queued}
 	if result != nil {
 		out["result"] = result
 	}
@@ -281,8 +288,29 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 
 // actionHost is the server as seen by a running action: as its client.
 type actionHost struct {
-	s *Server
-	c *client
+	s        *Server
+	c        *client
+	deferred []any // a command line's queued client actions: {action, args}
+}
+
+// commandLine: the action runs for a command line, which performs nothing
+// and shows nothing itself.
+func (h *actionHost) commandLine() bool {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	return h.c.info["kind"] == "cli"
+}
+
+func (h *actionHost) Defer(action string, args object) bool {
+	if !h.commandLine() {
+		return false
+	}
+	q := object{"action": action}
+	if len(args) > 0 {
+		q["args"] = args
+	}
+	h.deferred = append(h.deferred, q)
+	return true
 }
 
 type codedError struct{ code, msg string }
@@ -318,6 +346,10 @@ func (h *actionHost) Call(ctx context.Context, method string, payload object) (a
 }
 
 func (h *actionHost) Perform(ctx context.Context, action string, args object) (any, error) {
+	if h.commandLine() {
+		return nil, &codedError{"not_supported", "rex.perform needs an app to perform " + action +
+			": run from a command line, queue it with rex.client.queue (atlantis do performs it on -C)"}
+	}
 	p := object{"action": action, "origin": "api"}
 	if args != nil {
 		p["args"] = args
@@ -331,7 +363,14 @@ func (h *actionHost) Perform(ctx context.Context, action string, args object) (a
 }
 
 func (h *actionHost) Prompt(ctx context.Context, p object) (object, error) {
-	out, err := h.s.prompt(ctx, h.c, p)
+	var out object
+	var err error
+	if h.commandLine() {
+		// As Rex: every app connected shows it; the first answer counts.
+		out, err = h.s.promptApps(ctx, p)
+	} else {
+		out, err = h.s.prompt(ctx, h.c, p)
+	}
 	if err != nil {
 		code, msg := errorCode(err)
 		return nil, &codedError{code, msg}
@@ -481,6 +520,79 @@ func (s *Server) prompt(ctx context.Context, c *client, p object) (object, error
 			s.sendLocked(c, "client_prompt_ended", object{"call_id": id})
 		}
 		s.mu.Unlock()
+		return nil, r.err
+	}
+	answer, _ := r.result.(map[string]any)
+	if answer == nil {
+		return nil, &apiError{"bad_request", "a prompt's answer must be an object"}
+	}
+	return answer, nil
+}
+
+// promptApps asks every connected app that can show prompts at once; the
+// first to answer gives the answer, and the others' prompts are ended.
+func (s *Server) promptApps(ctx context.Context, p object) (object, error) {
+	type asked struct {
+		c    *client
+		id   string
+		call *pendingCall
+		gone chan struct{}
+	}
+	var all []asked
+	s.mu.Lock()
+	for _, c := range s.clients {
+		if c.conn == nil || c.info["kind"] == "cli" || c.revision < promptRevision {
+			continue
+		}
+		id, call, gone, err := s.callLocked(c, "client_prompt_requested", object{"prompt": p})
+		if err == nil {
+			all = append(all, asked{c, id, call, gone})
+		}
+	}
+	s.mu.Unlock()
+	if len(all) == 0 {
+		return nil, &apiError{"client_unavailable", "no app is connected to answer the prompt"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, promptTimeout)
+	defer cancel()
+	answers := make(chan callReply, len(all))
+	for _, a := range all {
+		go func(a asked) {
+			select {
+			case r := <-a.call.reply:
+				answers <- r
+			case <-a.gone:
+				answers <- callReply{err: &apiError{"client_unavailable", "the client disconnected"}}
+			case <-ctx.Done():
+			}
+		}(a)
+	}
+	var r callReply
+	waiting := len(all)
+	for waiting > 0 {
+		select {
+		case r = <-answers:
+			waiting--
+		case <-ctx.Done():
+			r = callReply{err: &apiError{"timeout", "no one answered the prompt in time"}}
+			waiting = 0
+		}
+		if r.err == nil {
+			break
+		}
+	}
+	cancel()
+	s.mu.Lock()
+	for _, a := range all {
+		if _, open := s.calls[a.id]; open {
+			delete(s.calls, a.id)
+			if a.c.conn != nil {
+				s.sendLocked(a.c, "client_prompt_ended", object{"call_id": a.id})
+			}
+		}
+	}
+	s.mu.Unlock()
+	if r.err != nil {
 		return nil, r.err
 	}
 	answer, _ := r.result.(map[string]any)

@@ -117,12 +117,16 @@ skill setup`) works with atlantis too.
   description and `args` schema and no title. A client that declares its
   `actions` is warned of configuration bindings to actions nobody has.
 - `client.action {action, origin?, args?, session_id?, block_id?}` →
-  `{result?}`. Runs a configured action, or a block action on the block
+  `{result?, client_actions}`. Runs a configured action, or a block action on the block
   (default: the session's focused one): its `args` are checked against the
   method's schema, and a block of another type is a `conflict`. A client's
   actions run in order, apart from its other requests, so it can answer
   prompts meanwhile. A Lua error is `action_failed`; an unknown action
-  `not_found`.
+  `not_found`. `origin` is key, palette or api (anything else counts as
+  api; `script` is refused). An app's queued client actions are performed
+  on it, so `client_actions` is empty; a command line (client kind `cli`)
+  gets them back there, as Rex gives them, its prompts go to every app
+  connected (the first answer counts), and `rex.perform` fails.
 - `client.perform {action, args?, client_id?, origin?, session_id?,
   block_id?, timeout_ms?}` → `{performed_by, result?}`. Without
   `client_id`, the most recently active other client that declared its

@@ -66,7 +66,16 @@ func main() {
 	if at := findCommand(args); at >= 0 {
 		os.Exit(runCLI(args, at))
 	}
+	if w := unknownWord(args); w != "" {
+		unknownCommand(w)
+	}
 	serve(args)
+}
+
+// unknownCommand: as Rex says it, and nothing is started.
+func unknownCommand(word string) {
+	fmt.Fprintf(os.Stderr, "Error: unknown command %q for \"atlantis\"\nRun 'atlantis help' for usage.\n", word)
+	os.Exit(1)
 }
 
 func serve(args []string) {
@@ -87,6 +96,9 @@ func serve(args []string) {
 	trace := flag.String("trace", "", "write every control message, in and out, to this file (- for stderr)")
 	version := flag.Bool("version", false, "print the version")
 	flag.Parse(args)
+	if flag.NArg() > 0 {
+		unknownCommand(flag.Arg(0))
+	}
 	if *version {
 		fmt.Println("atlantis", server.Version)
 		return
@@ -105,6 +117,37 @@ func serve(args []string) {
 		}
 		defer f.Close()
 		traceTo = f
+	}
+	// Listening comes first: a server already here (its socket, its port)
+	// stops this one before it restores any session or starts any program.
+	var listeners []net.Listener
+	if *listen != "" {
+		l, err := net.Listen("tcp", *listen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		listeners = append(listeners, l)
+	}
+	if *socket != "" {
+		if err := os.MkdirAll(filepath.Dir(*socket), 0o700); err != nil {
+			log.Fatal(err)
+		}
+		// A stale socket from a server that's gone: only if nobody answers.
+		if c, err := net.Dial("unix", *socket); err == nil {
+			c.Close()
+			log.Fatalf("%s: another server is listening", *socket)
+		}
+		os.Remove(*socket)
+		l, err := net.Listen("unix", *socket)
+		if err != nil {
+			log.Fatal(err)
+		}
+		os.Chmod(*socket, 0o600)
+		defer os.Remove(*socket)
+		listeners = append(listeners, l)
+	}
+	if len(listeners) == 0 {
+		log.Fatal("nothing to listen on: give --listen or --socket")
 	}
 	srv := server.New(server.Options{Shell: *shell, NoFS: *noFS, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
@@ -144,35 +187,6 @@ func serve(args []string) {
 	}
 	hs := &http.Server{Handler: srv.Handler(), ConnContext: identity.ConnContext, ReadHeaderTimeout: 10 * time.Second}
 
-	var listeners []net.Listener
-	if *listen != "" {
-		l, err := net.Listen("tcp", *listen)
-		if err != nil {
-			log.Fatal(err)
-		}
-		listeners = append(listeners, l)
-	}
-	if *socket != "" {
-		if err := os.MkdirAll(filepath.Dir(*socket), 0o700); err != nil {
-			log.Fatal(err)
-		}
-		// A stale socket from a server that's gone: only if nobody answers.
-		if c, err := net.Dial("unix", *socket); err == nil {
-			c.Close()
-			log.Fatalf("%s: another server is listening", *socket)
-		}
-		os.Remove(*socket)
-		l, err := net.Listen("unix", *socket)
-		if err != nil {
-			log.Fatal(err)
-		}
-		os.Chmod(*socket, 0o600)
-		defer os.Remove(*socket)
-		listeners = append(listeners, l)
-	}
-	if len(listeners) == 0 {
-		log.Fatal("nothing to listen on: give --listen or --socket")
-	}
 	for _, l := range listeners {
 		log.Printf("atlantis %s listening on %s %s", server.Version, l.Addr().Network(), l.Addr())
 		go func(l net.Listener) {

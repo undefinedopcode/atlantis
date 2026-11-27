@@ -37,6 +37,7 @@ bin/atlantis ls                     # sessions; new, kill, session rename|move|i
 bin/atlantis window ls              # window new|inspect|focus|rename|close|move
 bin/atlantis capture                # a terminal's text; send, send-key
 bin/atlantis client ls              # client inspect, actions, keymap
+bin/atlantis do dev_layout          # an action: init.lua's, a block's, -C CLIENT's
 bin/atlantis events --all           # wait, api call|list|describe
 bin/atlantis split --wait -- make   # run, block ls|close
 bin/atlantis skill setup            # the guide for coding agents (Claude Code, ...)

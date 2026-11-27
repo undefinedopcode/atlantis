@@ -78,6 +78,13 @@ type Host interface {
 	Logf(format string, a ...any)
 }
 
+// Deferrer is a Host that can hand actions queued with rex.client.queue back
+// to whoever ran the action (as Rex's client.action reply does), rather than
+// have them performed: a command line, which can't perform them itself.
+type Deferrer interface {
+	Defer(action string, args object) bool
+}
+
 // Action is a configured action.
 type Action struct {
 	Record object // name, kind "lua", title, …, args, source
@@ -270,6 +277,9 @@ func (c *Config) Run(ctx context.Context, name string, ctxInfo, args object, hos
 		return nil, err
 	}
 	for _, q := range queued {
+		if d, ok := host.(Deferrer); ok && d.Defer(q.action, q.args) {
+			continue
+		}
 		if _, err := host.Perform(ctx, q.action, q.args); err != nil {
 			host.Logf("action %s: queued %s: %v", name, q.action, err)
 		}

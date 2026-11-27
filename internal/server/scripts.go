@@ -132,7 +132,7 @@ func (s *Server) scriptKey(ctx context.Context, c *client, script *config.Script
 			info[k] = v
 		}
 	}
-	handled, err := script.Key(ctx, seqs, info, key, &keyHost{actionHost{s, c}})
+	handled, err := script.Key(ctx, seqs, info, key, &keyHost{actionHost{s: s, c: c}})
 	var ae *config.ActionError
 	if errors.As(err, &ae) {
 		return false, &apiError{"action_failed", ae.Msg}
