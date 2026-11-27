@@ -309,6 +309,20 @@ func TestReconnectKeepsIdentity(t *testing.T) {
 	}
 }
 
+// session.create's last initial window is the active one, as in Rex.
+func TestCreateLastWindowActive(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"sh"}}}}
+	created := r.must("session.create", map[string]any{"initial_windows": []any{
+		map[string]any{"window_label": "one", "layout": shell}, map[string]any{"window_label": "two", "layout": shell}}})
+	last := created["initial_windows"].([]any)[1].(map[string]any)["window_id"]
+	view := r.must("session.attach", map[string]any{"session_id": created["session_id"]})["view"].(map[string]any)
+	if view["active_window_id"] != last {
+		t.Fatalf("active %v, want the last window %v", view["active_window_id"], last)
+	}
+}
+
 func TestSessionTerminalAndStream(t *testing.T) {
 	_, url := start(t)
 	r := connect(t, url, nil)

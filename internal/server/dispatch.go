@@ -527,7 +527,8 @@ func (s *Server) createLocked(a object) (any, error) {
 		if label == "" {
 			label = str(spec, "label")
 		}
-		w, ids, err := v.NewWindow(spec["layout"], label, len(v.Windows) == 0, s.factory)
+		// As in Rex, the last initial window is the active one.
+		w, ids, err := v.NewWindow(spec["layout"], label, true, s.factory)
 		if err == nil && len(ids) > maxPanes {
 			err = bad("window pane limit reached")
 		}
