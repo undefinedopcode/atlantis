@@ -85,6 +85,13 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 	if err := s.startTerminal(sessionID, b, opts, closeOnExit, quick, nil); err != nil {
 		return nil, err
 	}
+	// initial_input (as Rex has it): typed, exactly as given, once the
+	// program is ready for input (a prompt, or output gone quiet).
+	if in, ok := o["initial_input"].(string); ok && in != "" {
+		if t := termOf(b); t != nil {
+			t.WhenReady(5*time.Second, 400*time.Millisecond, func() { t.Write([]byte(in)) })
+		}
+	}
 	return b, nil
 }
 

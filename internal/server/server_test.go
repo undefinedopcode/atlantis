@@ -14,8 +14,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -321,6 +321,28 @@ func TestCreateLastWindowActive(t *testing.T) {
 	if view["active_window_id"] != last {
 		t.Fatalf("active %v, want the last window %v", view["active_window_id"], last)
 	}
+}
+
+// initial_input is typed into the block once its program is ready, as in
+// Rex.
+func TestInitialInput(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{
+		"command": []any{"sh"}, "initial_input": "echo typed-$((40+2))\r"}}}
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": shell}}})
+	sid := created["session_id"]
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0]
+	r.must("session.attach", map[string]any{"session_id": sid})
+	screen := ""
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		screen = r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
+			"args": map[string]any{"trim": true}})["content"].(string)
+		if strings.Contains(screen, "typed-42") {
+			return
+		}
+	}
+	t.Fatalf("initial_input not run: %q", screen)
 }
 
 func TestSessionTerminalAndStream(t *testing.T) {

@@ -160,7 +160,9 @@ attached), `method_not_found`, `not_supported`, `resource_exhausted`,
 
 Flavor `com.superlogical.terminal.shell`. Options: `cwd` (absolute),
 `shell`, `command` (array, or a string run with `shell -c`), `size{columns,
-rows}`, `exit{on_completion, quick_exit_threshold_ms}`. The program gets
+rows}`, `exit{on_completion, quick_exit_threshold_ms}`, `initial_input` (text
+typed, exactly as given, once the program is ready for input: a prompt, or
+its output gone quiet). The program gets
 `TERM=xterm-256color`, `REX_SESSION` and `REX_BLOCK`.
 
 When the program ends, its block closes (and an emptied window, and a
