@@ -152,8 +152,15 @@ func TestFSBlock(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "evil")); err == nil {
 		t.Error("a .. name escaped")
 	}
-	if names, _ := filepath.Glob(filepath.Join(dir, "dst", ".rex-upload-*")); len(names) != 0 {
-		t.Errorf("staging left behind: %v", names)
+	// The server removes its staging once the refusal is sent, so a moment.
+	var staged []string
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if staged, _ = filepath.Glob(filepath.Join(dir, "dst", ".rex-upload-*")); len(staged) == 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	if len(staged) != 0 {
+		t.Errorf("staging left behind: %v", staged)
 	}
 
 	// upload_begin's own refusals.
