@@ -1,0 +1,51 @@
+# atlantis for Arch Linux, built from the checkout this file is in (CI and
+# a local `makepkg` alike): packaging/arch/build-repo.sh builds it into a
+# pacman repository.
+#
+#   cd packaging/arch && makepkg -si
+#
+# libghostty-vt is built from the Ghostty revision scripts/build.sh pins,
+# with the Zig it needs (0.16.0, not Arch's): both are sources here, so the
+# build itself fetches nothing.
+
+pkgname=atlantis
+_root=$(cd -- "${startdir:-$PWD}/../.." && pwd)
+# 0.1.0.r123.gabcdef0: the server's version, the commits, and the commit.
+pkgver=$(sed -n 's/^\tVersion = "\([0-9.]*\)"$/\1/p' "$_root/internal/server/server.go").r$(git -C "$_root" rev-list --count HEAD).g$(git -C "$_root" rev-parse --short=7 HEAD)
+pkgrel=1
+pkgdesc='A Rex-compatible terminal session server: sessions that outlive their clients'
+arch=('x86_64' 'aarch64')
+url='https://github.com/undefinedopcode/atlantis'
+license=('MIT')
+depends=('glibc')
+makedepends=('go' 'git')
+optdepends=('tmux: atlantis import tmux'
+            'tailscale: serving on your tailnet (--tailscale)')
+options=('!lto' '!debug')
+_zig=0.16.0
+_ghostty=$(sed -n 's/^revision=//p' "$_root/scripts/build.sh")
+source=("ghostty-$_ghostty.tar.gz::https://codeload.github.com/ghostty-org/ghostty/tar.gz/$_ghostty")
+sha256sums=("$(sed -n 's/^archive_sha=//p' "$_root/scripts/build.sh")")
+source_x86_64=("https://ziglang.org/download/$_zig/zig-x86_64-linux-$_zig.tar.xz")
+sha256sums_x86_64=('70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00')
+source_aarch64=("https://ziglang.org/download/$_zig/zig-aarch64-linux-$_zig.tar.xz")
+sha256sums_aarch64=('ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17')
+noextract=("ghostty-$_ghostty.tar.gz")
+
+build() {
+  # build.sh takes the archive from its build directory, and builds there.
+  export ATLANTIS_BUILD_DIR="$srcdir/build"
+  mkdir -p "$ATLANTIS_BUILD_DIR"
+  ln -sf "$srcdir/ghostty-$_ghostty.tar.gz" "$ATLANTIS_BUILD_DIR/"
+  export ZIG="$srcdir/zig-$CARCH-linux-$_zig/zig"
+  export GOPATH="$srcdir/go" GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
+  export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
+  cd "$_root"
+  eval "$(scripts/build.sh env)"
+  go build -o "$srcdir/atlantis" ./cmd/atlantis
+}
+
+package() {
+  install -Dm755 "$srcdir/atlantis" "$pkgdir/usr/bin/atlantis"
+  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
