@@ -124,8 +124,11 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 			if v := s.sessionOf(b.ID); v != nil {
 				for _, e := range events {
 					name, payload := e.Name, any(e.Payload)
-					if name == "program_resume_changed" || name == "program_resume_removed" {
+					switch name {
+					case "program_resume_changed", "program_resume_removed":
 						name, payload = "program_resume_changed", s.resumeEvent(t, e)
+					case "process_changed":
+						payload = processChanged(t, e)
 					}
 					s.sessionEventLocked(v.ID, "block_event", object{"block_id": b.ID, "creator_name": terminalCreator,
 						"name": name, "payload": payload})
@@ -513,65 +516,99 @@ func intArg(o object, k string) int {
 	return int(f)
 }
 
+// describeProcess: a process as Rex describes one, or nil if it can't be
+// read. Only argv0 of its arguments, as Rex gives: the rest can hold
+// secrets. name is the executable's file name when its path can be read
+// (Rex: "python3.14", not a 15-byte comm), else the system's name.
+func describeProcess(pid int) object {
+	uid, name := proc.UID(pid), proc.Name(pid)
+	if uid < 0 || name == "" {
+		return nil
+	}
+	o := object{"pid": pid, "user_id": uid, "name": name}
+	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
+		o["user"] = u.Username
+	}
+	if cwd := proc.Cwd(pid); cwd != "" {
+		o["cwd"] = cwd
+	}
+	if argv := proc.Argv(pid); len(argv) > 0 {
+		o["argv0"] = argv[0]
+		if len(argv[0]) > 256 {
+			o["argv0"] = argv[0][:256]
+		}
+	}
+	if exe := proc.Exe(pid); exe != "" {
+		o["path"] = exe
+		o["name"] = filepath.Base(exe)
+	}
+	return o
+}
+
+// maxAncestors: Rex leaves the ancestors out when there are more.
+const maxAncestors = 16
+
+// describeForeground: the foreground process fg and the processes between
+// it and the terminal's program root, nearest first, ending with root.
+// ancestors is nil (left out) when fg is root or can't be read, when there
+// are more than maxAncestors, or when one of them has gone.
+func describeForeground(fg, root int) (foreground object, ancestors []any) {
+	if fg <= 0 {
+		return nil, nil
+	}
+	foreground = describeProcess(fg)
+	if foreground == nil || fg == root {
+		return foreground, nil
+	}
+	for p := proc.Parent(fg); p > 1; p = proc.Parent(p) {
+		d := describeProcess(p)
+		if d == nil || len(ancestors) == maxAncestors {
+			return foreground, nil // one has gone, or too many
+		}
+		ancestors = append(ancestors, d)
+		if p == root {
+			return foreground, ancestors
+		}
+	}
+	return foreground, nil // root isn't above it
+}
+
+// processChanged: terminal.process_changed's payload for the foreground
+// pid the terminal saw (term/process.go). foreground is null when there is
+// none or it can't be read, as after the program exits.
+func processChanged(t *term.Terminal, e term.Event) object {
+	pid, _ := e.Payload["pid"].(int)
+	fg, ancestors := describeForeground(pid, t.Pid())
+	out := object{"generation": e.Payload["generation"], "foreground": nil}
+	if fg != nil {
+		out["foreground"] = fg
+	}
+	if ancestors != nil {
+		out["ancestors"] = ancestors
+	}
+	return out
+}
+
 // processInfo describes the PTY's foreground process (internal/proc: Linux
 // and macOS; elsewhere just pids).
 func processInfo(t *term.Terminal) object {
-	// A process as Rex describes one. Only argv0 of its arguments, as Rex
-	// gives: the rest can hold secrets. Nil if it can't be read.
-	describe := func(pid int) object {
-		uid, name := proc.UID(pid), proc.Name(pid)
-		if uid < 0 || name == "" {
-			return nil
-		}
-		o := object{"pid": pid, "user_id": uid, "name": name}
-		if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
-			o["user"] = u.Username
-		}
-		if cwd := proc.Cwd(pid); cwd != "" {
-			o["cwd"] = cwd
-		}
-		if argv := proc.Argv(pid); len(argv) > 0 {
-			o["argv0"] = argv[0]
-			if len(argv[0]) > 256 {
-				o["argv0"] = argv[0][:256]
-			}
-		}
-		if exe := proc.Exe(pid); exe != "" {
-			o["path"] = exe
-		}
-		return o
-	}
 	// last_exit is null while the program runs.
 	out := object{"ancestors": []any{}, "last_exit": nil}
 	if home, err := os.UserHomeDir(); err == nil {
 		out["home"] = home
 	}
 	if p := t.Pid(); p > 0 {
-		if d := describe(p); d != nil {
+		if d := describeProcess(p); d != nil {
 			out["child"] = d
 		}
 	}
-	fg := t.Foreground()
+	fg := t.ObserveForeground() // a look, as for process_changed
 	if fg <= 0 {
 		fg = t.Pid()
 	}
-	if d := describe(fg); d != nil {
+	if d, ancestors := describeForeground(fg, t.Pid()); d != nil {
 		out["foreground"] = d
-		// The chain up to the block's own program.
-		root := t.Pid()
-		var ancestors []any
-		for p := proc.Parent(fg); p > 1 && len(ancestors) < 32; p = proc.Parent(p) {
-			d := describe(p)
-			if d == nil {
-				ancestors = nil // one has gone: Rex leaves the list out then
-				break
-			}
-			ancestors = append(ancestors, d)
-			if p == root {
-				break
-			}
-		}
-		if fg != root && ancestors != nil {
+		if ancestors != nil {
 			out["ancestors"] = ancestors
 		}
 	}
@@ -600,7 +637,7 @@ func terminalAPI() object {
 	}
 	events := object{}
 	for _, e := range []string{"bell", "child_exited", "clipboard_written", "desktop_notification",
-		"program_resume_changed", "program_status_changed", "program_status_removed", "progress_report",
+		"process_changed", "program_resume_changed", "program_status_changed", "program_status_removed", "progress_report",
 		"pwd_changed", "size_changed", "title_changed"} {
 		events[e] = object{}
 	}

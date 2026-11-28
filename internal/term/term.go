@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -79,6 +80,11 @@ type Terminal struct {
 	prompted    bool      // a shell prompt (OSC 133 A) has been seen
 	lastOutput  time.Time // when the program last wrote
 	outputDone  chan struct{}
+
+	fgDue  atomic.Bool // a foreground check is due (process.go)
+	fgPid  int         // the foreground process last seen, and its name
+	fgName string
+	fgGen  int // process_changed events sent
 
 	// OnEvents gets block events, in order, outside the terminal's lock.
 	OnEvents func([]Event)
@@ -199,12 +205,14 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 	}
 	t.file = file
 	t.in = newWriter(file)
+	t.in.onWrite = t.pokeForeground
 	return t, nil
 }
 
 // Run starts reading output and waiting for the program.
 func (t *Terminal) Run() {
 	go t.readOutput()
+	t.pokeForeground() // generation 1, even for a program that never writes
 	go func() {
 		t.cmd.Wait()
 		<-t.outputDone
@@ -245,6 +253,7 @@ func (t *Terminal) readOutput() {
 			for s := range t.streams {
 				s.append(buf[:n])
 			}
+			t.pokeForeground()
 			t.flushLocked()
 		}
 		if err != nil {

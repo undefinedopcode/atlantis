@@ -190,7 +190,27 @@ Terminal events (`block_event`, creator `com.superlogical.terminal`):
 `title_changed`, `pwd_changed`, `bell`, `desktop_notification`,
 `size_changed`, `child_exited`, `progress_report`, `program_status_changed`,
 `program_status_removed`, `program_resume_changed`, `program_resume_removed`,
-`clipboard_written`.
+`clipboard_written`, `process_changed`.
+
+`process_changed {generation, foreground, ancestors}` follows Rex's, as
+probed on Rex 0.1.0-snapshot.2705. Rex doesn't poll the foreground. It
+looks when the program starts, and about 100 ms after output or input. It
+sends the event when the process differs from the last one it saw, either
+another pid or the same pid after an exec. A program that execs and writes
+nothing goes unseen until it writes.
+
+- `generation` counts the terminal's events from 1.
+- `foreground` and `ancestors` are described as in the `process` reply.
+  `foreground` is null when there is none, as after the program exits (seen
+  on the next input).
+- `ancestors` is left out for the terminal's own program, when there are
+  more than 16, or when one of them has exited.
+- The `process` reply has no `generation`, as on Rex.
+
+atlantis's own choice: a `process` call also counts as a look. A client
+that was told a pid is in the foreground then hears when it isn't, even if
+the program comes and goes between two of the timed looks. Rex misses that
+case: a puddle app stopped within ~100 ms of its OSC 6522 hello.
 
 ## Program status (OSC 7501)
 

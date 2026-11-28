@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -95,8 +96,17 @@ func TestStreamSnapshotOutputAndExit(t *testing.T) {
 
 func TestResizeOwnerAndMarker(t *testing.T) {
 	tm := run(t, "sh", "-c", "sleep 1; stty size; sleep 5")
+	var mu sync.Mutex
 	var events []Event
-	tm.OnEvents = func(e []Event) { events = append(events, e...) }
+	tm.OnEvents = func(es []Event) { // from more than one goroutine
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range es {
+			if e.Name != "process_changed" {
+				events = append(events, e)
+			}
+		}
+	}
 	tm.Run()
 	s, _ := tm.OpenStream()
 	// No owner: a resize applies, and makes no one the owner.
@@ -121,8 +131,11 @@ func TestResizeOwnerAndMarker(t *testing.T) {
 	if !strings.Contains(string(got), `"cols":100,"owner":"client:a","rows":30`) {
 		t.Fatal("resize marker names the owner")
 	}
-	if len(events) == 0 || events[0].Name != "size_changed" {
-		t.Fatalf("events %v", events)
+	mu.Lock()
+	first := append([]Event(nil), events...)
+	mu.Unlock()
+	if len(first) == 0 || first[0].Name != "size_changed" {
+		t.Fatalf("events %v", first)
 	}
 	// The new owner's size, cell size kept.
 	tm.SetOwner("client:b")
@@ -213,13 +226,18 @@ func statusTerm(t *testing.T, script string) (*Terminal, chan Event) {
 
 func next(t *testing.T, events chan Event, name string) map[string]any {
 	t.Helper()
+	timeout := time.After(5 * time.Second)
+again:
 	select {
 	case e := <-events:
+		if e.Name == "process_changed" && name != e.Name {
+			goto again // foreground checks come and go with the output
+		}
 		if e.Name != name {
 			t.Fatalf("got %s %v, want %s", e.Name, e.Payload, name)
 		}
 		return e.Payload
-	case <-time.After(5 * time.Second):
+	case <-timeout:
 		t.Fatalf("no %s", name)
 	}
 	return nil

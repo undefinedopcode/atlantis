@@ -15,6 +15,9 @@ type writer struct {
 	queue  [][]byte
 	size   int
 	closed bool
+	// onWrite is called for all input, even to a program that has exited
+	// (a foreground check: process.go).
+	onWrite func()
 }
 
 // maxQueued bounds input waiting for a program that has stopped reading.
@@ -48,6 +51,9 @@ func newWriter(f *os.File) *writer {
 func (w *writer) write(p []byte) {
 	if len(p) == 0 {
 		return
+	}
+	if w.onWrite != nil {
+		w.onWrite()
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
