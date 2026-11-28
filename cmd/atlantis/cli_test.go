@@ -1146,3 +1146,55 @@ func TestDoScript(t *testing.T) {
 		t.Fatal("the app wasn't asked to perform client.notify")
 	}
 }
+
+// atlantis open: as rex open, client.url.open on the app, a file here as
+// a file:// URL.
+func TestOpen(t *testing.T) {
+	ts := startTestServer(t, "")
+	ctx := context.Background()
+	app, err := client.Dial(ctx, client.Endpoint{Socket: ts.sock}, client.Options{Name: "PuddleJumper", Kind: "app", Events: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if _, err := app.Call(ctx, "client.keymap", object{"actions": []any{
+		object{"name": "client.url.open", "kind": "client", "title": "Open a Link Here"}}}); err != nil {
+		t.Fatal(err)
+	}
+	performed := make(chan object, 8)
+	go func() {
+		for m := range app.Events() {
+			p := asObject(m["payload"])
+			if str(p, "type") == "client_perform_requested" {
+				req := asObject(p["payload"])
+				app.Call(ctx, "client.reply", object{"call_id": req["call_id"], "result": object{}})
+				performed <- req
+			}
+		}
+	}()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "report pdf.txt")
+	os.WriteFile(file, []byte("x"), 0o600)
+	if code, _, errOut := ts.run(t, "-v", "open", "https://example.com/login", file); code != 0 ||
+		!strings.Contains(errOut, "the only app connected") {
+		t.Fatalf("open: %d %q", code, errOut)
+	}
+	for _, want := range []string{"https://example.com/login", "file://" + strings.ReplaceAll(file, " ", "%20")} {
+		select {
+		case req := <-performed:
+			if str(req, "action") != "client.url.open" || str(asObject(req["args"]), "url") != want {
+				t.Fatalf("performed %v, want %s", req, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("nothing performed for %s", want)
+		}
+	}
+	for _, bad := range []string{dir, "nonsense"} {
+		if code, _, _ := ts.run(t, "open", bad); code != 1 {
+			t.Errorf("open %s: %d", bad, code)
+		}
+	}
+	if code, _, _ := ts.run(t, "open"); code != 2 {
+		t.Error("open with nothing")
+	}
+}

@@ -110,6 +110,7 @@ func commands() map[string]*command {
 		}},
 		"actions": {summary: "the server's actions (-C CLIENT: a client's)", run: cmdActions},
 		"do":      {summary: "perform an action (init.lua's, a block's, or -C CLIENT's), or run a Lua script: do ACTION|SCRIPT.lua|-e LUA [KEY=VALUE...]", run: cmdDo},
+		"open":    {summary: "open URLs and files on an app's computer, as rex open ($BROWSER): open URL|FILE...", run: cmdOpen},
 		"events":  {summary: "what happens on the server, until interrupted: events [-s SESSION] [--all] [--json]", run: cmdEvents},
 		"wait":    {summary: "until a block's program ends (its status), or a window or session goes: wait TARGET", run: cmdWait},
 		"api": {summary: "the control API itself", sub: map[string]*command{

@@ -116,6 +116,7 @@ A CLIENT is an id, a label or an app's name.
 | `keymap [--request FILE\|-]` | the merged keymap, as a client gets it: `KEYS MODE ACTION ARGS SOURCE`, modes, diagnostics. `--request` sends a client's `client.keymap` request (its actions and default bindings), to see exactly what it gets; exit 1 if the configuration has errors |
 | `do ACTION [KEY=VALUE...]` | performs an action, as `rex do`: see below |
 | `do SCRIPT.lua\|-e LUA\|- [KEY=VALUE...]` | runs a Lua script here, as `rex do`: see below |
+| `open URL\|FILE...` | opens each on an app's computer, as `rex open`: see below |
 
 `do` runs a configured action (a name without a dot, from init.lua) or a
 block action or method (`com.superlogical.terminal.reset`) on the server,
@@ -140,6 +141,24 @@ atlantis do dev_layout branch=main
 atlantis -C PuddleJumper do client.tab.goto index=2
 atlantis do client.web.open url=https://example.com
 atlantis do com.superlogical.terminal.reset -s work
+```
+
+`atlantis open URL|FILE...` opens links and files on the computer an app
+runs on (`client.url.open {url}`, as Rex's), so it can be `$BROWSER` on the
+server. A path that names a file here goes as a `file://` URL (a directory
+is refused); anything else needs a scheme (`https:`, `mailto:`). The app is
+`-C`'s (or `$REX_CLIENT`'s), else the owner of the block it runs in (`-b`,
+`$REX_BLOCK`), else the owner of the focused block of the session's window,
+else the only app; `-v` says which and why. PuddleJumper opens http, https
+and mailto links in its computer's browser or mail app, and copies a file
+from a server elsewhere to Downloads before opening it. Unlike Rex, nothing
+forwards a port for a `localhost` link: PuddleJumper refuses one from a
+server on another computer.
+
+```sh
+atlantis open https://example.com/login
+export BROWSER="atlantis open"    # programs that open a browser open it there
+atlantis open report.pdf
 ```
 
 A name ending `.lua` or holding a slash is a script, as is `-` (standard
