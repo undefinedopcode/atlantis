@@ -36,7 +36,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 25
+	apiRevision    = 26
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20
@@ -78,18 +78,19 @@ type Options struct {
 
 // Server is a Rex server.
 type Server struct {
-	mu         sync.Mutex
-	opts       Options
-	hostID     string
-	instanceID string
-	started    time.Time
-	sessions   []*model.Session
-	clients    map[string]*client // by reconnect token
-	tickets    map[string]*ticket
-	calls      map[string]*pendingCall // waiting for client.reply
-	cfg        *config.Config
-	cfgGen     uint64
-	cfgErr     error // the last load's failure, if it failed
+	mu          sync.Mutex
+	opts        Options
+	hostID      string
+	instanceID  string
+	started     time.Time
+	sessions    []*model.Session
+	clients     map[string]*client // by reconnect token
+	tickets     map[string]*ticket
+	idempotency map[idempotencyID]idempotencyEntry // idempotency keys (API revision 26)
+	calls       map[string]*pendingCall            // waiting for client.reply
+	cfg         *config.Config
+	cfgGen      uint64
+	cfgErr      error // the last load's failure, if it failed
 	// resumeRules: which programs may be resumed (built-in ones until the
 	// configuration loads).
 	resumeRules  atomic.Pointer[resume.Rules]

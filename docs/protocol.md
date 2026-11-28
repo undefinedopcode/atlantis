@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–25. It answers
-  `min(client api_revision, 25)`; a client naming none gets 25. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–26. It answers
+  `min(client api_revision, 26)`; a client naming none gets 26. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -76,6 +76,16 @@ owners below), `transfer_window`
 (a window, its programs running, into another session: `window_closed` and
 `block_closed` in the one it left, `block_created` and `window_created` in
 the other; streams through the old session end, 4000).
+
+**Idempotency keys** (revision 26, as Rex). `session.create`,
+`new_window`, `new_split`, `new_layer` and `new_block` take an optional
+`idempotency_key`, a string of at most 128 bytes (longer, or not a string:
+`bad_request`; empty or null: none). A success is remembered per principal
+and per method, so another connection of the same user shares it; a call
+with the same key creates nothing and gets the first response, whatever
+the rest of its request says, even when what it made has gone since. A
+failure isn't remembered. Keys live in memory for 10 minutes (4096 at
+most) and a restart forgets them. Below revision 26 the member is ignored.
 
 **Undoing closes** (revision 20). `block.close`, `session.close_window` and
 `session.destroy` take `undoable`. From a client attached to the session,

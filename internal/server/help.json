@@ -5264,6 +5264,10 @@
        },
        "additionalProperties": false
       }
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response."
      }
     },
     "additionalProperties": false
@@ -6444,6 +6448,10 @@
      "options": true,
      "label": {
       "type": "string"
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response."
      }
     },
     "required": [
@@ -6535,6 +6543,10 @@
      },
      "focus": {
       "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response."
      }
     },
     "required": [
@@ -6627,6 +6639,10 @@
      },
      "focus": {
       "type": "boolean"
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response."
      }
     },
     "required": [
@@ -6710,6 +6726,10 @@
        "null",
        "boolean"
       ]
+     },
+     "idempotency_key": {
+      "type": "string",
+      "description": "A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response."
      }
     },
     "required": [

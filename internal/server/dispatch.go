@@ -25,6 +25,13 @@ func boolArg(o object, k string, def bool) bool {
 }
 
 func (s *Server) dispatch(c *client, method string, a object) (any, error) {
+	if idempotentMethods[method] {
+		return s.idempotentLocked(c, method, a, func() (any, error) { return s.dispatchMethod(c, method, a) })
+	}
+	return s.dispatchMethod(c, method, a)
+}
+
+func (s *Server) dispatchMethod(c *client, method string, a object) (any, error) {
 	switch method {
 	case "server.version":
 		return s.version(), nil

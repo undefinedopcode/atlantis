@@ -2574,3 +2574,80 @@ rex.action{name = 'queuefails', title = 'Queue Fails', run = function() rex.clie
 		t.Fatalf("rex.perform from a command line: %v", e)
 	}
 }
+
+// API revision 26: idempotency keys on the creating methods, as Rex has
+// them (probed on Rex 0.1.0alpha2705).
+func TestIdempotencyKeys(t *testing.T) {
+	_, url := start(t)
+	r := connect(t, url, nil)
+	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"sleep", "60"}}}}
+	create := func(r *rex, label string, key any) (map[string]any, map[string]any) {
+		return r.call("session.create", map[string]any{"label": label, "idempotency_key": key,
+			"initial_windows": []any{map[string]any{"layout": shell}}})
+	}
+	sessions := func() int { return len(r.must("session.list", map[string]any{})["sessions"].([]any)) }
+
+	// A failure isn't remembered.
+	if _, e := r.call("session.create", map[string]any{"idempotency_key": "k1", "initial_windows": []any{
+		map[string]any{"layout": map[string]any{"block": map[string]any{"flavor": "no.such.flavor"}}}}}); e == nil {
+		t.Fatal("a bad flavor created")
+	}
+	first, e := create(r, "a", "k1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	// The same key: the first response, nothing created, the body ignored;
+	// from another connection of the same principal too.
+	again, _ := create(r, "b-different", "k1")
+	r2 := connect(t, url, nil)
+	third, _ := create(r2, "c", "k1")
+	if fmt.Sprint(again) != fmt.Sprint(first) || fmt.Sprint(third) != fmt.Sprint(first) || sessions() != 1 {
+		t.Fatalf("replays: %v / %v / %v, %d sessions", first, again, third, sessions())
+	}
+	// No key: empty or null.
+	create(r, "d", "")
+	create(r, "e", nil)
+	if sessions() != 3 {
+		t.Fatalf("empty and null keys: %d sessions", sessions())
+	}
+	// Bad keys.
+	if _, e := create(r, "f", strings.Repeat("k", 129)); e["code"] != "bad_request" ||
+		!strings.Contains(fmt.Sprint(e["message"]), "idempotency_key is 129 bytes, and the limit is 128") {
+		t.Fatalf("a long key: %v", e)
+	}
+	if _, e := create(r, "g", 5); e["code"] != "bad_request" || !strings.Contains(fmt.Sprint(e["message"]), "idempotency_key must be a string") {
+		t.Fatalf("a number: %v", e)
+	}
+	if _, e := create(r, "h", strings.Repeat("k", 128)); e != nil {
+		t.Fatalf("128 bytes: %v", e)
+	}
+	// Per method: the create's key makes a new window.
+	sid := first["session_id"].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	win := func(key string) map[string]any {
+		return r.must("session.new_window", map[string]any{"session_id": sid, "idempotency_key": key, "layout": shell})
+	}
+	w1, w2, w3 := win("k1"), win("w"), win("w")
+	if w1["window_id"] == w2["window_id"] || fmt.Sprint(w2) != fmt.Sprint(w3) {
+		t.Fatalf("new_window: %v %v %v", w1, w2, w3)
+	}
+	blockOf := func(key string) any {
+		return r.must("session.new_block", map[string]any{"session_id": sid, "idempotency_key": key,
+			"flavor": shellFlavor, "options": map[string]any{"command": []any{"sleep", "60"}}})["block_id"]
+	}
+	if b1, b2 := blockOf("b"), blockOf("b"); b1 != b2 {
+		t.Fatalf("new_block: %v %v", b1, b2)
+	}
+	// A replay says what the first call did, even once that has gone.
+	r.must("session.destroy", map[string]any{"session_id": sid})
+	if gone, _ := create(r, "again", "k1"); fmt.Sprint(gone) != fmt.Sprint(first) {
+		t.Fatalf("after destroy: %v", gone)
+	}
+	// Below revision 26 the member is ignored, whatever it holds.
+	old := connect(t, url, map[string]any{"api_revision": 25, "api_min_revision": 8})
+	o1, e1 := create(old, "old", "k1")
+	_, e2 := create(old, "old2", 5)
+	if e1 != nil || e2 != nil || o1["session_id"] == first["session_id"] {
+		t.Fatalf("revision 25: %v %v %v", o1, e1, e2)
+	}
+}

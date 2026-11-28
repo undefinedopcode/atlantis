@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"sort"
@@ -90,6 +91,13 @@ func checkRevision(method string, rev int) error {
 func validateRequest(method string, a object) error {
 	schemasOnce.Do(loadSchemas)
 	if s, ok := inputSchemas[method]; ok {
+		if _, has := a["idempotency_key"]; has && idempotentMethods[method] {
+			// Checked when it's used (idempotency.go): Rex ignores it below
+			// API revision 26, whatever it holds.
+			b := maps.Clone(a)
+			delete(b, "idempotency_key")
+			a = b
+		}
 		if err := checkValue(s, map[string]any(a), "root"); err != nil {
 			return err
 		}
