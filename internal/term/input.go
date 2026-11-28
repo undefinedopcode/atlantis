@@ -81,7 +81,7 @@ func (t *Terminal) Key(k map[string]any) error {
 	if err != nil {
 		return err
 	}
-	t.in.write(data)
+	t.typeLocked(data)
 	return nil
 }
 
@@ -100,7 +100,7 @@ func (t *Terminal) Paste(text string) error {
 	if err != nil {
 		return err
 	}
-	t.in.write(data)
+	t.typeLocked(data)
 	return nil
 }
 

@@ -584,8 +584,9 @@ sends is dropped.
 
 ## Sessions across restarts
 
-No source says what Rex keeps across a restart (tuxosaurus keeps
-nothing). atlantis keeps sessions (`--restore`, on by default), in
+After a restart Rex's terminals start clean, the prompt on the first row
+and no scrollback (tried on a Rex server; tuxosaurus keeps nothing).
+atlantis keeps sessions (`--restore`, on by default), in
 `<state-dir>/sessions.json` (0600):
 
 - Every 5 s, when anything changed: each session's structure, with the same
@@ -593,9 +594,15 @@ nothing). atlantis keeps sessions (`--restore`, on by default), in
   focus, zoom and floating layers, and each terminal's directory (its
   foreground program's), size and shell.
 - On a clean shutdown (SIGINT, SIGTERM, `server.stop`), each terminal's
-  scrollback too: the last 256 KiB, with its colours.
-- On start, the sessions come back with new shells in those directories,
-  the old scrollback above a dim "restored" line. Programs come back only
+  scrollback too: the last 256 KiB, with its colours. When the shell is
+  waiting at a prompt it marked (OSC 133), not that prompt: the new shell
+  draws its own. Nor, when nothing was typed into a restored shell, what
+  it drew (its prompt), marked or not.
+- On start, the sessions come back with new shells in those directories.
+  As on Rex, each starts on a clean screen with its prompt on the first
+  row; the old scrollback and a dim "restored" line are above it, a
+  scroll away. When nothing ran between restarts, the old "restored" line
+  is replaced, and the new one lists up to 3 earlier saves. Programs come back only
   if they said how (program resume, above); otherwise a block that ran
   something else returns as a shell. A crash loses at most 5 s of layout
   changes, and the scrollback.

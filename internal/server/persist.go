@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/model"
@@ -62,7 +64,9 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 				}
 			}
 			if scrollback {
-				if text, err := t.Format("vt", term.FormatOptions{Trim: true, Unwrap: true}); err == nil && text != "" {
+				// Not the prompt the shell is waiting at: a restored one draws
+				// its own.
+				if text, err := t.Format("vt", term.FormatOptions{Trim: true, Unwrap: true, BeforePrompt: true}); err == nil && text != "" {
 					extra["scrollback"] = lastLines(lineEnds(text), maxScrollback)
 				}
 			}
@@ -197,6 +201,49 @@ func (s *Server) RestoreSessions() (int, error) {
 	return n, nil
 }
 
+// The restore banner, and the escape sequences around it in a saved
+// screen's text.
+var (
+	bannerRE = regexp.MustCompile(`^── restored: the server restarted \(saved ([^;)]*)(?:; earlier ([^;)]*))?(?:;.*)?\) ──$`)
+	escapeRE = regexp.MustCompile("\x1b\\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]")
+)
+
+// maxEarlier: the earlier saves a banner lists.
+const maxEarlier = 3
+
+// lastBanner: a saved screen's text without the restore banner it ends
+// with (nothing ran after that restart), and the saves the banner listed,
+// newest first; or the text as it was.
+func lastBanner(text string) (string, []string) {
+	rest := strings.TrimRight(text, "\r\n")
+	for rest != "" {
+		i := strings.LastIndexByte(rest, '\n')
+		last := strings.TrimSpace(escapeRE.ReplaceAllString(rest[i+1:], ""))
+		if last == "" { // only escape sequences: the line before
+			if i < 0 {
+				break
+			}
+			rest = strings.TrimRight(rest[:i], "\r")
+			continue
+		}
+		m := bannerRE.FindStringSubmatch(last)
+		if m == nil {
+			break
+		}
+		times := []string{m[1]}
+		for _, e := range strings.Split(m[2], ", ") {
+			if e = strings.TrimSpace(e); e != "" && e != "…" {
+				times = append(times, e)
+			}
+		}
+		if i < 0 {
+			return "", times
+		}
+		return rest[:i+1], times
+	}
+	return text, nil
+}
+
 // errFSNotRestored: fs blocks are left out of a restore, as in Rex; their
 // clients have gone with the server.
 var errFSNotRestored = errors.New("fs blocks are not restored")
@@ -225,10 +272,20 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 		opts.Rows = int(r)
 	}
 	var prelude []byte
-	if text, _ := extra["scrollback"].(string); text != "" {
-		prelude = append([]byte(text), "\x1b[0m\r\n"...)
+	text, _ := extra["scrollback"].(string)
+	// Nothing ran since the last restart: its banner goes, and its saves
+	// are listed in this one's.
+	text, earlier := lastBanner(text)
+	if strings.TrimSpace(text) != "" {
+		prelude = append([]byte(strings.TrimRight(text, "\r\n")), "\x1b[0m\r\n"...)
 	}
 	plan, note := s.planResume(extra)
+	if len(earlier) > maxEarlier {
+		earlier = append(earlier[:maxEarlier:maxEarlier], "…")
+	}
+	if len(earlier) > 0 {
+		when += "; earlier " + strings.Join(earlier, ", ")
+	}
 	line := fmt.Sprintf("restored: the server restarted (saved %s)", when)
 	if plan != nil {
 		line += "; resuming " + resumeText(plan.argv)

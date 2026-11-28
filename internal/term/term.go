@@ -5,6 +5,7 @@
 package term
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,6 +94,9 @@ type Terminal struct {
 	OnExit func(code int)
 	// ProcessName names a pid, for status records' owner (optional).
 	ProcessName func(pid int) string
+	// restored: where a restored program's screen started (Restore), until
+	// something is typed; what a save keeps is above it.
+	restored *ghostty.TrackedGridRef
 }
 
 // ErrClosed is returned for input to a closed terminal.
@@ -293,6 +297,7 @@ func (t *Terminal) Close() {
 	if t.mouse != nil {
 		t.mouse.Close()
 	}
+	t.restored.Close()
 	t.vt.Close()
 	t.mu.Unlock()
 }
@@ -524,8 +529,16 @@ func (t *Terminal) Write(data []byte) error {
 	if t.closed {
 		return ErrClosed
 	}
-	t.in.write(data)
+	t.typeLocked(data)
 	return nil
+}
+
+// typeLocked sends what was typed (keys, a paste, write) to the program:
+// after it, a restored program's screen is its own.
+func (t *Terminal) typeLocked(data []byte) {
+	t.restored.Close()
+	t.restored = nil
+	t.in.write(data)
 }
 
 // Inject feeds bytes to the screen as if the program wrote them (clear, reset).
@@ -584,6 +597,10 @@ func (t *Terminal) Clear() error {
 type FormatOptions struct {
 	Trim, Unwrap bool
 	Extras       map[string]bool
+	// BeforePrompt: when the cursor is at a shell prompt (OSC 133), only
+	// what is above the prompt's first line; what a restart saves, as a new
+	// shell draws its own.
+	BeforePrompt bool
 }
 
 // formatExtras: format's extra_* arguments, by name without the prefix.
@@ -636,10 +653,99 @@ func (t *Terminal) Format(format string, o FormatOptions) (string, error) {
 	if t.closed {
 		return "", ErrClosed
 	}
+	if o.BeforePrompt {
+		row, ok := t.promptRowLocked()
+		if s, err := t.vt.ActiveScreen(); !ok && err == nil && s == ghostty.ScreenPrimary && t.restored != nil && t.restored.HasValue() {
+			// Nothing typed since a restore (and no prompt marks): what
+			// the restored shell drew is its prompt.
+			if p, err := t.restored.Point(ghostty.PointTagScreen); err == nil {
+				row, ok = p.Y, true
+			}
+		}
+		if ok {
+			if row == 0 {
+				return "", nil
+			}
+			cols, _ := t.vt.Cols()
+			start, err := t.vt.GridRef(ghostty.Point{Tag: ghostty.PointTagScreen})
+			if err != nil {
+				return "", err
+			}
+			startRef := *start
+			end, err := t.vt.GridRef(ghostty.Point{Tag: ghostty.PointTagScreen, X: cols - 1, Y: row - 1})
+			if err != nil {
+				return "", err
+			}
+			opts = append(opts, ghostty.WithFormatterSelection(&ghostty.Selection{Start: startRef, End: *end}))
+		}
+	}
 	fm, err := ghostty.NewFormatter(t.vt, opts...)
 	if err != nil {
 		return "", err
 	}
 	defer fm.Close()
 	return fm.FormatString()
+}
+
+// promptRowLocked: with the cursor at a shell prompt on the primary
+// screen, the row (counted from the top of the history) where that
+// prompt's first line is.
+func (t *Terminal) promptRowLocked() (uint32, bool) {
+	if s, err := t.vt.ActiveScreen(); err != nil || s == ghostty.ScreenAlternate {
+		return 0, false
+	}
+	if at, err := t.vt.CursorAtPrompt(); err != nil || !at {
+		return 0, false
+	}
+	history, err := t.vt.ScrollbackRows()
+	y, err2 := t.vt.CursorY()
+	if err != nil || err2 != nil {
+		return 0, false
+	}
+	for row := uint32(history) + uint32(y); ; row-- {
+		ref, err := t.vt.GridRef(ghostty.Point{Tag: ghostty.PointTagScreen, Y: row})
+		if err != nil {
+			return 0, false
+		}
+		r, err := ref.Row()
+		if err != nil {
+			return 0, false
+		}
+		sem, err := r.Semantic()
+		switch {
+		case err != nil:
+			return 0, false
+		case sem == ghostty.RowSemanticPromptPrimary:
+			return row, true
+		case sem != ghostty.RowSemanticPromptContinuation && row != uint32(history)+uint32(y):
+			return 0, false // not a prompt's (the cursor's own row may be input only)
+		}
+		if row == 0 {
+			return 0, false
+		}
+	}
+}
+
+// Restore writes a restart's saved text (and its banner) as the program
+// would, then scrolls it all into the history, so the program starts on
+// a clean screen with the cursor at the top, as on Rex, and the text is a
+// scroll away. Before Run. With shell, what the program draws until
+// something is typed is taken as its prompt, and not saved (BeforePrompt).
+func (t *Terminal) Restore(saved []byte, shell bool) error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return ErrClosed
+	}
+	t.injectLocked(saved)
+	if y, err := t.vt.CursorY(); err == nil && y > 0 {
+		rows, _ := t.vt.Rows()
+		t.injectLocked(append(fmt.Appendf(nil, "\x1b[%d;1H", rows), append(bytes.Repeat([]byte{'\n'}, int(y)), "\x1b[H"...)...))
+	}
+	if history, err := t.vt.ScrollbackRows(); err == nil && shell {
+		t.restored.Close()
+		t.restored, _ = t.vt.TrackGridRef(ghostty.Point{Tag: ghostty.PointTagScreen, Y: uint32(history)})
+	}
+	t.flushLocked()
+	return nil
 }

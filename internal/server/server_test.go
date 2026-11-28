@@ -2771,3 +2771,168 @@ func (s *Server) snapshotForTest() string {
 	b, _ := json.Marshal(s.snapshotLocked(false))
 	return string(b)
 }
+
+// A restored shell starts as on Rex, its prompt on the first row of a
+// clean screen; the old output is a scroll away, without the prompt the
+// old shell was waiting at, and a restart after which nothing ran leaves
+// one banner, listing the saves before.
+func TestRestoreLooksLikeRex(t *testing.T) {
+	state := t.TempDir()
+	// sh, its prompt marked as a shell's (OSC 133).
+	shell := filepath.Join(t.TempDir(), "marked-sh")
+	os.WriteFile(shell, []byte("#!/bin/sh\nPS1=\"$(printf '\\033]133;A\\007$ \\033]133;B\\007')\"\nexport PS1\nexec /bin/sh -i\n"), 0o755)
+	srv, url := startWith(t, Options{StateDir: state, Persist: true})
+	r := connect(t, url, nil)
+	created := r.must("session.create", map[string]any{"label": "work", "initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"shell": shell}}}}}})
+	sid := created["session_id"].(string)
+	block := asObj(created["initial_windows"].([]any)[0])["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	r.must("com.superlogical.terminal.resize", map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{"columns": 60, "rows": 10}})
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": block, "data_ref_id": "terminal"})["ticket"].(string)
+	st, _ := openData(t, url, ticketHello(t, tk))
+	waitScreen(t, r, sid, block, "$") // the first prompt, before typing
+	typeText(r, sid, block, "echo marker 42\r")
+	st.until(t, "marker 42\r\n")
+	time.Sleep(200 * time.Millisecond) // the next prompt
+
+	look := func(url string) (text string, row int) {
+		t.Helper()
+		c := connect(t, url, nil)
+		c.must("session.attach", map[string]any{"session_id": sid})
+		var vt string
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			text = c.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
+				"args": map[string]any{"trim": true, "unwrap": true}})["content"].(string)
+			vt = c.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
+				"args": map[string]any{"format": "vt", "trim": true, "extra_cursor": true}})["content"].(string)
+			if strings.HasSuffix(strings.TrimRight(text, "\n"), "$") {
+				break // the new shell's prompt
+			}
+		}
+		if m := regexp.MustCompile(`\x1b\[(\d+);(\d+)H$`).FindStringSubmatch(vt); m != nil {
+			fmt.Sscan(m[1], &row)
+		}
+		return text, row
+	}
+	restart := func(old *Server) (*Server, string) {
+		t.Helper()
+		old.Close() // saves
+		srv, url := startWith(t, Options{StateDir: state, Persist: true})
+		srv.SetHostID(old.hostID)
+		if n, err := srv.RestoreSessions(); err != nil || n != 1 {
+			t.Fatalf("restored %d: %v", n, err)
+		}
+		return srv, url
+	}
+
+	srv2, url2 := restart(srv)
+	text, row := look(url2)
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if row != 1 || len(lines) != 4 || lines[0] != "$ echo marker 42" || lines[1] != "marker 42" ||
+		!strings.HasPrefix(lines[2], "── restored: the server restarted (saved ") || strings.Contains(lines[2], "earlier") || lines[3] != "$" {
+		t.Fatalf("after a restart, cursor row %d:\n%s", row, text)
+	}
+
+	_, url3 := restart(srv2)
+	text, row = look(url3)
+	lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if row != 1 || len(lines) != 4 || lines[1] != "marker 42" || !strings.Contains(lines[2], "; earlier ") || lines[3] != "$" {
+		t.Fatalf("after another, nothing run between, cursor row %d:\n%s", row, text)
+	}
+}
+
+func TestLastBanner(t *testing.T) {
+	for _, c := range []struct {
+		in, rest string
+		times    []string
+	}{
+		{"out\r\n\x1b[0m\x1b[2m── restored: the server restarted (saved 2026-11-29 07:50) ──\x1b[0m\r\n", "out\r\n", []string{"2026-11-29 07:50"}},
+		{"out\r\n── restored: the server restarted (saved A; earlier B, C, …) ──\r\n\x1b[0m", "out\r\n", []string{"A", "B", "C"}},
+		{"── restored: the server restarted (saved A; resuming x) ──", "", []string{"A"}},
+		{"── restored: the server restarted (saved A) ──\r\nran since\r\n", "── restored: the server restarted (saved A) ──\r\nran since\r\n", nil},
+		{"plain\r\n", "plain\r\n", nil},
+	} {
+		rest, times := lastBanner(c.in)
+		if rest != c.rest || !slices.Equal(times, c.times) {
+			t.Errorf("%q: %q %q, want %q %q", c.in, rest, times, c.rest, c.times)
+		}
+	}
+}
+
+// Without prompt marks (OSC 133) the old prompt can't be told apart, but a
+// restored shell that nothing was typed into has drawn only its prompt:
+// restarts with nothing typed between leave one banner.
+func TestRestoreWithoutPromptMarks(t *testing.T) {
+	state := t.TempDir()
+	// Not a login shell: a system's profile may add the marks.
+	shell := filepath.Join(t.TempDir(), "plain-sh")
+	os.WriteFile(shell, []byte("#!/bin/sh\nunset ENV PROMPT_COMMAND\nexec env PS1='$ ' /bin/sh -i\n"), 0o755)
+	srv, url := startWith(t, Options{StateDir: state, Persist: true})
+	r := connect(t, url, nil)
+	created := r.must("session.create", map[string]any{"label": "work", "initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"shell": shell}}}}}})
+	sid := created["session_id"].(string)
+	block := asObj(created["initial_windows"].([]any)[0])["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": block, "data_ref_id": "terminal"})["ticket"].(string)
+	st, _ := openData(t, url, ticketHello(t, tk))
+	waitScreen(t, r, sid, block, "$")
+	typeText(r, sid, block, "echo marker 42\r")
+	st.until(t, "marker 42\r\n")
+	time.Sleep(200 * time.Millisecond)
+
+	restart := func(old *Server) (*Server, string) {
+		t.Helper()
+		old.Close()
+		srv, url := startWith(t, Options{StateDir: state, Persist: true})
+		srv.SetHostID(old.hostID)
+		if n, err := srv.RestoreSessions(); err != nil || n != 1 {
+			t.Fatalf("restored %d: %v", n, err)
+		}
+		return srv, url
+	}
+	screen := func(url string, typing string) string {
+		t.Helper()
+		c := connect(t, url, nil)
+		c.must("session.attach", map[string]any{"session_id": sid})
+		text := waitScreen(t, c, sid, block, "$")
+		if typing != "" {
+			typeText(c, sid, block, typing+"\r")
+			text = waitScreen(t, c, sid, block, strings.TrimPrefix(typing, "echo ")+"\n$")
+		}
+		time.Sleep(100 * time.Millisecond)
+		return text
+	}
+	srv, url = restart(srv)
+	screen(url, "")
+	srv, url = restart(srv)
+	text := screen(url, "")
+	if n := strings.Count(text, "restored: the server restarted"); n != 1 || !strings.Contains(text, "; earlier ") || !strings.Contains(text, "marker 42") {
+		t.Fatalf("two restarts, nothing typed:\n%s", text)
+	}
+	// Once something is typed, the restored shell's screen is kept.
+	screen(url, "echo after")
+	srv, url = restart(srv)
+	text = screen(url, "")
+	if n := strings.Count(text, "restored: the server restarted"); n != 2 || strings.Index(text, "after") < strings.Index(text, "earlier") {
+		t.Fatalf("a restart after typing:\n%s", text)
+	}
+	_ = srv
+}
+
+// waitScreen waits for a terminal's text (trimmed) to end with end, and
+// returns it.
+func waitScreen(t *testing.T, r *rex, sid, block, end string) string {
+	t.Helper()
+	var text string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
+		text = r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
+			"args": map[string]any{"trim": true, "unwrap": true}})["content"].(string)
+		if strings.HasSuffix(strings.TrimRight(text, "\n "), end) {
+			return text
+		}
+	}
+	t.Fatalf("waiting for the screen to end with %q:\n%s", end, text)
+	return ""
+}

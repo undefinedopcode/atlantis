@@ -112,7 +112,8 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 		return err
 	}
 	if len(prelude) > 0 {
-		t.Inject(prelude)
+		// A shell's first screen is its prompt; a resumed program's is its own.
+		t.Restore(prelude, len(opts.Command) == 0)
 	}
 	s.shells[b.ID] = opts.Shell
 	b.Impl = t
