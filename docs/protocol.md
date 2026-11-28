@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–24. It answers
-  `min(client api_revision, 24)`; a client naming none gets 24. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–25. It answers
+  `min(client api_revision, 25)`; a client naming none gets 25. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -252,16 +252,22 @@ as root).
   prompt, OSC 133 A, and whenever records are read), or on `clear`.
 
 `program_resume_records` answers `{records:[{owner:{pid, name}, program,
-cwd?, reported_at, chosen?, trusted?, rule?, command}]}`, newest first.
-`chosen` marks the newest, the record a restart resumes if a trust rule
-trusts it (`trusted`, `rule`; else `untrusted_reason`; and atlantis's
-`resume_command`, what would run, when it isn't `command`). The rules are
-Rex's `resume.trust` settings, in init.lua: docs/config.md.
+cwd?, reported_at, chosen?, trusted?, rule?, untrusted_reason?, command,
+reported_command?}]}`, newest first. `chosen` marks the newest, the record
+a restart resumes if a trust rule trusts it (`trusted`, `rule`; else
+`untrusted_reason`). As in Rex since API revision 25, a trusted record's
+`command` is the command a restart runs, which the server builds from the
+rule: the report's command part, then the flags the rule keeps from the
+process's command line. `reported_command` (revision 25 and later) is the
+report's, when it differs. The rules are Rex's `resume.trust` settings,
+in init.lua: docs/config.md.
 `program_resume`, atlantis's own form from before, answers
 `{records:[{pid, argv, cwd?, time, first?}]}` (`first`: the owner is the
 terminal's first process).
-Events: `program_resume_changed {pid, argv, cwd?}` and
-`program_resume_removed {pid, reason}` (`clear`, `rejected`, `exited`).
+The event is Rex's: `program_resume_changed {records, reason}`, the whole
+list without commands (a command can hold a secret), `reason` one of
+`report`, `clear`, `rejected`, `owner_exited` and `rules_changed` (a reload
+changed a record's verdict or the command a restart runs).
 
 When sessions are saved, a terminal's most recent live record goes with it,
 with its directory: the record's `cwd`, else the owner's own. Restoring:

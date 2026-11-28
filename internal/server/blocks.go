@@ -123,8 +123,12 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 			defer s.mu.Unlock()
 			if v := s.sessionOf(b.ID); v != nil {
 				for _, e := range events {
+					name, payload := e.Name, any(e.Payload)
+					if name == "program_resume_changed" || name == "program_resume_removed" {
+						name, payload = "program_resume_changed", s.resumeEvent(t, e)
+					}
 					s.sessionEventLocked(v.ID, "block_event", object{"block_id": b.ID, "creator_name": terminalCreator,
-						"name": e.Name, "payload": e.Payload})
+						"name": name, "payload": payload})
 				}
 			}
 		})
@@ -297,7 +301,7 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "list_dir":
 		return listDir(t, args)
 	case "program_resume_records":
-		return object{"records": s.resumeRecords(t)}, nil
+		return object{"records": s.resumeRecords(t, c.revision, true)}, nil
 	case "program_resume": // atlantis's name before Rex named it
 		return object{"records": t.ResumeRecords()}, nil
 	case "clear":
@@ -397,41 +401,78 @@ func formatMethod(t *term.Terminal, args object) (any, error) {
 
 // resumeRecords is program_resume_records: the terminal's records, newest
 // first, as Rex describes them. The newest is the one a restart resumes
-// (when program resume is on and a rule trusts it, see package resume);
-// resume_command is what it would run, when that isn't the command as
-// reported.
-func (s *Server) resumeRecords(t *term.Terminal) []any {
+// (when program resume is on and a rule trusts it, see package resume).
+// A trusted record's command is the one a restart runs, which the server
+// builds from the rule; from API revision 25 reported_command is the
+// report's, when that differs. Events (commands false) leave both out: a
+// command can hold a secret, and every listener gets the event.
+func (s *Server) resumeRecords(t *term.Terminal, revision int, commands bool) []any {
 	out := []any{}
 	for i, r := range t.ResumeRecords() {
 		program := ""
 		if len(r.Argv) > 0 {
 			program = filepath.Base(r.Argv[0])
 		}
-		command := make([]any, len(r.Argv))
-		for j, a := range r.Argv {
-			command[j] = a
-		}
 		rec := object{"owner": object{"pid": r.Pid, "name": proc.Name(r.Pid)}, "program": program,
-			"reported_at": time.Unix(r.Time, 0).UTC().Format(time.RFC3339), "command": command}
-		if r.Cwd != "" {
-			rec["cwd"] = r.Cwd
-		}
+			"reported_at": time.Unix(r.Time, 0).UTC().Format(time.RFC3339)}
 		if i == 0 {
 			rec["chosen"] = true
 		}
-		v, _ := s.resumeVerdict(t, r)
-		rec["trusted"] = v.Trusted
-		if v.Rule != "" {
-			rec["rule"] = v.Rule
+		// The report's directory, else the owner's (as Rex lists it, and
+		// as a save keeps it).
+		v, cwd := s.resumeVerdict(t, r)
+		if cwd != "" {
+			rec["cwd"] = cwd
 		}
 		if v.Trusted {
-			if !slices.Equal(v.Command, r.Argv) {
-				rec["resume_command"] = v.Command // what a restart runs (atlantis's addition)
-			}
-		} else {
+			rec["trusted"] = true
+			rec["rule"] = v.Rule
+		} else if v.Reason != "" {
 			rec["untrusted_reason"] = v.Reason
 		}
+		if commands {
+			command := r.Argv
+			if v.Trusted {
+				command = v.Command
+				if revision >= 25 && !slices.Equal(v.Command, r.Argv) {
+					rec["reported_command"] = strs(r.Argv)
+				}
+			}
+			rec["command"] = strs(command)
+		}
 		out = append(out, rec)
+	}
+	return out
+}
+
+// resumeEvent is Rex's program_resume_changed for a change the terminal
+// reports: the whole list (without commands), and why.
+func (s *Server) resumeEvent(t *term.Terminal, e term.Event) object {
+	reason := "report"
+	if e.Name == "program_resume_removed" {
+		reason, _ = e.Payload["reason"].(string)
+		if reason == "exited" {
+			reason = "owner_exited"
+		}
+	}
+	return object{"records": s.resumeRecords(t, 0, false), "reason": reason}
+}
+
+// resumeVerdicts: each record's verdict and command, to tell whether a
+// reload changed any (program_resume_changed, rules_changed).
+func (s *Server) resumeVerdicts(t *term.Terminal) string {
+	var b strings.Builder
+	for _, r := range t.ResumeRecords() {
+		v, _ := s.resumeVerdict(t, r)
+		fmt.Fprintf(&b, "%d %v %s %s %q\n", r.Pid, v.Trusted, v.Rule, v.Reason, v.Command)
+	}
+	return b.String()
+}
+
+func strs(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, x := range ss {
+		out[i] = x
 	}
 	return out
 }

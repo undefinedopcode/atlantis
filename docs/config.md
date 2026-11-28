@@ -102,8 +102,10 @@ rex.set("resume.defaults", false)                               -- no built-in r
 - `program_resume_records` gives each record's `trusted` and `rule`, or
   `untrusted_reason` (`no_rule`, `program_differs`, `wrapped`,
   `flag_not_listed`, `flag_value`, `flags_differ`, `dir_not_allowed`,
-  `launch_unreadable`, `config_incomplete`), and `resume_command` when a
-  restart would run something other than the command as reported.
+  `launch_unreadable`, `config_incomplete`). A trusted record's `command`
+  is what a restart runs, built from the rule (what the report has after
+  the part the rule names doesn't count), and `reported_command` the
+  report's, when it differs.
   `atlantis config check` lists the rules in force, what the file changed,
   and those not in force. If the file has never loaded, nothing is
   trusted until it does.

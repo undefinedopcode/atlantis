@@ -27,7 +27,8 @@ type Verdict struct {
 	Rule    string // the rule that named the command
 	Reason  string // when not trusted
 	// Command is what a restore runs: the reported command part, then the
-	// flags the rule keeps from the process's command line.
+	// flags the rule keeps from the process's command line (a rule without
+	// flags: the report, which must be the command part alone).
 	Command []string
 }
 
@@ -71,15 +72,15 @@ func (rs *Rules) Check(argv []string, cwd string, p Process) Verdict {
 		v.Reason = Wrapped
 		return v
 	}
+	// The command is built, as Rex builds it since API revision 25: the
+	// part of the report the rule names, then the flags the rule keeps
+	// from the process's own command line. What the report has after that
+	// part doesn't count (a hook may report another copy's flags).
 	command := append([]string(nil), argv[:n]...)
 	if r.HasFlag {
 		kept, reason := parseFlags(r, args)
 		if reason != "" {
 			v.Reason = reason
-			return v
-		}
-		if _, other, reason := readFlags(r, argv[n:]); reason != "" || other {
-			v.Reason = FlagsDiffer
 			return v
 		}
 		command = append(command, kept...)

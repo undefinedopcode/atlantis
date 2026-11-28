@@ -787,6 +787,35 @@ func (s *Server) LoadConfig() {
 	s.hostsHash = s.hostsHashLocked()
 }
 
+// storeResumeRulesLocked puts new trust rules in force. A terminal whose
+// records they judge differently (trusted or not, why, or the command a
+// restart runs) hears program_resume_changed with rules_changed, as Rex
+// sends it; one whose records come out the same hears nothing.
+func (s *Server) storeResumeRulesLocked(rules *resume.Rules) {
+	type watched struct {
+		session string
+		block   *model.Block
+		before  string
+	}
+	var ws []watched
+	for _, v := range s.sessions {
+		for _, b := range v.Blocks {
+			if t := termOf(b); t != nil {
+				ws = append(ws, watched{v.ID, b, s.resumeVerdicts(t)})
+			}
+		}
+	}
+	s.resumeRules.Store(rules)
+	for _, w := range ws {
+		t := termOf(w.block)
+		if s.resumeVerdicts(t) == w.before {
+			continue
+		}
+		s.sessionEventLocked(w.session, "block_event", object{"block_id": w.block.ID, "creator_name": terminalCreator,
+			"name": "program_resume_changed", "payload": object{"records": s.resumeRecords(t, 0, false), "reason": "rules_changed"}})
+	}
+}
+
 // ReloadConfig reads the configuration again. A file that fails to load
 // leaves the previous one in use.
 func (s *Server) ReloadConfig() object {
@@ -804,7 +833,7 @@ func (s *Server) ReloadConfig() object {
 	} else {
 		old := s.cfg
 		s.cfg = cfg
-		s.resumeRules.Store(cfg.Resume)
+		s.storeResumeRulesLocked(cfg.Resume)
 		go old.Close() // once any action running in it ends
 		diagnostics = append(diagnostics, cfg.Diagnostics...)
 	}

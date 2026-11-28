@@ -278,7 +278,7 @@ func TestHandshake(t *testing.T) {
 	// No overlap: refused.
 	conn := dial(t, url, "/api/control", controlProtocol)
 	r2 := &rex{t: t, conn: conn}
-	r2.write(map[string]any{"type": "hello", "api_revision": 30, "api_min_revision": 25})
+	r2.write(map[string]any{"type": "hello", "api_revision": 40, "api_min_revision": apiRevision + 1})
 	if m := r2.read(); m["type"] != "error" {
 		t.Fatalf("expected a refusal, got %v", m)
 	}
@@ -1272,6 +1272,91 @@ func TestClientEvents(t *testing.T) {
 	}
 }
 
+// API revision 25: a trusted record's command is the one the rule builds
+// (the report's command part, then the flags the rule keeps from the
+// process), and reported_command the report; the event has no commands,
+// and a reload that changes a record's command says rules_changed.
+func TestProgramResumeBuiltCommand(t *testing.T) {
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		t.Skip("no sha256sum")
+	}
+	state, dir := t.TempDir(), realTempDir(t)
+	script := filepath.Join(dir, "resumer")
+	// It reports flags it wasn't started with: they don't count.
+	os.WriteFile(script, []byte(`#!/bin/sh
+b() { printf '%s' "$1" | base64 | tr -d '\n'; }
+body="pid=$$:time=$(date +%s):argv=$(b "$0"),$(b "$1"),$(b --drop),$(b --reported-only):cwd=$(b "$PWD")"
+mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha256sum | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+sleep 60
+`), 0o755)
+	cfg := filepath.Join(state, "init.lua")
+	rule := func(keep string) string {
+		return fmt.Sprintf(`rex.set("resume.trust.resumer", { command = { %q, "first" }, flags = { ["--keep"] = %q, ["--drop"] = "drop" } })`, script, keep)
+	}
+	os.WriteFile(cfg, []byte(rule("keep")), 0o644)
+	srv, url := startWith(t, Options{StateDir: state, ProgramResume: true, ConfigPath: cfg})
+	r := connect(t, url, nil)
+	run := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": "/tmp",
+		"command": []any{script, "first", "--keep", "--drop"}}}}
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": run}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	ev := r.event("block_event")
+	for ev["name"] != "program_resume_changed" {
+		ev = r.event("block_event")
+	}
+	p := ev["payload"].(map[string]any)
+	recs, _ := p["records"].([]any)
+	if p["reason"] != "report" || len(recs) != 1 || strings.Contains(fmt.Sprint(p), "--drop") {
+		t.Fatalf("the event: %v", p)
+	}
+	if rec := recs[0].(map[string]any); rec["trusted"] != true || rec["rule"] != "resumer" || rec["command"] != nil {
+		t.Fatalf("the event's record: %v", rec)
+	}
+	get := func(r *rex) map[string]any {
+		recs := r.must("com.superlogical.terminal.program_resume_records", map[string]any{"session_id": sid,
+			"block_id": block})["records"].([]any)
+		if len(recs) != 1 {
+			t.Fatalf("records: %v", recs)
+		}
+		return recs[0].(map[string]any)
+	}
+	rec := get(r)
+	if fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first", "--keep"}) ||
+		fmt.Sprint(rec["reported_command"]) != fmt.Sprint([]any{script, "first", "--drop", "--reported-only"}) {
+		t.Fatalf("built command: %v", rec)
+	}
+	// A client from before revision 25 sees the built command only.
+	old := connect(t, url, map[string]any{"api_revision": 24, "api_min_revision": 8})
+	old.must("session.attach", map[string]any{"session_id": sid})
+	if rec := get(old); fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first", "--keep"}) || rec["reported_command"] != nil {
+		t.Fatalf("revision 24: %v", rec)
+	}
+	// A reload that changes only the command a restart runs.
+	os.WriteFile(cfg, []byte(rule("drop")), 0o644)
+	srv.ReloadConfig()
+	ev = r.event("block_event")
+	for ev["name"] != "program_resume_changed" {
+		ev = r.event("block_event")
+	}
+	if p := ev["payload"].(map[string]any); p["reason"] != "rules_changed" {
+		t.Fatalf("after the reload: %v", p)
+	}
+	if rec := get(r); fmt.Sprint(rec["command"]) != fmt.Sprint([]any{script, "first"}) {
+		t.Fatalf("rebuilt: %v", rec)
+	}
+	// One that changes nothing says nothing.
+	srv.ReloadConfig()
+	r.must("session.list", map[string]any{})
+	for _, m := range r.events {
+		if strings.Contains(fmt.Sprint(m), "rules_changed") {
+			t.Fatalf("an event for an unchanged verdict: %v", m)
+		}
+	}
+}
+
 // A program says how to start it again (OSC 7577); after a restart it is.
 func TestProgramResumeAcrossARestart(t *testing.T) {
 	if _, err := exec.LookPath("sha256sum"); err != nil {
@@ -1349,7 +1434,8 @@ sleep 60
 	}
 	recs = r.must("com.superlogical.terminal.program_resume_records", map[string]any{"session_id": sid,
 		"block_id": otherBlock})["records"].([]any)
-	if len(recs) != 1 || recs[0].(map[string]any)["trusted"] != false || recs[0].(map[string]any)["untrusted_reason"] != "no_rule" {
+	// Rex leaves trusted and rule out for a record it doesn't trust.
+	if len(recs) != 1 || recs[0].(map[string]any)["trusted"] != nil || recs[0].(map[string]any)["untrusted_reason"] != "no_rule" {
 		t.Fatalf("untrusted record: %v", recs)
 	}
 	srv.Close()

@@ -66,13 +66,26 @@ func TestClaudeBuiltin(t *testing.T) {
 		{"another program", report, tree("vim").process(20, 10), ProgramDiffers},
 		{"under a sandbox", report, fake{10: {[]string{"zsh"}, 1}, 15: {[]string{"sandbox-exec"}, 10},
 			20: {[]string{"claude"}, 15}}.process(20, 10), Wrapped},
-		{"a prompt in the report", []string{"claude", "--resume", sid, "do this"}, tree("claude").process(20, 10), FlagsDiffer},
-		{"an unknown flag in the report", []string{"claude", "--resume", sid, "--evil"}, tree("claude").process(20, 10), FlagsDiffer},
 		{"unreadable", report, fake{10: {[]string{"zsh"}, 1}}.process(20, 10), LaunchUnreadable},
 	} {
 		if v := rs.Check(c.report, "/x", c.proc); v.Trusted || v.Reason != c.reason {
 			t.Errorf("%s: %+v, want %s", c.what, v, c.reason)
 		}
+	}
+	// What the report has after the command part doesn't count (Rex, API
+	// revision 25): the command is built from the process's flags.
+	for _, extra := range [][]string{{"do this"}, {"--evil"}, {"--dangerously-skip-permissions", "--model", "opus"}} {
+		got := rs.Check(append([]string{"claude", "--resume", sid}, extra...), "/x", tree("claude", "--model", "sonnet").process(20, 10))
+		if want := []string{"claude", "--resume", sid, "--model", "sonnet"}; !got.Trusted || !reflect.DeepEqual(got.Command, want) {
+			t.Errorf("report with %q: %+v", extra, got)
+		}
+	}
+	// Rex's example: a rule that drops a flag the hook reports.
+	drop := Build([]Op{{Key: "resume.trust.claude.flags.--dangerously-skip-permissions", Value: "drop"}}, "/home/u")
+	got := drop.Check([]string{"claude", "--resume", sid, "--dangerously-skip-permissions", "--model", "opus"}, "/x",
+		tree("claude", "--dangerously-skip-permissions", "--model", "opus").process(20, 10))
+	if want := []string{"claude", "--resume", sid, "--model", "opus"}; !got.Trusted || !reflect.DeepEqual(got.Command, want) {
+		t.Errorf("a dropped flag: %+v", got)
 	}
 	// Nested shells are fine; the first process itself is too.
 	nested := fake{10: {[]string{"zsh"}, 1}, 15: {[]string{"/bin/bash"}, 10}, 20: {[]string{"claude"}, 15}}
