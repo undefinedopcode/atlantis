@@ -309,7 +309,7 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "program_resume": // atlantis's name before Rex named it
 		return object{"records": t.ResumeRecords()}, nil
 	case "clear":
-		return object{}, t.Inject([]byte("\x1b[H\x1b[2J\x1b[3J"))
+		return object{}, t.Clear()
 	case "reset":
 		return object{}, t.Inject([]byte("\x1bc"))
 	case "upload_begin":

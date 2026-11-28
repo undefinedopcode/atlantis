@@ -179,6 +179,14 @@ Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
 `clear`, `reset`, `program_status`, `program_resume_records` (and
 `program_resume`, atlantis's older form), `list_dir`, `clipboard_read`.
 
+- `clear`, as Rex's (probed on Rex 0.1.0-snapshot.2705): on the
+  alternate screen, nothing. With the cursor at a shell prompt (OSC 133
+  marks a prompt, and no command has started since), the screen and its
+  history are erased and a form feed (^L) is typed, so the shell draws its
+  prompt again at the top. Otherwise the lines above the cursor are
+  deleted, so its line and the cursor move to the top, and the history is
+  erased. Clients see what the program would have written: `CSI 2 J`,
+  `CSI 3 J`, or `ESC 7`, `CSI H`, `CSI n M`, `ESC 8`, `CSI n A`, `CSI 3 J`.
 - `format {format?, trim?, unwrap?, extra_*?, max_bytes?}`: `format` is
   `text` (the default; `plain` is taken too), `html` or `vt`; the
   `extra_*` flags (vt only) add state beside the screen: `charsets`,

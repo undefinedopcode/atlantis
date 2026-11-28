@@ -352,3 +352,54 @@ func TestServerTerminalIdentityNotInherited(t *testing.T) {
 		}
 	}
 }
+
+// Clear, as Rex's: the cursor's line kept at the top; at a shell prompt
+// (OSC 133) a form feed for the shell to draw it again; on the alternate
+// screen, nothing.
+func TestClear(t *testing.T) {
+	text := func(tm *Terminal) string {
+		s, _ := tm.Format("text", FormatOptions{Trim: true})
+		return strings.TrimRight(s, "\n")
+	}
+	settle := func(tm *Terminal, want string) bool {
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if strings.Contains(text(tm), want) {
+				return true
+			}
+		}
+		return false
+	}
+	run1 := func(script string) *Terminal {
+		tm := run(t, "sh", "-c", script)
+		tm.Run()
+		return tm
+	}
+
+	plain := run1(`printf '1\n2\n3\n$ '; sleep 5; true`)
+	if !settle(plain, "$") {
+		t.Fatalf("no prompt: %q", text(plain))
+	}
+	plain.Clear()
+	if got := text(plain); got != "$" {
+		t.Errorf("plain: %q, want the prompt's line alone, at the top", got)
+	}
+
+	prompt := run1(`printf '1\n2\n\033]133;A\007$ \033]133;B\007'; exec cat -v`)
+	if !settle(prompt, "$") {
+		t.Fatalf("no prompt: %q", text(prompt))
+	}
+	prompt.Clear()
+	if !settle(prompt, "^L") || strings.Contains(text(prompt), "1") {
+		t.Errorf("at a prompt: %q, want the screen erased and ^L typed", text(prompt))
+	}
+
+	alt := run1(`printf 'main\n\033[?1049hALT'; sleep 5; true`)
+	if !settle(alt, "ALT") {
+		t.Fatalf("no alternate screen: %q", text(alt))
+	}
+	alt.Clear()
+	time.Sleep(100 * time.Millisecond)
+	if got := text(alt); !strings.Contains(got, "ALT") {
+		t.Errorf("alternate screen: %q, want it left alone", got)
+	}
+}

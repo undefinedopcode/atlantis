@@ -535,9 +535,44 @@ func (t *Terminal) Inject(data []byte) error {
 		t.mu.Unlock()
 		return ErrClosed
 	}
+	t.injectLocked(data)
+	t.flushLocked()
+	return nil
+}
+
+func (t *Terminal) injectLocked(data []byte) {
 	t.vt.VTWrite(data)
 	for s := range t.streams {
 		s.append(data)
+	}
+}
+
+// Clear is the terminal's clear method, as Rex has it (probed on Rex
+// 0.1.0-snapshot.2705, whose terminal is Ghostty's too):
+//
+//   - on the alternate screen, nothing;
+//   - with the cursor at a shell prompt (OSC 133 marks a prompt, and no
+//     command has started since), the screen and its history erased and a
+//     form feed (^L) typed, so the shell draws its prompt again at the top;
+//   - otherwise the lines above the cursor deleted, its line (and the
+//     cursor) moved to the top, and the history erased.
+func (t *Terminal) Clear() error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return ErrClosed
+	}
+	if s, err := t.vt.ActiveScreen(); err == nil && s == ghostty.ScreenAlternate {
+		t.mu.Unlock()
+		return nil
+	}
+	if at, err := t.vt.CursorAtPrompt(); err == nil && at {
+		t.injectLocked([]byte("\x1b[2J\x1b[3J"))
+		t.in.write([]byte{'\f'})
+	} else if y, err := t.vt.CursorY(); err == nil && y > 0 {
+		t.injectLocked(fmt.Appendf(nil, "\x1b7\x1b[H\x1b[%dM\x1b8\x1b[%dA\x1b[3J", y, y))
+	} else {
+		t.injectLocked([]byte("\x1b[3J"))
 	}
 	t.flushLocked()
 	return nil
