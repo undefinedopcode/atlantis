@@ -22,6 +22,7 @@ import (
 //	rex.unbind('ctrl+n', action?)
 //	rex.call(method, payload) → reply        -- while a handler runs, as the client
 //	rex.log(…)
+//	rex.action{…}, rex.set(…)                -- accepted as Rex does: a diagnostic, no effect
 //
 // Unlike init.lua the scripts are sandboxed: the base, table, string and math
 // libraries only, without load, dofile, require, print and the like. Loading
@@ -55,6 +56,7 @@ type Script struct {
 	host     Host // while a handler runs
 	logf     func(string, ...any)
 	where    string
+	actions  int // rex.action declarations, which nothing offers
 }
 
 type scriptHandler struct {
@@ -89,7 +91,7 @@ func LoadScript(ctx context.Context, sources []ScriptSource, logf func(string, .
 		if name == "" {
 			name = fmt.Sprintf("script-%d.lua", i+1)
 		}
-		fn, err := L.Load(strings.NewReader(src.Source), "@"+name)
+		fn, err := L.Load(strings.NewReader(src.Source), name)
 		if err == nil {
 			L.Push(fn)
 			err = L.PCall(0, 0, nil)
@@ -100,11 +102,23 @@ func LoadScript(ctx context.Context, sources []ScriptSource, logf func(string, .
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return nil, fmt.Errorf("%s: took longer than %s to load", name, ScriptTimeout)
 			}
-			return nil, errors.New(shortError(err))
+			// As Rex words it: the file, then Lua's message.
+			return nil, errors.New(name + ": " + shortError(err))
 		}
 	}
 	L.RemoveContext()
 	s.loaded = true
+	// As Rex: a client script may declare actions, but nothing offers them
+	// (yet); it says so once, and loads.
+	switch s.actions {
+	case 0:
+	case 1:
+		s.Diagnostics = append(s.Diagnostics, object{"severity": "warning",
+			"message": "1 action defined here is not offered anywhere. Actions in a client script run from a later version of Rex"})
+	default:
+		s.Diagnostics = append(s.Diagnostics, object{"severity": "warning",
+			"message": fmt.Sprintf("%d actions defined here are not offered anywhere. Actions in a client script run from a later version of Rex", s.actions)})
+	}
 	for _, h := range s.handlers {
 		s.wants[strings.Join(h.keys, ">")] = true
 		if len(h.keys) == 1 && !slices.Contains(s.Interests, h.keys[0]) {
@@ -198,6 +212,17 @@ func (s *Script) warn(L *lua.LState, format string, a ...any) {
 		return
 	}
 	s.Diagnostics = append(s.Diagnostics, object{"severity": "warning", "source": s.at(L), "message": msg})
+}
+
+// fail is warn's error: a part of the script that was skipped.
+func (s *Script) fail(L *lua.LState, msg string) {
+	if s.loaded {
+		if s.logf != nil {
+			s.logf("client script: %s: %s", s.at(L), msg)
+		}
+		return
+	}
+	s.Diagnostics = append(s.Diagnostics, object{"severity": "error", "source": s.at(L), "message": msg})
 }
 
 func (s *Script) install(bindings, removals *[]any) {
@@ -294,6 +319,21 @@ func (s *Script) install(bindings, removals *[]any) {
 		}
 		L.Push(toLua(L, out))
 		return 1
+	}))
+	// What init.lua has, as Rex takes it in a client script: an action is
+	// checked as there and counted, but not offered; a setting is ignored.
+	rex.RawSetString("action", L.NewFunction(func(L *lua.LState) int {
+		t := L.CheckTable(1)
+		if lua.LVAsString(t.RawGetString("title")) == "" {
+			s.fail(L, `rex.action: field "title" is required`)
+		} else if !s.loaded {
+			s.actions++
+		}
+		return 0
+	}))
+	rex.RawSetString("set", L.NewFunction(func(L *lua.LState) int {
+		s.warn(L, "rex.set: settings are set in the server's init.lua, so this call has no effect")
+		return 0
 	}))
 	rex.RawSetString("log", L.NewFunction(func(L *lua.LState) int {
 		parts := make([]string, L.GetTop())

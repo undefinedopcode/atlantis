@@ -1988,6 +1988,36 @@ func TestClientScripts(t *testing.T) {
 	if ctrlN() != true {
 		t.Fatal("a bad binding dropped the good ones")
 	}
+	// init.lua's rex.action and rex.set, as Rex (snapshot 2671) takes them:
+	// loaded, with a diagnostic; the actions aren't offered.
+	diags := func(src string) string {
+		d, e := set(src)
+		if e != nil {
+			t.Fatalf("%s: %v", src, e)
+		}
+		return fmt.Sprint(d["diagnostics"])
+	}
+	act := "rex.action{name = 'x', title = 'X', run = function() end}\n"
+	if got := diags(act); got != "[map[message:1 action defined here is not offered anywhere. Actions in a client script run from a later version of Rex severity:warning]]" {
+		t.Fatalf("an action: %s", got)
+	}
+	if got := diags(act + act + "rex.bind('ctrl+n', function() return true end)"); !strings.Contains(got, "2 actions defined here are not offered anywhere") {
+		t.Fatalf("two actions: %s", got)
+	}
+	if ctrlN() != true {
+		t.Fatal("the handler beside the actions")
+	}
+	if got := diags("rex.action{name = 'x', run = function() end}"); got != `[map[message:rex.action: field "title" is required severity:error source:keys.lua:1]]` {
+		t.Fatalf("an action without a title: %s", got)
+	}
+	if got := diags("rex.set('a', 'b')"); !strings.Contains(got, "rex.set: settings are set in the server's init.lua, so this call has no effect") {
+		t.Fatalf("rex.set: %s", got)
+	}
+	for _, a := range r.must("client.keymap", map[string]any{"server_actions": "none"})["actions"].([]any) {
+		if a.(map[string]any)["name"] == "x" {
+			t.Fatal("a client script's action offered")
+		}
+	}
 	// Another client isn't affected; none: nothing consumed.
 	r2 := connect(t, url, nil)
 	r2.must("session.attach", map[string]any{"session_id": sid})
