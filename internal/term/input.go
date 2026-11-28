@@ -76,7 +76,7 @@ func (t *Terminal) Key(k map[string]any) error {
 	if t.closed {
 		return ErrClosed
 	}
-	enc.SetOptFromTerminal(t.vt)
+	enc.SetFromTerminal(t.vt)
 	data, err := enc.Encode(ev)
 	if err != nil {
 		return err
@@ -174,8 +174,8 @@ func (t *Terminal) mouseLocked(button ghostty.MouseButton, hasButton bool, mods 
 		}
 		t.mouse = enc
 	}
-	t.mouse.SetOptFromTerminal(t.vt)
-	t.mouse.SetOptSize(ghostty.MouseEncoderSize{ScreenWidth: uint32(t.cols * t.cellW), ScreenHeight: uint32(t.rows * t.cellH),
+	t.mouse.SetFromTerminal(t.vt)
+	t.mouse.SetSize(ghostty.MouseEncoderSize{ScreenWidth: uint32(t.cols * t.cellW), ScreenHeight: uint32(t.rows * t.cellH),
 		CellWidth: uint32(t.cellW), CellHeight: uint32(t.cellH)})
 	ev, err := ghostty.NewMouseEvent()
 	if err != nil {

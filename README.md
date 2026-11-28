@@ -14,8 +14,8 @@ make install              # ~/.local/bin/atlantis; PREFIX=/usr/local for another
 ```
 
 Terminals are kept in libghostty-vt (the snapshots clients start from), built
-from a pinned Ghostty revision with Zig 0.16.0 into `.build/` and linked
-statically. Zig is needed only the first time.
+from a pinned Ghostty revision with Zig 0.17.1 into `.build/` and linked
+statically. Zig is needed only when that revision changes.
 
 ## Run
 

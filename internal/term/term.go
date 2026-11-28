@@ -542,23 +542,23 @@ type FormatOptions struct {
 }
 
 // formatExtras: format's extra_* arguments, by name without the prefix.
-var formatExtras = map[string]func(bool) ghostty.FormatterOption{
-	"charsets":         ghostty.WithFormatterExtraCharsets,
-	"cursor":           ghostty.WithFormatterExtraCursor,
-	"hyperlink":        ghostty.WithFormatterExtraHyperlink,
-	"keyboard":         ghostty.WithFormatterExtraKeyboard,
-	"kitty_keyboard":   ghostty.WithFormatterExtraKittyKeyboard,
-	"modes":            ghostty.WithFormatterExtraModes,
-	"palette":          ghostty.WithFormatterExtraPalette,
-	"protection":       ghostty.WithFormatterExtraProtection,
-	"pwd":              ghostty.WithFormatterExtraPwd,
-	"scrolling_region": ghostty.WithFormatterExtraScrollingRegion,
-	"style":            ghostty.WithFormatterExtraStyle,
-	"tabstops":         ghostty.WithFormatterExtraTabstops,
+var formatExtras = map[string]ghostty.FormatterExtras{
+	"charsets":         ghostty.FormatterExtraCharsets,
+	"cursor":           ghostty.FormatterExtraCursor,
+	"hyperlink":        ghostty.FormatterExtraHyperlink,
+	"keyboard":         ghostty.FormatterExtraKeyboard,
+	"kitty_keyboard":   ghostty.FormatterExtraKittyKeyboard,
+	"modes":            ghostty.FormatterExtraModes,
+	"palette":          ghostty.FormatterExtraPalette,
+	"protection":       ghostty.FormatterExtraProtection,
+	"pwd":              ghostty.FormatterExtraPwd,
+	"scrolling_region": ghostty.FormatterExtraScrollingRegion,
+	"style":            ghostty.FormatterExtraStyle,
+	"tabstops":         ghostty.FormatterExtraTabstops,
 }
 
 // FormatExtra: name (without extra_) is one of format's extras.
-func FormatExtra(name string) bool { return formatExtras[name] != nil }
+func FormatExtra(name string) bool { _, ok := formatExtras[name]; return ok }
 
 // Format renders the screen and scrollback as "text" (the default; "plain"
 // is taken too), "vt" (escape sequences) or "html".
@@ -576,11 +576,15 @@ func (t *Terminal) Format(format string, o FormatOptions) (string, error) {
 	opts := []ghostty.FormatterOption{ghostty.WithFormatterFormat(f), ghostty.WithFormatterTrim(o.Trim),
 		ghostty.WithFormatterUnwrap(o.Unwrap)}
 	if f == ghostty.FormatterFormatVT {
+		// Only what was asked for: a new formatter's default adds the
+		// palette, the cursor style and its hyperlink.
+		extras := ghostty.FormatterExtrasNone
 		for name, on := range o.Extras {
-			if opt := formatExtras[name]; opt != nil && on {
-				opts = append(opts, opt(true))
+			if on {
+				extras |= formatExtras[name]
 			}
 		}
+		opts = append(opts, ghostty.WithFormatterExtras(extras))
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()

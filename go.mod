@@ -4,7 +4,7 @@ go 1.26.6
 
 require (
 	github.com/creack/pty v1.1.24
-	go.mitchellh.com/libghostty v0.0.0-20261007030428-8812ad0e0f79
+	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
 	golang.org/x/sys v0.47.0
 )
 

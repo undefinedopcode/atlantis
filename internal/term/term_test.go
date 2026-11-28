@@ -299,9 +299,10 @@ func TestProgramStatusFeatureQuery(t *testing.T) {
 	tm := run(t, "sh", "-c", `sleep 0.2; printf '\033]7501;?\033\\'; cat`)
 	tm.Run()
 	s, _ := tm.OpenStream()
-	// The terminal answers to the program; cat echoes it, as ^[ for ESC. A
-	// bare reply means the standard states and kinds, all of them.
-	collect(t, s, "^[]7501;?^[\\")
+	// The terminal answers to the program; cat echoes it, as ^[ for ESC.
+	// Ghostty lists the states and kinds it accepts after the "?" (the
+	// specification requires only the "?").
+	collect(t, s, "^[]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth^[\\")
 }
 
 func TestKnownKey(t *testing.T) {
