@@ -53,6 +53,9 @@ func (s *Server) resumeOf(t *term.Terminal) map[string]any {
 		argv[i] = a
 	}
 	out := map[string]any{"argv": argv, "first": r.First, "rule": v.Rule}
+	if r.Source == "detected" {
+		out["detected"] = true // checked again at the restore by the detect rule (CheckSavedDetected)
+	}
 	if r.Cwd != "" {
 		out["cwd"], out["cwd_given"] = r.Cwd, true
 	} else if cwd != "" {
@@ -67,6 +70,10 @@ func (s *Server) resumeVerdict(t *term.Terminal, r term.ResumeRecord) (resume.Ve
 	cwd := r.Cwd
 	if cwd == "" {
 		cwd = proc.Cwd(r.Pid)
+	}
+	if r.Source == "detected" {
+		v, _ := s.detectedVerdict(t, r)
+		return v, cwd
 	}
 	return s.resumeRules.Load().Check(r.Argv, cwd, resume.Live(r.Pid, t.Pid())), cwd
 }
@@ -100,6 +107,10 @@ func (s *Server) planResume(extra map[string]any) (*resumePlan, string) {
 	name := filepath.Base(p.argv[0])
 	// The rules in force now decide, as at the save.
 	v := s.resumeRules.Load().CheckSaved(p.argv, p.cwd)
+	if detected, _ := r["detected"].(bool); detected {
+		rule, _ := r["rule"].(string)
+		v = s.resumeRules.Load().CheckSavedDetected(p.argv, p.cwd, rule)
+	}
 	if !v.Trusted {
 		reason := "not_trusted"
 		if v.Reason == resume.ConfigIncomplete {

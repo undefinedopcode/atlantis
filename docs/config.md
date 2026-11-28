@@ -69,6 +69,11 @@ rex.set("resume.trust.nvim", {
 })
 rex.set("resume.trust.lazygit", { command = { "lazygit" }, dir = "~/code" })
 rex.set("resume.defaults", false)                               -- no built-in rules
+rex.set("resume.trust.ssh", {                                   -- a program that never reports
+  command = { "ssh", rex.match.any },
+  flags = { ["-A"] = "keep", ["-p"] = { "keep", values = 1 } },
+  detect = true,
+})
 ```
 
 - **Built in:** `claude` (`claude --resume <uuid>`, Claude Code's flags from
@@ -82,8 +87,24 @@ rex.set("resume.defaults", false)                               -- no built-in r
   `rex.match.under(dir)`), `flags` (`["--x"] = "keep"` or `"drop"`, or
   `{ "keep", values = 1 | "optional" | "many" }`) and `dir` (one or a
   list; `~` is the server's home). A rule without `flags` trusts its
-  command with nothing after it.
-- **Changes** to a rule (`.dir`, `.command`, `.flags.<flag>`) and whole
+  command with nothing after it. A flag's action may also be named:
+  `{ action = "keep", values = 1 }`.
+- **Detect rules** (`detect = true`, Rex's API revision 27) also bring back
+  a program that never reports, found as the terminal's foreground
+  program. Its command line must be the rule's command word for word, with
+  only listed flags before, between or after the words (a rule without
+  `flags` allows none, and `-p2200` or `-Av` aren't read as listed
+  flags); it comes back under the rule's name for the program, with the
+  flags in the order typed, less those dropped. `rex.match.any` (one
+  argument, not empty, not starting with `-`) works only here, and so
+  does `run = { "npm", "run", "dev" }`: fixed words to start instead of
+  the command line (for a program that renames itself; trailing empty
+  arguments are ignored). In a detect rule `rex.match.under(dir)` also
+  takes a path relative to the program's directory. A runner with
+  `rex.match.any`, such as `{ "npx", rex.match.any }`, runs anything after
+  a restart: write out the words you mean. Only the command line comes
+  back, never `env X=1` or a program under `sudo`.
+- **Changes** to a rule (`.dir`, `.command`, `.detect`, `.run`, `.flags.<flag>`) and whole
   rules apply in order. A mistake leaves the rule out, with a warning at
   its line; `resume.defaults = false` leaves out every built-in rule,
   changed or not, but not one set in full. Other `rex.set` keys are
@@ -100,7 +121,7 @@ rex.set("resume.defaults", false)                               -- no built-in r
   again (links followed, for `dir` and `rex.match.under`). A record no
   rule trusts when the server stops isn't saved.
 - `program_resume_records` gives each record's `trusted` and `rule`, or
-  `untrusted_reason` (`no_rule`, `program_differs`, `wrapped`,
+  `untrusted_reason` (`no_rule`, `program_differs`, `wrapped`, `extra_argument`,
   `flag_not_listed`, `flag_value`, `flags_differ`, `dir_not_allowed`,
   `launch_unreadable`, `config_incomplete`). A trusted record's `command`
   is what a restart runs, built from the rule (what the report has after

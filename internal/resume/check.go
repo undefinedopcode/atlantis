@@ -3,6 +3,7 @@ package resume
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/undefinedopcode/atlantis/internal/proc"
@@ -19,6 +20,7 @@ const (
 	DirNotAllowed    = "dir_not_allowed"
 	LaunchUnreadable = "launch_unreadable"
 	ConfigIncomplete = "config_incomplete"
+	ExtraArgument    = "extra_argument" // a detected command line has an argument the rule doesn't name
 )
 
 // Verdict is what the rules make of a record.
@@ -141,6 +143,9 @@ func (rs *Rules) CheckSaved(command []string, cwd string) Verdict {
 // of argv's elements the command takes.
 func (rs *Rules) find(argv []string) (*Rule, int) {
 	for _, r := range rs.List {
+		if r.hasAny() {
+			continue // rex.match.any is for detected programs only: a report could put anything there
+		}
 		if n := len(r.Command) + 1; len(argv) >= n && rs.matches(r, argv) {
 			return r, n
 		}
@@ -158,33 +163,28 @@ func (rs *Rules) matches(r *Rule, argv []string) bool {
 		return false // a name matches only that name, never a path
 	}
 	for i, e := range r.Command {
-		s := argv[1+i]
-		switch e.Match {
-		case "uuid":
-			if !uuidRe.MatchString(s) {
-				return false
-			}
-		case "id":
-			if !idRe.MatchString(s) {
-				return false
-			}
-		case "under":
-			// As text: absolute, nothing like "..", inside but not the
-			// directory itself.
-			if !filepath.IsAbs(s) || filepath.Clean(s) != s || !strictlyUnder(s, rs.expand(e.Dir)) {
-				return false
-			}
-		default:
-			found := false
-			for _, w := range e.Words {
-				found = found || w == s
-			}
-			if !found {
-				return false
-			}
+		if !rs.matchElem(e, argv[1+i]) {
+			return false
 		}
 	}
 	return true
+}
+
+// matchElem: one argument against one element of a rule's command.
+func (rs *Rules) matchElem(e Elem, s string) bool {
+	switch e.Match {
+	case "uuid":
+		return uuidRe.MatchString(s)
+	case "id":
+		return idRe.MatchString(s)
+	case "any":
+		return s != "" && !strings.HasPrefix(s, "-")
+	case "under":
+		// As text: absolute, nothing like "..", inside but not the
+		// directory itself.
+		return filepath.IsAbs(s) && filepath.Clean(s) == s && strictlyUnder(s, rs.expand(e.Dir))
+	}
+	return slices.Contains(e.Words, s)
 }
 
 func strictlyUnder(p, dir string) bool {
@@ -237,14 +237,15 @@ func programArgs(r *Rule, a []string, p Process) ([]string, bool) {
 		}
 		return filepath.Base(strings.TrimPrefix(arg, "-")) == r.Program
 	}
+	// A script: its interpreter, then it (a shell script's #! gives
+	// "/bin/sh /path/script …", and the process is named after the
+	// script, so this comes first).
+	if len(a) >= 2 && (interpreters[filepath.Base(a[0])] || IsShell(a[0])) && is(a[1]) {
+		return a[2:], true
+	}
 	if is(a[0]) || !filepath.IsAbs(r.Program) && p.Name != nil && p.Name(p.Pid) == r.Program ||
 		filepath.IsAbs(r.Program) && p.Exe != nil && p.Exe(p.Pid) == r.Program {
 		return a[1:], true
-	}
-	// A script: its interpreter, then it (a shell script's #! gives
-	// "/bin/sh /path/script …").
-	if len(a) >= 2 && (interpreters[filepath.Base(a[0])] || IsShell(a[0])) && is(a[1]) {
-		return a[2:], true
 	}
 	return nil, false
 }

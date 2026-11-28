@@ -338,7 +338,7 @@ func (c *Config) install() {
 		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog, "set": c.luaSet,
 	})
 	match := L.NewTable()
-	for _, kind := range []string{"uuid", "id"} {
+	for _, kind := range []string{"uuid", "id", "any"} {
 		m := L.NewTable()
 		m.RawSetString("__rexmatch", lua.LString(kind))
 		match.RawSetString(kind, m)

@@ -408,21 +408,37 @@ func formatMethod(t *term.Terminal, args object) (any, error) {
 // command can hold a secret, and every listener gets the event.
 func (s *Server) resumeRecords(t *term.Terminal, revision int, commands bool) []any {
 	out := []any{}
-	for i, r := range t.ResumeRecords() {
+	chosen := false
+	for _, r := range t.ResumeRecords() {
 		program := ""
 		if len(r.Argv) > 0 {
 			program = filepath.Base(r.Argv[0])
 		}
+		detected := r.Source == "detected"
+		v, cwd := s.resumeVerdict(t, r)
+		if detected {
+			// A detected record is under its rule's name for the program;
+			// one the rules no longer name is about to go.
+			if v.Rule == "" {
+				continue
+			}
+			if rule := s.resumeRules.Load().Rule(v.Rule); rule != nil {
+				program = filepath.Base(rule.Program)
+			}
+		}
 		rec := object{"owner": object{"pid": r.Pid, "name": proc.Name(r.Pid)}, "program": program,
 			"reported_at": time.Unix(r.Time, 0).UTC().Format(time.RFC3339)}
-		if i == 0 {
-			rec["chosen"] = true
-		}
 		// The report's directory, else the owner's (as Rex lists it, and
 		// as a save keeps it).
-		v, cwd := s.resumeVerdict(t, r)
 		if cwd != "" {
 			rec["cwd"] = cwd
+		}
+		if detected && (revision >= 27 || !commands) {
+			rec["source"] = "detected"
+		}
+		// The newest, but never a detected program no rule trusts.
+		if !chosen && (!detected || v.Trusted) {
+			rec["chosen"], chosen = true, true
 		}
 		if v.Trusted {
 			rec["trusted"] = true
@@ -432,11 +448,14 @@ func (s *Server) resumeRecords(t *term.Terminal, revision int, commands bool) []
 		}
 		if commands {
 			command := r.Argv
-			if v.Trusted {
+			switch {
+			case v.Trusted:
 				command = v.Command
-				if revision >= 25 && !slices.Equal(v.Command, r.Argv) {
+				if !detected && revision >= 25 && !slices.Equal(v.Command, r.Argv) {
 					rec["reported_command"] = strs(r.Argv)
 				}
+			case detected:
+				command = []string{program} // the rest can hold a secret
 			}
 			rec["command"] = strs(command)
 		}
@@ -449,6 +468,9 @@ func (s *Server) resumeRecords(t *term.Terminal, revision int, commands bool) []
 // reports: the whole list (without commands), and why.
 func (s *Server) resumeEvent(t *term.Terminal, e term.Event) object {
 	reason := "report"
+	if r, _ := e.Payload["reason"].(string); r != "" && e.Name == "program_resume_changed" {
+		reason = r // detected
+	}
 	if e.Name == "program_resume_removed" {
 		reason, _ = e.Payload["reason"].(string)
 		if reason == "exited" {

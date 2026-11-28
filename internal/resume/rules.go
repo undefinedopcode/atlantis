@@ -58,6 +58,8 @@ func (e Elem) String() string {
 		return "<uuid>"
 	case "id":
 		return "<id>"
+	case "any":
+		return "<any>"
 	case "under":
 		return "<path under " + e.Dir + ">"
 	}
@@ -72,6 +74,11 @@ type Rule struct {
 	Flags   map[string]Flag
 	HasFlag bool     // a flags table was given (even an empty one)
 	Dirs    []string // as written; none: anywhere
+	// Detect: the rule also names a program that never reports, found in a
+	// terminal's foreground (API revision 27, detect.go). Run, with it: the
+	// fixed command to start in its place.
+	Detect  bool
+	Run     []string
 	Source  string   // "built in", or where it was set
 	Changes []string // what the configuration changed in a built-in rule
 }
@@ -102,6 +109,7 @@ func (r *Rule) clone() *Rule {
 	c.Command = append([]Elem(nil), r.Command...)
 	c.Dirs = append([]string(nil), r.Dirs...)
 	c.Changes = append([]string(nil), r.Changes...)
+	c.Run = append([]string(nil), r.Run...)
 	if r.Flags != nil {
 		c.Flags = make(map[string]Flag, len(r.Flags))
 		for k, v := range r.Flags {
@@ -139,6 +147,19 @@ type Rules struct {
 }
 
 // Home is the directory "~" stands for.
+// Rule: the rule in force by that name, or nil.
+func (rs *Rules) Rule(name string) *Rule {
+	if rs == nil {
+		return nil
+	}
+	for _, r := range rs.List {
+		if r.Name == name {
+			return r
+		}
+	}
+	return nil
+}
+
 func Home() string {
 	h, _ := os.UserHomeDir()
 	return h
@@ -289,8 +310,16 @@ func parseRule(name string, v any) (*Rule, error) {
 			}
 		case "dir":
 			r.Dirs, err = parseDirs(val)
+		case "detect":
+			b, ok := val.(bool)
+			if !ok {
+				err = fmt.Errorf("detect: want true or false")
+			}
+			r.Detect = b
+		case "run":
+			r.Run, err = parseRun(val)
 		default:
-			err = fmt.Errorf("unknown field %q, want command, flags or dir", k)
+			err = fmt.Errorf("unknown field %q, want command, flags, dir, detect or run", k)
 		}
 		if err != nil {
 			return nil, err
@@ -299,7 +328,40 @@ func parseRule(name string, v any) (*Rule, error) {
 	if r.Program == "" {
 		return nil, fmt.Errorf("no command")
 	}
-	return r, nil
+	return r, checkDetect(r)
+}
+
+// checkDetect: what only a detect rule may have, as Rex words it.
+func checkDetect(r *Rule) error {
+	if r.Detect {
+		return nil
+	}
+	if len(r.Run) > 0 {
+		return fmt.Errorf("run needs detect = true, because Rex starts run only in place of a program it detected. Set detect = true, or remove run")
+	}
+	for _, e := range r.Command {
+		if e.Match == "any" {
+			return fmt.Errorf("rex.match.any needs detect = true, because a program that reports could put anything in its place")
+		}
+	}
+	return nil
+}
+
+// parseRun reads run: fixed words, the program first, no matchers.
+func parseRun(v any) ([]string, error) {
+	l, ok := v.([]any)
+	if !ok || len(l) == 0 {
+		return nil, fmt.Errorf("run: want a list of words, the program first")
+	}
+	out := make([]string, len(l))
+	for i, x := range l {
+		w, ok := x.(string)
+		if !ok || i == 0 && w == "" {
+			return nil, fmt.Errorf("run: element %d: want a word (run has no matchers)", i+1)
+		}
+		out[i] = w
+	}
+	return out, nil
 }
 
 func parseCommand(r *Rule, v any) error {
@@ -342,7 +404,7 @@ func parseElem(v any) (Elem, error) {
 	case map[string]any:
 		kind, _ := x["__rexmatch"].(string)
 		switch kind {
-		case "uuid", "id":
+		case "uuid", "id", "any":
 			return Elem{Match: kind}, nil
 		case "under":
 			dir, _ := x["dir"].(string)
@@ -352,7 +414,7 @@ func parseElem(v any) (Elem, error) {
 			return Elem{Match: "under", Dir: dir}, nil
 		}
 	}
-	return Elem{}, fmt.Errorf("want a string, a list of strings, or rex.match.uuid, rex.match.id or rex.match.under(dir)")
+	return Elem{}, fmt.Errorf("want a string, a list of strings, or rex.match.uuid, rex.match.id, rex.match.any or rex.match.under(dir)")
 }
 
 func parseFlag(name string, v any) (*Flag, error) {
@@ -378,9 +440,16 @@ func parseFlag(name string, v any) (*Flag, error) {
 	case map[string]any, []any:
 		var first, values any
 		if m, ok := x.(map[string]any); ok {
+			// { "keep", values = 1 } or { action = "keep", values = 1 }
 			first, values = m["1"], m["values"]
+			if a, named := m["action"]; named {
+				if first != nil {
+					return nil, fmt.Errorf("%q: give the action once", name)
+				}
+				first = a
+			}
 			for k := range m {
-				if k != "1" && k != "values" {
+				if k != "1" && k != "values" && k != "action" {
 					return nil, fmt.Errorf("%q: unknown field %q, want an action and values", name, k)
 				}
 			}
@@ -453,7 +522,24 @@ func applyPart(r *Rule, part string, v any) error {
 		}
 		r.Dirs = d
 	case part == "command":
-		return parseCommand(r, v)
+		if err := parseCommand(r, v); err != nil {
+			return err
+		}
+		return checkDetect(r)
+	case part == "detect":
+		b, ok := v.(bool)
+		if !ok {
+			return fmt.Errorf("detect: want true or false")
+		}
+		r.Detect = b
+		return checkDetect(r)
+	case part == "run":
+		run, err := parseRun(v)
+		if err != nil {
+			return err
+		}
+		r.Run = run
+		return checkDetect(r)
 	case strings.HasPrefix(part, "flags."):
 		flag := part[len("flags."):]
 		if r.Flags == nil {
@@ -472,7 +558,7 @@ func applyPart(r *Rule, part string, v any) error {
 		}
 		r.Flags[flag] = *f
 	default:
-		return fmt.Errorf("unknown part %q, want dir, command or flags.<flag>", part)
+		return fmt.Errorf("unknown part %q, want dir, command, detect, run or flags.<flag>", part)
 	}
 	return nil
 }

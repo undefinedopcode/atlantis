@@ -2651,3 +2651,97 @@ func TestIdempotencyKeys(t *testing.T) {
 		t.Fatalf("revision 25: %v %v %v", o1, e1, e2)
 	}
 }
+
+// API revision 27: a program a detect rule names gets a record while it's
+// in the foreground, as Rex has it (probed on Rex 0.1.0alpha2705).
+func TestDetectedPrograms(t *testing.T) {
+	state, dir := t.TempDir(), realTempDir(t)
+	ssh := filepath.Join(dir, "ssh")
+	os.WriteFile(ssh, []byte("#!/bin/sh\nsleep 60\n"), 0o755)
+	cfg := filepath.Join(state, "init.lua")
+	rule := func(detect bool) string {
+		return fmt.Sprintf(`rex.set("resume.trust.ssh", { command = { "ssh", rex.match.any }, flags = { ["-A"] = "keep", ["-v"] = "drop" }, detect = %v })`, detect)
+	}
+	os.WriteFile(cfg, []byte(rule(true)), 0o644)
+	srv, url := startWith(t, Options{StateDir: state, ProgramResume: true, ConfigPath: cfg})
+	r := connect(t, url, nil)
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh"}}}}}})
+	sid := created["session_id"].(string)
+	block := created["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	records := func(r *rex) []any {
+		return r.must("com.superlogical.terminal.program_resume_records", map[string]any{"session_id": sid,
+			"block_id": block})["records"].([]any)
+	}
+	waitRecords := func(n int) []any {
+		t.Helper()
+		var recs []any
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if recs = records(r); len(recs) == n {
+				return recs
+			}
+		}
+		t.Fatalf("records: %v, want %d", recs, n)
+		return nil
+	}
+	resumeEvent := func() map[string]any {
+		t.Helper()
+		for {
+			if ev := r.event("block_event"); ev["name"] == "program_resume_changed" {
+				return ev["payload"].(map[string]any)
+			}
+		}
+	}
+	time.Sleep(300 * time.Millisecond) // the shell's prompt
+	typeText(r, sid, block, ssh+" -v -A devbox\r")
+	rec := waitRecords(1)[0].(map[string]any)
+	if rec["source"] != "detected" || rec["trusted"] != true || rec["rule"] != "ssh" || rec["chosen"] != true ||
+		rec["program"] != "ssh" || fmt.Sprint(rec["command"]) != "[ssh -A devbox]" {
+		t.Fatalf("detected: %v", rec)
+	}
+	if p := resumeEvent(); p["reason"] != "detected" || strings.Contains(fmt.Sprint(p), "devbox") {
+		t.Fatalf("the event: %v", p)
+	}
+	// A client below revision 27 doesn't see source.
+	old := connect(t, url, map[string]any{"api_revision": 26, "api_min_revision": 8})
+	old.must("session.attach", map[string]any{"session_id": sid})
+	if rec := records(old)[0].(map[string]any); rec["source"] != nil || rec["trusted"] != true {
+		t.Fatalf("revision 26: %v", rec)
+	}
+	// Saved with the session as detected.
+	snap := srv.snapshotForTest()
+	if !strings.Contains(snap, `"detected":true`) || !strings.Contains(snap, `"argv":["ssh","-A","devbox"]`) {
+		t.Fatalf("saved: %s", snap)
+	}
+	// It leaves the foreground: gone about 2 s later, owner_exited.
+	quit := time.Now()
+	r.must("com.superlogical.terminal.write", map[string]any{"session_id": sid, "block_id": block, "args": map[string]any{"data": "\x03"}})
+	if p := resumeEvent(); p["reason"] != "owner_exited" || time.Since(quit) < 1500*time.Millisecond {
+		t.Fatalf("after quitting (%v): %v", time.Since(quit), p)
+	}
+	waitRecords(0)
+	// An argument the rule doesn't name: listed, not trusted, not chosen,
+	// only the program's name.
+	typeText(r, sid, block, ssh+" devbox ls\r")
+	rec = waitRecords(1)[0].(map[string]any)
+	if rec["untrusted_reason"] != "extra_argument" || rec["chosen"] != nil || rec["trusted"] != nil || fmt.Sprint(rec["command"]) != "[ssh]" {
+		t.Fatalf("extra argument: %v", rec)
+	}
+	// detect turned off: gone at once, rules_changed.
+	os.WriteFile(cfg, []byte(rule(false)), 0o644)
+	srv.ReloadConfig()
+	for p := resumeEvent(); p["reason"] != "rules_changed"; p = resumeEvent() {
+	}
+	if recs := records(r); len(recs) != 0 {
+		t.Fatalf("after detect off: %v", recs)
+	}
+}
+
+// snapshotForTest: what a save would write now, as JSON.
+func (s *Server) snapshotForTest() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(s.snapshotLocked(false))
+	return string(b)
+}

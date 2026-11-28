@@ -292,6 +292,12 @@ func printResumeRules(c *cli, rs *resume.Rules) {
 			kept, dropped := r.FlagCounts()
 			fmt.Fprintf(c.out, "    flags: %d kept, %d dropped\n", kept, dropped)
 		}
+		if r.Detect {
+			fmt.Fprintln(c.out, "    detect: the foreground program, also when it doesn't report")
+		}
+		if len(r.Run) > 0 {
+			fmt.Fprintf(c.out, "    run: %s\n", strings.Join(r.Run, " "))
+		}
 		for _, ch := range r.Changes {
 			fmt.Fprintf(c.out, "      %s\n", ch)
 		}

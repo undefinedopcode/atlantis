@@ -807,6 +807,7 @@ func (s *Server) storeResumeRulesLocked(rules *resume.Rules) {
 	}
 	s.resumeRules.Store(rules)
 	for _, w := range ws {
+		s.dropUndetectedLocked(w.block)
 		t := termOf(w.block)
 		if s.resumeVerdicts(t) == w.before {
 			continue

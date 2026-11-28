@@ -50,7 +50,11 @@ type ResumeRecord struct {
 	Cwd   string   `json:"cwd,omitempty"`
 	Time  int64    `json:"time"`
 	First bool     `json:"first,omitempty"` // the owner is the terminal's first process
-	order uint64
+	// Source is "detected" for a program found in the foreground that
+	// never reported (API revision 27): Argv is then its command line.
+	Source string `json:"source,omitempty"`
+	order  uint64
+	gone   time.Time // a detected record's program left the foreground then
 }
 
 // NewResumeToken: 32 random characters of [A-Za-z0-9_-].
@@ -346,9 +350,69 @@ func (t *Terminal) removeResume(pid int, reason string) {
 	t.pending = append(t.pending, Event{"program_resume_removed", map[string]any{"pid": pid, "reason": reason}})
 }
 
-// pruneResumeLocked drops records whose owners have gone.
+// detectedLinger: how long a detected record stays once its program has
+// left the foreground or exited (Rex: about 2 seconds).
+const detectedLinger = 2 * time.Second
+
+// Detect updates the records of programs found in the foreground (the
+// server's detector, with the rules): fg the foreground process, argv and
+// cwd its command line and directory, named whether a detect rule names
+// it. A program that reported has its report instead. A detected record
+// whose program is no longer in the foreground goes detectedLinger later.
+// Changes are program_resume_changed events (reason detected) and
+// program_resume_removed (owner_exited).
+func (t *Terminal) Detect(fg int, argv []string, cwd string, named bool, now time.Time) {
+	t.mu.Lock()
+	if t.resumeToken == "" {
+		t.mu.Unlock()
+		return
+	}
+	if named && fg > 0 {
+		if r := t.resume[fg]; r == nil {
+			t.resumeOrder++
+			t.resume[fg] = &ResumeRecord{Pid: fg, Argv: argv, Cwd: cwd, Time: now.Unix(), First: fg == t.Pid(),
+				Source: "detected", order: t.resumeOrder}
+			t.pending = append(t.pending, Event{"program_resume_changed", map[string]any{"pid": fg, "reason": "detected"}})
+		}
+	}
+	for pid, r := range t.resume {
+		if r.Source != "detected" {
+			continue
+		}
+		switch {
+		case pid == fg && named:
+			r.gone = time.Time{}
+		case r.gone.IsZero():
+			r.gone = now
+		case now.Sub(r.gone) >= detectedLinger:
+			t.removeResume(pid, "owner_exited")
+		}
+	}
+	t.flushLocked()
+}
+
+// DropDetected removes, without an event, detected records keep says no
+// to (rules that no longer name them); whether any went.
+func (t *Terminal) DropDetected(keep func(ResumeRecord) bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	dropped := false
+	for pid, r := range t.resume {
+		if r.Source == "detected" && !keep(*r) {
+			delete(t.resume, pid)
+			dropped = true
+		}
+	}
+	return dropped
+}
+
+// pruneResumeLocked drops records whose owners have gone (a detected one
+// goes by Detect's clock instead).
 func (t *Terminal) pruneResumeLocked() {
-	for pid := range t.resume {
+	for pid, r := range t.resume {
+		if r.Source == "detected" {
+			continue
+		}
 		if t.exit != nil || !t.ownsPid(pid) || syscall.Kill(pid, 0) != nil {
 			t.removeResume(pid, "exited")
 		}

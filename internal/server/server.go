@@ -36,7 +36,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 26
+	apiRevision    = 27
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20
@@ -131,6 +131,9 @@ func New(o Options) *Server {
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}}
 	s.resumeRules.Store(resume.Builtins())
+	if o.ProgramResume {
+		go s.detector()
+	}
 	return s
 }
 

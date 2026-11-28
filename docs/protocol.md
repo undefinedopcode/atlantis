@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–26. It answers
-  `min(client api_revision, 26)`; a client naming none gets 26. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–27. It answers
+  `min(client api_revision, 27)`; a client naming none gets 27. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -271,12 +271,32 @@ rule: the report's command part, then the flags the rule keeps from the
 process's command line. `reported_command` (revision 25 and later) is the
 report's, when it differs. The rules are Rex's `resume.trust` settings,
 in init.lua: docs/config.md.
+
+**Detected programs** (revision 27, as Rex). A program that never reports
+can still come back, if a rule with `detect = true` names it
+(docs/config.md, Resume rules). Every 250 ms atlantis looks at each
+terminal's foreground program (never a background job, never the shell at
+its prompt); one a detect rule names gets a record with `source:
+"detected"` (listed from revision 27 on), the program under the rule's name
+for it (`ssh`, not `/usr/bin/ssh`), `cwd` its directory and `reported_at`
+when it was found. A trusted one's `command` is the rule's program, then
+its command line's words and the flags the rule keeps, in the order typed
+(or the rule's `run`); an untrusted one (`extra_argument`,
+`flag_not_listed`, `flag_value`, `wrapped`, `dir_not_allowed`) is never
+`chosen`, and its `command` is only the program. A report from the same
+process wins. The record goes about 2 s after the program leaves the
+foreground or exits (`owner_exited`); one set gives `program_resume_changed`
+with `reason: "detected"`, and a reload whose rules no longer name it
+removes it at once (`rules_changed`). Saved, it is checked again at the
+restore by the same detect rule, and once it runs again it is detected
+again, so it comes back after every restart.
+
 `program_resume`, atlantis's own form from before, answers
 `{records:[{pid, argv, cwd?, time, first?}]}` (`first`: the owner is the
 terminal's first process).
 The event is Rex's: `program_resume_changed {records, reason}`, the whole
 list without commands (a command can hold a secret), `reason` one of
-`report`, `clear`, `rejected`, `owner_exited` and `rules_changed` (a reload
+`report`, `clear`, `rejected`, `detected`, `owner_exited` and `rules_changed` (a reload
 changed a record's verdict or the command a restart runs).
 
 When sessions are saved, a terminal's most recent live record goes with it,
