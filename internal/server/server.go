@@ -110,6 +110,8 @@ type Server struct {
 	historyStamp uint64
 	lines        map[string][]claim  // each block's line of claimants (owner.go)
 	handBacks    map[string]handBack // blocks to return to an owner that reconnects
+	shapes       map[string]*shape   // each session's windows and blocks at the last look (shape.go)
+	portScan     *portScanner        // what the port scans have seen (ports.go)
 	tailnet      Tailnet
 }
 
@@ -129,7 +131,8 @@ func New(o Options) *Server {
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
 		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
-		pump: newPump(), lastFocus: map[string]string{}}
+		pump: newPump(), lastFocus: map[string]string{}, shapes: map[string]*shape{}, portScan: newPortScanner()}
+	go s.portWatcher()
 	s.resumeRules.Store(resume.Builtins())
 	if o.ProgramResume {
 		go s.detector()
@@ -356,12 +359,10 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if resumed {
 		cw["resumed"] = true
 	}
-	if c.info["kind"] != "cli" {
-		event := "client_joined"
-		if resumed {
-			event = "client_changed"
-		}
-		s.clientEventLocked(event, object{"client": s.clientEntryLocked(c)})
+	// A resumed client hasn't left: as on Rex, only the sessions it is
+	// attached to hear (client_connection_changed, reconnectedLocked).
+	if !resumed {
+		s.clientEventLocked("client_joined", object{"client": s.clientEntryLocked(c)})
 	}
 	welcome := object{"type": "welcome", "protocol": controlProtocol,
 		"api_revision": rev, "api_server_revision": apiRevision, "api_min_revision": apiMinRevision,
@@ -388,13 +389,13 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		if c.conn == conn {
 			c.conn = nil
 			c.lostAt = time.Now()
-			s.connectionLostLocked(c)
-			if c.info["kind"] == "cli" {
+			cli := c.info["kind"] == "cli"
+			s.connectionLostLocked(c, cli)
+			if cli {
 				delete(s.clients, c.token)
 				c.dropScript()
 				s.clientGoneLocked(c)
-			} else {
-				s.clientEventLocked("client_changed", object{"client": s.clientEntryLocked(c)})
+				s.clientEventLocked("client_left", object{"client_id": c.id})
 			}
 		}
 		s.mu.Unlock()
@@ -538,9 +539,12 @@ func (s *Server) expireClientsLocked() {
 			s.clientGoneLocked(c)
 			// Gone for good: nothing of its can be undone now.
 			s.freeHoldsLocked(func(h *held) bool { return h.client == c.id })
-			if c.info["kind"] != "cli" {
-				s.clientEventLocked("client_left", object{"client_id": c.id})
+			for _, v := range s.sessions {
+				if c.attached[v.ID] {
+					s.clientDisconnectedLocked(c, v.ID)
+				}
 			}
+			s.clientEventLocked("client_left", object{"client_id": c.id})
 		}
 	}
 }
@@ -567,9 +571,48 @@ func (s *Server) sessionEventLocked(sessionID, kind string, payload object) {
 
 func (s *Server) sendLocked(c *client, kind string, payload object) {
 	c.seq++
-	if !c.out.push(object{"type": "event", "seq": c.seq, "payload": object{"type": kind, "payload": payload}}) {
+	data, err := json.Marshal(object{"type": "event", "seq": c.seq, "payload": object{"type": kind, "payload": payload}})
+	if err != nil {
+		s.opts.Logf("%s: event %s: %v", c.id, kind, err)
+		return
+	}
+	if len(data) > maxMessage {
+		// Too large to send (API revision 18): event_dropped in its place,
+		// with its seq, and the connection stays open. A client from before
+		// the revision gets nothing in its place.
+		if c.revision < droppedRevision {
+			return
+		}
+		data, _ = json.Marshal(object{"type": "event", "seq": c.seq,
+			"payload": object{"type": "event_dropped", "payload": droppedEvent(kind, payload)}})
+	}
+	if !c.out.pushBytes(data) {
 		c.conn.CloseNow()
 	}
+}
+
+// droppedRevision: event_dropped, for an event too large to send.
+const droppedRevision = 18
+
+// droppedEvent is event_dropped's payload for an event: its type (inside a
+// session_event, the type there), the session and, for a block_event, the
+// block, its creator and the event's name; and its size, the event without
+// the control message around it.
+func droppedEvent(kind string, payload object) object {
+	event, _ := json.Marshal(object{"type": kind, "payload": payload})
+	out := object{"event_type": kind, "size": len(event)}
+	if kind != "session_event" {
+		return out
+	}
+	out["session_id"] = payload["session_id"]
+	inner, _ := payload["event"].(object)
+	out["event_type"] = inner["type"]
+	if inner["type"] == "block_event" {
+		if b, ok := inner["payload"].(object); ok {
+			out["block_id"], out["creator_name"], out["block_event_name"] = b["block_id"], b["creator_name"], b["name"]
+		}
+	}
+	return out
 }
 
 // status is server.status, and session.bootstrap's server_status. Since API

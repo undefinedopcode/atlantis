@@ -46,8 +46,7 @@ and browsers always do.
   `anchor_id` (revision 1; `anchor_block_id` is still accepted in
   requests), `session.own_block` takes `mode` `take` or `request` (request:
   only blocks with no connected owner), and the terminal's `ports` method
-  (revision 15) answers `status: "unsupported"` with empty lists: atlantis
-  has no port scanner yet.
+  (revision 15; see Ports below).
 - **Reconnect.** The client's identity is kept for 60 s after it drops. A
   HELLO with that `reconnect_token`, from the same principal, gets the same
   client id (`resumed: true`) and its attachments.
@@ -60,6 +59,49 @@ and browsers always do.
   called `attach_all`. Session events, wrapped in `session_event`, go to
   clients attached to that session, or to every session with
   `event_scope:"all"`.
+- **An event too large to send** (its message over `max_message_bytes`) is
+  `event_dropped {event_type, size, session_id?, block_id?, creator_name?,
+  block_event_name?}` in its place, with its `seq`, and the connection
+  stays open (revision 18, as Rex). `event_type` is the type inside a
+  `session_event`; the block's fields are a `block_event`'s. A client below
+  revision 18 gets nothing in its place. The requests that go to a single
+  client, `client_perform_requested` and the like, are never dropped: the
+  call that would send one fails with `too_large`.
+
+### Session events
+
+As Rex sends them (probed on Rex 0.1.0-snapshot.2705). The server works
+out what a change did to the session's windows and blocks, and tells it
+before the change's `session_view_changed`: `block_created` for each new
+block, in layout order, each followed by `block_owner_changed` (`create`)
+when its creator owns it; then `window_closed`, `window_created {window_id,
+label}`, `window_label_changed {window_id, label}` (a new label only), and
+`active_window_changed {window_id}` (no `window_id` when no window is
+active). `block_closed` follows the view change, except for `close_layer`,
+whose blocks close before it. `session.new_block` sends `block_created`
+with no view change. A block held for an undo stays announced: the undo
+sends `window_created` for its window but no `block_created`.
+
+- `client_connected {client_id, principal, connected_at}` when a client
+  attaches (`session.attach`, `bootstrap`; a command line too), to
+  everyone listening to the session, the client included.
+- `client_disconnected {client_id, principal}` when it detaches, when a
+  command line's connection ends, when a client whose connection dropped
+  is gone for good, and for each client attached to a session being
+  destroyed. The client that detaches doesn't hear it.
+- `client_connection_changed {client_id, principal, connection_state,
+  connection_lost_at?}`: an attached client's connection is `lost`, or
+  `connected` again when it resumes, in each session it is attached to.
+- `session.destroy`: `client_disconnected` for each client attached, the
+  view change for its windows going (if it had any), `block_closed` for
+  each block, then `session_destroyed`.
+- `block_owner_changed {block_id, owner?, previous?, reason}`: `create`,
+  `take`, `request`, `disown`, `disconnect` (a detach, or a command line's
+  end), `lost` (the owner's connection dropped), `restore` (it came back).
+  The caller undoing a close takes its blocks back (`take`, no previous
+  owner), after the view change that puts them back.
+- `creator_changed` is never sent: atlantis's kinds of block don't change
+  while it runs.
 
 ### Methods
 
@@ -73,9 +115,10 @@ Layout: `new_window`, `close_window`, `focus_window`, `set_window_label`,
 `set_layer_state`, `resize_pane`, `swap_blocks`, `move_block`, `zoom_block`,
 `focus_block`, `set_block_label`, `own_block`, `disown_block` (see Block
 owners below), `transfer_window`
-(a window, its programs running, into another session: `window_closed` and
-`block_closed` in the one it left, `block_created` and `window_created` in
-the other; streams through the old session end, 4000).
+(a window, its programs running, into another session: closed in the one
+it left, `window_closed` and its view change and then `block_closed`;
+then created in the other, `block_created` and `window_created`; streams
+through the old session end, 4000).
 
 **Idempotency keys** (revision 26, as Rex). `session.create`,
 `new_window`, `new_split`, `new_layer` and `new_block` take an optional
@@ -190,7 +233,36 @@ Terminal events (`block_event`, creator `com.superlogical.terminal`):
 `title_changed`, `pwd_changed`, `bell`, `desktop_notification`,
 `size_changed`, `child_exited`, `progress_report`, `program_status_changed`,
 `program_status_removed`, `program_resume_changed`, `program_resume_removed`,
-`clipboard_written`, `process_changed`.
+`clipboard_written`, `process_changed`, `ports_changed`.
+
+`title_changed` and `pwd_changed` carry `owner {pid, name}`, as Rex's do:
+the foreground process as the report arrives (a status record's `owner`
+is the same). A process's `name` is its executable's file name
+(`python3.14`), or the system's 15-byte name when the path can't be read.
+Processes, in `process`, `process_changed` and `ports`, are described as
+Rex describes them: `pid`, `user_id`, `user`, `name`, `path`, `argv0` (cut
+to 256 bytes; never the other arguments), `cwd`, and:
+
+- `invoked_path`: argv0 (a login shell's `-` taken off), made absolute
+  against the process's directory if it names a path, else the first match
+  on the process's own `PATH`, and only when it leads to the executable.
+- `script`: for python, node, perl and ruby (not shells, not lua), the
+  first argument that isn't an option (anything after `--`), made absolute
+  against the process's directory without resolving links, if it is a
+  file. `-m`, `-c` and options with values (`-X dev`) give none.
+
+**Ports** (revisions 15 and 16). `ports` lists the TCP ports the terminal's
+program and its descendants listen on, sorted by port then address, each
+`{port, address, protocol: "tcp", first_seen_at, pid}` (`pid`: the first
+started of the processes sharing the socket), with `processes`, those
+holders described when first seen. `status` is `ok`, `partial` when some
+process's descriptors couldn't be read, or `unsupported` (only Linux's
+ports are listed, from `/proc`). `ports_changed` carries the whole reply
+again whenever the set of ports or their holders changes. As on Rex, a
+port opened or closed by a silent program, or by a background job, is told
+within about a second: the server looks every second while any terminal
+has had output or input in the last 5 minutes or runs a program in the
+foreground, else every 5 minutes, and whenever `ports` is called.
 
 `process_changed {generation, foreground, ancestors}` follows Rex's, as
 probed on Rex 0.1.0-snapshot.2705. Rex doesn't poll the foreground. It
@@ -527,9 +599,26 @@ filtered to what atlantis implements, with atlantis's own added; a test
 checks that each is implemented.
 
 Clients listening to everything (`event_scope: "all"`) hear
-`client_joined {client}`, `client_changed {client}` (its label, a lost
-connection, a reconnection) and `client_left {client_id}`, the client as
-`client.list` shows it. Command lines aren't announced.
+`client_joined {client}`, `client_changed {client}` (its label, its
+actions) and `client_left {client_id}`, the client as `client.list` shows
+it, for command lines too, as on Rex. A connection that drops isn't
+announced server-wide, as on Rex: the sessions the client is attached to
+hear `client_connection_changed`, and `client_left` comes when it is gone
+for good (60 s later, if it doesn't come back). atlantis keeps a client
+that closed its connection cleanly for those 60 s too (Rex lets it go at
+once), since an app may be reconnecting.
+
+`client_performed {client_id, action, requester, outcome, error?}` tells
+them how each `client.perform` went, once it ends: `outcome` is
+`performed`, `refused` (the client refused, or doesn't offer the action:
+`not_supported`), `timeout`, or `failed`. `requester` is `{client_id,
+info, principal}`, as in `client_perform_requested`. Rex's messages:
+"NAME did not answer within 300ms", "NAME does not offer \"ACTION\"", and
+"cannot ask NAME to perform \"ACTION\": the event is too large for one
+control message: N bytes, limit is L" (`too_large`), NAME the client's
+label, else its name. `client_script_events_dropped` is never sent:
+client scripts here run key handlers only, so they have no events to
+drop.
 
 `client.inspect {client_id}` answers `{client, actions?}`: the client as
 `client.list` has it, with `principal {kind, transport, display, …}`,

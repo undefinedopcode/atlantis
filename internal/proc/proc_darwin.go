@@ -42,37 +42,53 @@ func exe(pid int) string {
 	return cstring(buf)
 }
 
-// argv: kern.procargs2 is argc (int32), the executable's path, NULs to
-// align, then the arguments (and the environment), each NUL-ended.
-func argv(pid int) []string {
+// procargs: kern.procargs2 is argc (int32), the executable's path, NULs to
+// align, then the arguments and the environment, each NUL-ended.
+func procargs(pid int) (argv, env []string) {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil || len(raw) < 4 {
-		return nil
+		return nil, nil
 	}
 	argc := int(binary.LittleEndian.Uint32(raw))
 	rest := raw[4:]
 	i := bytes.IndexByte(rest, 0)
 	if i < 0 {
-		return nil
+		return nil, nil
 	}
 	rest = rest[i:]
 	for len(rest) > 0 && rest[0] == 0 {
 		rest = rest[1:]
 	}
-	out := make([]string, 0, argc)
-	for len(out) < argc && len(rest) > 0 {
+	var all []string
+	for len(rest) > 0 {
 		j := bytes.IndexByte(rest, 0)
 		if j < 0 {
-			out = append(out, string(rest))
+			all = append(all, string(rest))
 			break
 		}
-		out = append(out, string(rest[:j]))
+		if j == 0 && len(all) >= argc {
+			break // the padding after the environment
+		}
+		all = append(all, string(rest[:j]))
 		rest = rest[j+1:]
 	}
-	if len(out) == 0 {
+	if len(all) <= argc {
+		return all, nil
+	}
+	return all[:argc], all[argc:]
+}
+
+func argv(pid int) []string {
+	a, _ := procargs(pid)
+	if len(a) == 0 {
 		return nil
 	}
-	return out
+	return a
+}
+
+func environ(pid int) []string {
+	_, e := procargs(pid)
+	return e
 }
 
 func kinfo(pid int) *unix.KinfoProc {

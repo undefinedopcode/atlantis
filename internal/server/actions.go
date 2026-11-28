@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -385,9 +386,16 @@ func (s *Server) callLocked(c *client, event string, payload object) (string, *p
 		return "", nil, nil, &apiError{"client_unavailable", "the client is not connected"}
 	}
 	id := "call:" + uuid()
+	payload["call_id"] = id
+	// Never dropped as too large (event_dropped): the call fails instead, as
+	// on Rex.
+	if data, err := json.Marshal(object{"type": "event", "seq": c.seq + 1, "payload": object{"type": event, "payload": payload}}); err != nil || len(data) > maxMessage {
+		body, _ := json.Marshal(payload)
+		return "", nil, nil, &apiError{"too_large", fmt.Sprintf("the event is too large for one control message: %d bytes, limit is %d",
+			len(body), maxMessage-(len(data)-len(body)))}
+	}
 	call := &pendingCall{owner: c, reply: make(chan callReply, 1)}
 	s.calls[id] = call
-	payload["call_id"] = id
 	s.sendLocked(c, event, payload)
 	return id, call, c.done, nil
 }
@@ -411,13 +419,56 @@ func (s *Server) wait(ctx context.Context, id string, call *pendingCall, gone ch
 	return r
 }
 
-// performOn asks target to run one of its actions.
+// performOn asks target to run one of its actions, and tells clients
+// listening to everything how it went (client_performed).
 func (s *Server) performOn(ctx context.Context, requester, target *client, p object, limit time.Duration) (any, error) {
+	result, err := s.performCall(ctx, requester, target, p, limit)
+	s.mu.Lock()
+	s.performedLocked(requester, target, str(p, "action"), err)
+	s.mu.Unlock()
+	return result, err
+}
+
+// performedLocked: client_performed, as Rex sends it: who performed what
+// for whom, and the outcome (performed, refused, timeout or failed) with
+// the error, if any.
+func (s *Server) performedLocked(requester, target *client, action string, err error) {
+	ev := object{"client_id": target.id, "action": action, "requester": requesterView(requester), "outcome": "performed"}
+	if err != nil {
+		code, msg := errorCode(err)
+		switch code {
+		case "refused", "not_supported":
+			ev["outcome"] = "refused"
+		case "timeout":
+			ev["outcome"] = "timeout"
+		default:
+			ev["outcome"] = "failed"
+		}
+		ev["error"] = object{"code": code, "message": msg}
+	}
+	s.clientEventLocked("client_performed", ev)
+}
+
+func requesterView(c *client) object {
+	return object{"client_id": c.id, "info": c.info, "principal": principalView(c)}
+}
+
+// clientName: a client as Rex's messages name it: its label, else its name.
+func clientName(c *client) string {
+	for _, k := range []string{"label", "name"} {
+		if n, _ := c.info[k].(string); n != "" {
+			return n
+		}
+	}
+	return c.id
+}
+
+func (s *Server) performCall(ctx context.Context, requester, target *client, p object, limit time.Duration) (any, error) {
 	action := str(p, "action")
 	s.mu.Lock()
 	if target.actions != nil && !target.actions[action] {
 		s.mu.Unlock()
-		return nil, &apiError{"not_supported", "the client has no action " + action}
+		return nil, &apiError{"not_supported", fmt.Sprintf("%s does not offer %q", clientName(target), action)}
 	}
 	// Arguments as the action declared them, as Rex checks (none declared:
 	// anything goes).
@@ -428,8 +479,7 @@ func (s *Server) performOn(ctx context.Context, requester, target *client, p obj
 			return nil, bad(fmt.Sprintf("arguments for %q: %s", action, err))
 		}
 	}
-	ev := object{"action": action, "origin": "api",
-		"requester": object{"client_id": requester.id, "info": requester.info}}
+	ev := object{"action": action, "origin": "api", "requester": requesterView(requester)}
 	for _, f := range []string{"args", "origin", "session_id", "block_id"} {
 		if v, ok := p[f]; ok && v != nil && v != "" {
 			ev[f] = v
@@ -438,9 +488,15 @@ func (s *Server) performOn(ctx context.Context, requester, target *client, p obj
 	id, call, gone, err := s.callLocked(target, "client_perform_requested", ev)
 	s.mu.Unlock()
 	if err != nil {
+		if ae, ok := err.(*apiError); ok && ae.code == "too_large" {
+			err = &apiError{ae.code, fmt.Sprintf("cannot ask %s to perform %q: %s", clientName(target), action, ae.msg)}
+		}
 		return nil, err
 	}
 	r := s.wait(ctx, id, call, gone, limit)
+	if ae, ok := r.err.(*apiError); ok && ae.code == "timeout" {
+		r.err = &apiError{ae.code, fmt.Sprintf("%s did not answer within %s", clientName(target), limit)}
+	}
 	return r.result, r.err
 }
 

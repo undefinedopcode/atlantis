@@ -85,11 +85,7 @@ func (t *Terminal) setStatus(id string, v map[string]any, inferred bool, reason 
 		}
 		t.removeStatus("evicted", func(k string, _ statusRecord) bool { return k == oldest })
 	}
-	if p := t.foregroundLocked(); p > 0 && t.ProcessName != nil {
-		if name := t.ProcessName(p); name != "" {
-			v["owner"] = map[string]any{"pid": p, "name": name}
-		}
-	}
+	t.withOwnerLocked(v)
 	v["updated_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	t.statusOrder++
 	t.status[id] = statusRecord{value: v, order: t.statusOrder, inferred: inferred}
@@ -206,4 +202,16 @@ func (t *Terminal) ProgramStatus() map[string]any {
 		records = append(records, t.statusValue(id))
 	}
 	return map[string]any{"records": records}
+}
+
+// withOwnerLocked adds owner {pid, name} to an event or record: the
+// foreground process as the program's report arrives, which Rex counts as
+// the one that made it (title_changed, pwd_changed, status records).
+func (t *Terminal) withOwnerLocked(v map[string]any) map[string]any {
+	if p := t.foregroundLocked(); p > 0 && t.ProcessName != nil {
+		if name := t.ProcessName(p); name != "" {
+			v["owner"] = map[string]any{"pid": p, "name": name}
+		}
+	}
+	return v
 }

@@ -87,11 +87,13 @@ func (s *Server) freeLocked(h *held) {
 	switch h.kind {
 	case heldBlock:
 		closeImpl(h.block)
-		s.sessionEventLocked(h.v.ID, "block_closed", object{"block_id": h.block.ID})
+		s.blocksClosedLocked(h.v.ID, []string{h.block.ID})
 	case heldWindow:
-		for id, b := range h.blocks {
-			closeImpl(b)
-			s.sessionEventLocked(h.v.ID, "block_closed", object{"block_id": id})
+		for _, id := range h.window.Blocks() {
+			if b := h.blocks[id]; b != nil {
+				closeImpl(b)
+				s.blocksClosedLocked(h.v.ID, []string{id})
+			}
 		}
 	case heldSession:
 		for _, b := range h.v.Blocks {
@@ -132,7 +134,7 @@ func (s *Server) heldExitedLocked(blockID string) {
 			case h.kind == heldWindow && h.blocks[blockID] != nil:
 				closeImpl(h.blocks[blockID])
 				delete(h.blocks, blockID)
-				s.sessionEventLocked(h.v.ID, "block_closed", object{"block_id": blockID})
+				s.blocksClosedLocked(h.v.ID, []string{blockID})
 				if len(h.blocks) == 0 {
 					s.dropHoldLocked(h)
 				}
@@ -166,6 +168,7 @@ func (s *Server) closeBlockLocked(c *client, v *model.Session, b *model.Block, u
 	s.closeBlocksLocked(v, []string{b.ID})
 	v.RemoveBlock(b.ID)
 	s.afterRemovalLocked(v)
+	s.blocksClosedLocked(v.ID, []string{b.ID})
 	return object{"block_id": b.ID, "revision": v.Revision}
 }
 
@@ -189,7 +192,9 @@ func (s *Server) closeWindowLocked(c *client, v *model.Session, windowID string,
 		return nil, err
 	}
 	s.closeBlocksLocked(v, ids)
-	return s.changedLocked(v), nil
+	r := s.changedLocked(v)
+	s.blocksClosedLocked(v.ID, ids)
+	return r, nil
 }
 
 // destroySessionLocked is session.destroy. Undoable, from a client attached
@@ -203,6 +208,7 @@ func (s *Server) destroySessionLocked(c *client, v *model.Session, undoable bool
 	i := slices.Index(s.sessions, v)
 	// Other clients' closes in it are freed; the caller's stay under this.
 	s.freeHoldsLocked(func(h *held) bool { return h.v == v && h.client != c.id })
+	s.disconnectAllLocked(v)
 	s.unlistLocked(v)
 	for _, b := range v.Blocks {
 		if t := termOf(b); t != nil {
@@ -230,17 +236,20 @@ func (s *Server) undoCloseLocked(c *client, a object) (any, error) {
 		owner = c.id
 	}
 	var w *model.Window
+	var back []*model.Block // to the caller, once they are back
 	switch h.kind {
 	case heldBlock:
 		w = v.PutBlock(h.block, h.place)
-		s.setOwnerLocked(v, h.block, owner)
+		back = append(back, h.block)
 	case heldWindow:
 		if !v.PutWindow(h.window, h.index, h.blocks) {
 			return nil, missing("nothing to undo")
 		}
 		w = h.window
-		for _, b := range h.blocks {
-			s.setOwnerLocked(v, b, owner)
+		for _, id := range w.Blocks() {
+			if b := h.blocks[id]; b != nil {
+				back = append(back, b)
+			}
 		}
 	case heldSession:
 		if len(v.Windows) == 0 {
@@ -256,6 +265,7 @@ func (s *Server) undoCloseLocked(c *client, a object) (any, error) {
 			b.Owner = ""
 		}
 		s.sessions = slices.Insert(s.sessions, min(h.index, len(s.sessions)), v)
+		s.noteShapeLocked(v)
 		s.emitLocked("session_created", object{"session": object{"session_id": v.ID, "label": v.Label}})
 		if s.sessions[len(s.sessions)-1] != v {
 			s.emitLocked("session_moved", object{"session_id": v.ID})
@@ -270,6 +280,19 @@ func (s *Server) undoCloseLocked(c *client, a object) (any, error) {
 		return out, nil
 	}
 	s.changedLocked(v)
+	// Then the caller takes them, as on Rex: block_owner_changed (take, no
+	// previous owner: a held block is no one's) and another view change.
+	owned := false
+	for _, b := range back {
+		s.setOwnerLocked(v, b, "", "")
+		if owner != "" {
+			s.setOwnerLocked(v, b, owner, "take")
+			owned = true
+		}
+	}
+	if owned {
+		s.changedLocked(v)
+	}
 	s.recordFocusLocked(c, v)
 	out := object{"session_id": v.ID, "window_id": w.ID}
 	if w.Focused != "" {
@@ -278,11 +301,27 @@ func (s *Server) undoCloseLocked(c *client, a object) (any, error) {
 	return out, nil
 }
 
-// setOwnerLocked gives a block an owner ("" for none), announcing a change.
-func (s *Server) setOwnerLocked(v *model.Session, b *model.Block, owner string) {
-	if t := termOf(b); t != nil && t.SetOwner(owner) {
-		s.ownerChangedLocked(v, b, owner)
-	} else if t == nil {
-		b.Owner = owner
+// setOwnerLocked gives a block an owner ("" for none). A change is
+// announced as Rex does, block_owner_changed with the owner, the previous
+// one and why: create, take, request, disown, disconnect (a detach, or a
+// command line's end), lost (a connection dropped) or restore (it came
+// back). No reason: changed without a word (a block made or moved here is
+// announced as created).
+func (s *Server) setOwnerLocked(v *model.Session, b *model.Block, owner, reason string) {
+	previous := blockOwner(b)
+	if t := termOf(b); t != nil {
+		t.SetOwner(owner)
 	}
+	b.Owner = owner
+	if previous == owner || reason == "" {
+		return
+	}
+	ev := object{"block_id": b.ID, "reason": reason}
+	if owner != "" {
+		ev["owner"] = owner
+	}
+	if previous != "" {
+		ev["previous"] = previous
+	}
+	s.sessionEventLocked(v.ID, "block_owner_changed", ev)
 }

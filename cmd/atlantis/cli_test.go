@@ -589,7 +589,9 @@ func TestEventsAndWait(t *testing.T) {
 	_, ndjson := stopJSON()
 	for _, line := range strings.Split(strings.TrimSpace(ndjson), "\n") {
 		var m map[string]any
-		if json.Unmarshal([]byte(line), &m) != nil || m["type"] != "event" {
+		// The event itself, as rex events --json prints it.
+		if json.Unmarshal([]byte(line), &m) != nil || m["type"] == "event" || m["type"] == nil || m["seq"] != nil ||
+			!strings.HasPrefix(line, `{"type":`) {
 			t.Fatalf("events --json: %q", line)
 		}
 	}

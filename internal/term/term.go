@@ -81,8 +81,9 @@ type Terminal struct {
 	lastOutput  time.Time // when the program last wrote
 	outputDone  chan struct{}
 
-	fgDue  atomic.Bool // a foreground check is due (process.go)
-	fgPid  int         // the foreground process last seen, and its name
+	fgDue  atomic.Bool   // a foreground check is due (process.go)
+	io     atomic.Uint64 // output and input seen (IOCount)
+	fgPid  int           // the foreground process last seen, and its name
 	fgName string
 	fgGen  int // process_changed events sent
 
@@ -177,11 +178,11 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 		ghostty.WithWritePty(func(_ *ghostty.Terminal, data []byte) { t.in.write(data) }),
 		ghostty.WithTitleChanged(func(vt *ghostty.Terminal) {
 			t.title, _ = vt.Title()
-			t.pending = append(t.pending, Event{"title_changed", map[string]any{"title": t.title}})
+			t.pending = append(t.pending, Event{"title_changed", t.withOwnerLocked(map[string]any{"title": t.title})})
 		}),
 		ghostty.WithPwdChanged(func(vt *ghostty.Terminal) {
 			t.pwd, _ = vt.Pwd()
-			t.pending = append(t.pending, Event{"pwd_changed", map[string]any{"pwd": t.pwd}})
+			t.pending = append(t.pending, Event{"pwd_changed", t.withOwnerLocked(map[string]any{"pwd": t.pwd})})
 		}),
 		ghostty.WithProgramStatus(t.onProgramStatus),
 		ghostty.WithClipboardWrite(t.onClipboardWrite),

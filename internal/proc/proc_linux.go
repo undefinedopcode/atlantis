@@ -22,6 +22,14 @@ func argv(pid int) []string {
 	return strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
 }
 
+func environ(pid int) []string {
+	raw, err := os.ReadFile(path(pid, "environ"))
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+}
+
 func exe(pid int) string {
 	p, _ := os.Readlink(path(pid, "exe"))
 	return p

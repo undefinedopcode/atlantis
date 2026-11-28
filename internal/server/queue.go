@@ -26,6 +26,11 @@ func (q *queue) push(v any) bool {
 	if err != nil {
 		return false
 	}
+	return q.pushBytes(data)
+}
+
+// pushBytes queues a message already encoded.
+func (q *queue) pushBytes(data []byte) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed || q.size+len(data) > maxQueued {

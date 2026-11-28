@@ -189,7 +189,7 @@ atlantis do events.lua --all -C PuddleJumper   # handlers, until Ctrl-C
 
 | | |
 |---|---|
-| `events` | what happens on the server, a line each, until interrupted: sessions made, renamed, moved and ended, keymaps and hosts changed, Tailscale. `-s SESSION` adds that session's (its views, blocks, terminals' titles, directories, bells, exits); `--all` every session's, and apps joining, changing and leaving. `--json`: NDJSON, each event as sent. Exit 1 if the server goes |
+| `events` | what happens on the server, a line each, until interrupted: sessions made, renamed, moved and ended, keymaps and hosts changed, Tailscale. `-s SESSION` adds that session's (its views, blocks, terminals' titles, directories, bells, exits); `--all` every session's, and clients joining, changing and leaving. `--json`: NDJSON, each event as `rex events --json` prints it, `{"type": …, "payload": …}`. Exit 1 if the server goes |
 | `wait TARGET` | until a block's program ends (`wait`'s status is the program's; 1 if the block closed first), or a window or session goes (0). TARGET is an id (`block:…`, or a unique part), label or position; ambiguous ones are refused. `-s SESSION` narrows it, `--for DURATION` gives up (exit 1), `--json` says how it ended |
 | `api call METHOD [ARGS]` | any control method. ARGS is a JSON object, `@FILE` or `-` (standard input). `-s SESSION` adds `session_id` and attaches first, as session methods need. The answer as JSON (indented on a terminal); an error as `{"error": …}` on standard error, exit 1 |
 | `api list` | every method, terminal methods too, from the server's catalogue (`help.all`); `-q` names only |

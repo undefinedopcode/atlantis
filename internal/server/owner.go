@@ -107,7 +107,8 @@ func (s *Server) ownNewLocked(c *client, v *model.Session, ids []string) {
 // passOnLocked: the blocks a client owns in a session pass to the next in
 // line, as it detaches (keep false) or loses its connection (keep true: it
 // gets them back if it returns). It leaves their lines when it detaches.
-func (s *Server) passOnLocked(c *client, v *model.Session, keep bool) {
+// reason is block_owner_changed's: disconnect or lost.
+func (s *Server) passOnLocked(c *client, v *model.Session, keep bool, reason string) {
 	ids := make([]string, 0, len(v.Blocks))
 	for id := range v.Blocks {
 		ids = append(ids, id)
@@ -118,7 +119,7 @@ func (s *Server) passOnLocked(c *client, v *model.Session, keep bool) {
 		b := v.Blocks[id]
 		if blockOwner(b) == c.id {
 			next := s.nextOwnerLocked(v, id, c.id)
-			s.setOwnerLocked(v, b, next)
+			s.setOwnerLocked(v, b, next, reason)
 			if keep {
 				s.handBacks[id] = handBack{c.id, next}
 			}
@@ -136,38 +137,65 @@ func (s *Server) passOnLocked(c *client, v *model.Session, keep bool) {
 }
 
 // connectionLostLocked: a client's connection dropped. What it asked of
-// terminals is forgotten, and its blocks pass on until it returns.
-func (s *Server) connectionLostLocked(c *client) {
+// terminals is forgotten, and its blocks pass on: until it returns
+// (client_connection_changed, lost, in each session it is attached to), or
+// for good when it is gone (a command line, whose connection is its life:
+// client_disconnected after).
+func (s *Server) connectionLostLocked(c *client, gone bool) {
 	for _, v := range s.sessions {
 		for _, b := range v.Blocks {
 			if t := termOf(b); t != nil {
 				t.ForgetClient(c.id)
 			}
 		}
-		if c.attached[v.ID] {
-			s.passOnLocked(c, v, true)
+		if !c.attached[v.ID] {
+			continue
+		}
+		if gone {
+			s.passOnLocked(c, v, false, "disconnect")
+			s.clientDisconnectedLocked(c, v.ID)
+		} else {
+			s.connectionChangedLocked(c, v.ID)
+			s.passOnLocked(c, v, true, "lost")
 		}
 	}
 }
 
-// reconnectedLocked: a client is back; blocks that passed on when it left
-// return to it, unless their owner has changed since.
+// reconnectedLocked: a client is back (client_connection_changed,
+// connected, in each session it is attached to); blocks that passed on when
+// it left return to it, unless their owner has changed since.
 func (s *Server) reconnectedLocked(c *client) {
+	var ids []string
 	for id, h := range s.handBacks {
-		if h.client != c.id {
+		if h.client == c.id {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, v := range s.sessions {
+		if !c.attached[v.ID] {
 			continue
 		}
-		delete(s.handBacks, id)
-		v := s.sessionOf(id)
-		if v == nil || !c.attached[v.ID] {
-			continue
-		}
-		if b := v.Blocks[id]; blockOwner(b) == h.to {
-			s.setOwnerLocked(v, b, c.id)
-			if w, _, _ := v.Placement(id); w != nil {
-				s.changedLocked(v)
+		s.connectionChangedLocked(c, v.ID)
+		viewChanged := false
+		for _, id := range ids {
+			b := v.Blocks[id]
+			if b == nil {
+				continue
+			}
+			if blockOwner(b) == s.handBacks[id].to {
+				s.setOwnerLocked(v, b, c.id, "restore")
+				if w, _, _ := v.Placement(id); w != nil {
+					viewChanged = true
+				}
 			}
 		}
+		if viewChanged {
+			s.changedLocked(v)
+		}
+	}
+	for _, id := range ids {
+		delete(s.handBacks, id)
 	}
 }
 
@@ -225,7 +253,7 @@ func (s *Server) ownBlocksLocked(c *client, v *model.Session, a object) (any, er
 		// request: only a block with no owner (or one whose owner's
 		// connection has dropped).
 		if owner != c.id && (take || owner == "" || !s.connectedLocked(owner)) {
-			s.setOwnerLocked(v, b, c.id)
+			s.setOwnerLocked(v, b, c.id, map[bool]string{true: "take", false: "request"}[take])
 			delete(s.handBacks, id)
 			owner = c.id
 			if w, _, _ := v.Placement(id); w != nil {

@@ -28,7 +28,7 @@ func cmdEvents(c *cli, args []string) error {
 	fs := c.flags("[-s SESSION] [--all] [--json]")
 	tf := addTargetFlags(fs, false, false)
 	all := fs.Bool("all", false, "every session's events, and clients joining, changing and leaving")
-	asJSON := fs.Bool("json", false, "NDJSON: each event as the server sent it")
+	asJSON := fs.Bool("json", false, "NDJSON: each event, {type, payload}, as rex events prints it")
 	if words, _, err := parse(fs, args); err != nil {
 		return err
 	} else if len(words) > 0 {
@@ -69,7 +69,13 @@ func cmdEvents(c *cli, args []string) error {
 				return exitError{1}
 			}
 			if *asJSON {
-				data, _ := json.Marshal(m)
+				// The event itself, without the control message around it (its
+				// seq), as rex events --json prints it: type first.
+				p := asObject(m["payload"])
+				data, _ := json.Marshal(struct {
+					Type    any `json:"type"`
+					Payload any `json:"payload"`
+				}{p["type"], p["payload"]})
 				fmt.Fprintf(c.out, "%s\n", data)
 				continue
 			}

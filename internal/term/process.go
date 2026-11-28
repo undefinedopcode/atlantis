@@ -23,12 +23,18 @@ import "time"
 const foregroundDelay = 100 * time.Millisecond
 
 // pokeForeground asks for a foreground check soon, unless one is already
-// due. Safe with or without t.mu held.
+// due, and counts the output or input (IOCount). Safe with or without t.mu
+// held.
 func (t *Terminal) pokeForeground() {
+	t.io.Add(1)
 	if t.fgDue.CompareAndSwap(false, true) {
 		time.AfterFunc(foregroundDelay, t.checkForeground)
 	}
 }
+
+// IOCount goes up with the terminal's output and input: the server's port
+// scans look more often while it does.
+func (t *Terminal) IOCount() uint64 { return t.io.Load() }
 
 func (t *Terminal) checkForeground() {
 	t.mu.Lock()

@@ -116,7 +116,7 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 	}
 	s.shells[b.ID] = opts.Shell
 	b.Impl = t
-	t.ProcessName = proc.Name
+	t.ProcessName = processName
 	t.OnEvents = func(events []term.Event) {
 		s.pump.later(func() {
 			s.mu.Lock()
@@ -190,6 +190,7 @@ func (s *Server) blockExited(blockID string, code int, keep bool) {
 	s.closeBlocksLocked(v, []string{blockID})
 	v.RemoveBlock(blockID)
 	s.afterRemovalLocked(v)
+	s.blocksClosedLocked(v.ID, []string{blockID})
 }
 
 // afterRemovalLocked announces a session's change. One left with no blocks
@@ -198,14 +199,14 @@ func (s *Server) afterRemovalLocked(v *model.Session) {
 	s.changedLocked(v)
 }
 
-// closeBlocksLocked ends blocks' programs and announces them gone. The model
-// is the caller's to update.
+// closeBlocksLocked ends blocks' programs. The model is the caller's to
+// update, and block_closed its to send (blocksClosedLocked): after the view
+// change, as Rex sends it, but for close_layer's, before.
 func (s *Server) closeBlocksLocked(v *model.Session, ids []string) {
 	for _, id := range ids {
 		if b := v.Blocks[id]; b != nil {
 			closeImpl(b)
 		}
-		s.sessionEventLocked(v.ID, "block_closed", object{"block_id": id})
 	}
 }
 
@@ -253,9 +254,9 @@ func (s *Server) terminalMethod(c *client, v *model.Session, b *model.Block, met
 	case "size":
 		return t.Size(), nil
 	case "ports":
-		// API revision 15. No scanner yet: "unsupported" is the answer the
-		// revision gives for that, with both lists empty.
-		return object{"status": "unsupported", "ports": []any{}, "processes": []any{}}, nil
+		// API revision 15 (ports.go): "unsupported" where ports can't be
+		// listed (only Linux's are, so far).
+		return s.portsLocked(b.ID, t), nil
 	case "write":
 		data, _ := args["data"].(string)
 		return object{"bytes_written": len(data)}, t.Write([]byte(data))
@@ -502,15 +503,6 @@ func strs(ss []string) []any {
 	return out
 }
 
-func (s *Server) ownerChangedLocked(v *model.Session, b *model.Block, owner string) {
-	b.Owner = owner
-	ev := object{"block_id": b.ID}
-	if owner != "" {
-		ev["owner"] = owner
-	}
-	s.sessionEventLocked(v.ID, "block_owner_changed", ev)
-}
-
 func intArg(o object, k string) int {
 	f, _ := o[k].(float64)
 	return int(f)
@@ -520,6 +512,15 @@ func intArg(o object, k string) int {
 // read. Only argv0 of its arguments, as Rex gives: the rest can hold
 // secrets. name is the executable's file name when its path can be read
 // (Rex: "python3.14", not a 15-byte comm), else the system's name.
+// processName names a process as Rex does: its executable's file name
+// (python3.14), or the system's name when the path can't be read.
+func processName(pid int) string {
+	if exe := proc.Exe(pid); exe != "" {
+		return filepath.Base(exe)
+	}
+	return proc.Name(pid)
+}
+
 func describeProcess(pid int) object {
 	uid, name := proc.UID(pid), proc.Name(pid)
 	if uid < 0 || name == "" {
@@ -529,10 +530,12 @@ func describeProcess(pid int) object {
 	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
 		o["user"] = u.Username
 	}
-	if cwd := proc.Cwd(pid); cwd != "" {
+	cwd := proc.Cwd(pid)
+	if cwd != "" {
 		o["cwd"] = cwd
 	}
-	if argv := proc.Argv(pid); len(argv) > 0 {
+	argv := proc.Argv(pid)
+	if len(argv) > 0 {
 		o["argv0"] = argv[0]
 		if len(argv[0]) > 256 {
 			o["argv0"] = argv[0][:256]
@@ -541,8 +544,105 @@ func describeProcess(pid int) object {
 	if exe := proc.Exe(pid); exe != "" {
 		o["path"] = exe
 		o["name"] = filepath.Base(exe)
+		if len(argv) > 0 {
+			if p := invokedPath(pid, argv[0], cwd, exe); p != "" {
+				o["invoked_path"] = p
+			}
+		}
+		if sc := scriptOf(filepath.Base(exe), argv, cwd); sc != "" {
+			o["script"] = sc
+		}
 	}
 	return o
+}
+
+// invokedPath: the path a program was started through, before symlinks
+// were resolved, as Rex gives it: argv0 (a login shell's "-" taken off),
+// made absolute against cwd if it names a path, else found on the
+// process's own PATH; and only when it leads to the executable itself.
+func invokedPath(pid int, argv0, cwd, exe string) string {
+	a := strings.TrimPrefix(argv0, "-")
+	if a == "" {
+		return ""
+	}
+	want, err := os.Stat(exe)
+	if err != nil {
+		return ""
+	}
+	same := func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && os.SameFile(fi, want)
+	}
+	if strings.Contains(a, "/") {
+		if !filepath.IsAbs(a) {
+			if cwd == "" {
+				return ""
+			}
+			a = filepath.Join(cwd, a)
+		}
+		if a = filepath.Clean(a); same(a) {
+			return a
+		}
+		return ""
+	}
+	// The first on PATH is the one a shell would have run.
+	for _, dir := range filepath.SplitList(proc.Env(pid, "PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		p := filepath.Join(dir, a)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			if os.SameFile(fi, want) {
+				return p
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// scriptOf: for an interpreter (python, node, perl, ruby: Rex names no
+// script for shells or lua), the script it runs, as Rex finds it: the first
+// argument that isn't an option (everything after --), made absolute
+// against cwd without resolving symlinks, if it is a file. -m, -c and the
+// like name none.
+func scriptOf(name string, argv []string, cwd string) string {
+	interpreter := false
+	for _, p := range []string{"python", "node", "perl", "ruby"} {
+		if strings.HasPrefix(name, p) {
+			interpreter = true
+		}
+	}
+	if !interpreter {
+		return ""
+	}
+	cand := ""
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "--" {
+			if i+1 < len(argv) {
+				cand = argv[i+1]
+			}
+			break
+		}
+		if !strings.HasPrefix(argv[i], "-") {
+			cand = argv[i]
+			break
+		}
+	}
+	if cand == "" {
+		return ""
+	}
+	if !filepath.IsAbs(cand) {
+		if cwd == "" {
+			return ""
+		}
+		cand = filepath.Join(cwd, cand)
+	}
+	cand = filepath.Clean(cand)
+	if fi, err := os.Stat(cand); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return cand
 }
 
 // maxAncestors: Rex leaves the ancestors out when there are more.
@@ -637,7 +737,7 @@ func terminalAPI() object {
 	}
 	events := object{}
 	for _, e := range []string{"bell", "child_exited", "clipboard_written", "desktop_notification",
-		"process_changed", "program_resume_changed", "program_status_changed", "program_status_removed", "progress_report",
+		"ports_changed", "process_changed", "program_resume_changed", "program_status_changed", "program_status_removed", "progress_report",
 		"pwd_changed", "size_changed", "title_changed"} {
 		events[e] = object{}
 	}

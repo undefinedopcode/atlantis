@@ -135,7 +135,7 @@ func (s *Server) disownLocked(c *client, v *model.Session, a object) (any, error
 		owner := blockOwner(b)
 		if owner == c.id {
 			next := s.nextOwnerLocked(v, id, c.id)
-			s.setOwnerLocked(v, b, next)
+			s.setOwnerLocked(v, b, next, "disown")
 			delete(s.handBacks, id)
 			owner = next
 			if w, _, _ := v.Placement(id); w != nil {
@@ -194,10 +194,10 @@ func (s *Server) transferWindowLocked(c *client, v *model.Session, a object) (an
 			t.EndStreams()
 		}
 	}
-	s.sessionEventLocked(v.ID, "window_closed", object{"window_id": w.ID})
-	for _, id := range ids {
-		s.sessionEventLocked(v.ID, "block_closed", object{"block_id": id})
-	}
+	// As Rex tells it: closed there (window_closed and the view change,
+	// then block_closed), then created here.
+	r := object{"revision": s.changedLocked(v)["revision"]}
+	s.blocksClosedLocked(v.ID, ids)
 	// Arrived, owned by the caller if it is attached there.
 	owner := ""
 	if c.attached[to.ID] {
@@ -205,17 +205,13 @@ func (s *Server) transferWindowLocked(c *client, v *model.Session, a object) (an
 	}
 	for id, b := range blocks {
 		to.Blocks[id] = b
-		s.setOwnerLocked(to, b, owner)
+		s.setOwnerLocked(to, b, owner, "") // announced with block_created
 	}
 	to.Windows = slices.Insert(to.Windows, index, w)
 	if boolArg(a, "focus", false) || to.Active == "" {
 		to.Active = w.ID
 	}
-	for _, id := range ids {
-		s.sessionEventLocked(to.ID, "block_created", object{"block_id": id})
-	}
-	s.sessionEventLocked(to.ID, "window_created", object{"window_id": w.ID, "label": w.Label})
-	toRev := s.changedLocked(to)["revision"]
+	r["to_revision"] = s.changedLocked(to)["revision"]
 	// The session it left stays, windowless if that was its last, as in Rex.
-	return object{"revision": s.changedLocked(v)["revision"], "to_revision": toRev}, nil
+	return r, nil
 }

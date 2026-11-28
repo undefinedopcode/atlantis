@@ -127,8 +127,9 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 	}
 	switch method {
 	case "session.detach":
-		s.passOnLocked(c, v, false)
+		s.passOnLocked(c, v, false, "disconnect")
 		delete(c.attached, v.ID)
+		s.clientDisconnectedLocked(c, v.ID)
 		// Its closes there that it could have undone are freed.
 		s.freeHoldsLocked(func(h *held) bool { return h.client == c.id && h.v == v && h.kind != heldSession })
 		return object{}, nil
@@ -212,6 +213,7 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 			return nil, err
 		}
 		s.ownNewLocked(c, v, ids)
+		s.shapeEventsLocked(v) // block_created, with no view change
 		return object{"block_id": ids[0], "revision": v.Revision}, nil
 	case "session.new_split":
 		window := str(a, "window_id")
@@ -279,6 +281,7 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 			return nil, err
 		}
 		s.closeBlocksLocked(v, ids)
+		s.blocksClosedLocked(v.ID, ids) // before the view change, as Rex does here
 		s.afterRemovalLocked(v)
 		return object{"revision": v.Revision}, nil
 	case "session.raise_layer", "session.lower_layer":
@@ -454,6 +457,7 @@ func (s *Server) mutate(v *model.Session) func(bool, error) (any, error) {
 // tells terminals whose focus changed.
 func (s *Server) changedLocked(v *model.Session) object {
 	v.FixZooms()
+	s.shapeEventsLocked(v)
 	v.Revision++
 	s.sessionEventLocked(v.ID, "session_view_changed", object{"revision": v.Revision})
 	focused := ""
@@ -504,7 +508,10 @@ func (s *Server) listedLocked() []any {
 }
 
 func (s *Server) attachLocked(c *client, v *model.Session) {
-	c.attached[v.ID] = true
+	if !c.attached[v.ID] {
+		c.attached[v.ID] = true
+		s.clientConnectedLocked(c, v)
+	}
 }
 
 func (s *Server) createLocked(a object) (any, error) {
@@ -546,6 +553,7 @@ func (s *Server) createLocked(a object) (any, error) {
 		initial = append(initial, object{"window_id": w.ID, "block_ids": ids, "revision": v.Revision})
 	}
 	s.sessions = append(s.sessions, v)
+	s.noteShapeLocked(v)
 	listed := object{"session_id": v.ID, "label": v.Label}
 	s.emitLocked("session_created", object{"session": listed})
 	return object{"session_id": v.ID, "session": listed, "initial_windows": initial}, nil
@@ -557,16 +565,43 @@ func (s *Server) discardAll(v *model.Session) {
 	}
 }
 
+// destroyLocked ends a session, told as Rex tells it: client_disconnected
+// for each client attached, the view change for its windows going, if it
+// had any, block_closed for each block, then session_destroyed, the last
+// event about it.
 func (s *Server) destroyLocked(v *model.Session) {
 	if slices.Index(s.sessions, v) < 0 {
 		return
 	}
-	s.unlistLocked(v)
+	s.disconnectAllLocked(v)
+	// What was held in it goes with it.
+	s.freeHoldsLocked(func(h *held) bool { return h.v == v })
+	ids := s.blockOrder(v)
 	for _, b := range v.Blocks {
 		closeImpl(b)
 	}
-	// What was held in it goes with it.
-	s.freeHoldsLocked(func(h *held) bool { return h.v == v })
+	if len(v.Windows) > 0 {
+		v.Revision++
+		s.sessionEventLocked(v.ID, "session_view_changed", object{"revision": v.Revision})
+	}
+	s.blocksClosedLocked(v.ID, ids)
+	s.unlistLocked(v)
+}
+
+// disconnectAllLocked: client_disconnected for every client attached to a
+// session that is going (they stay attached until it is unlisted, to hear
+// the rest).
+func (s *Server) disconnectAllLocked(v *model.Session) {
+	var attached []*client
+	for _, c := range s.clients {
+		if c.attached[v.ID] {
+			attached = append(attached, c)
+		}
+	}
+	slices.SortFunc(attached, func(a, b *client) int { return a.connectedAt.Compare(b.connectedAt) })
+	for _, c := range attached {
+		s.clientDisconnectedLocked(c, v.ID)
+	}
 }
 
 // unlistLocked takes a session out of the list, as destroyed to every
@@ -588,6 +623,7 @@ func (s *Server) unlistLocked(v *model.Session) {
 		}
 	}
 	delete(s.lastFocus, v.ID)
+	delete(s.shapes, v.ID)
 }
 
 func (s *Server) moveSessionLocked(a object) (any, error) {
@@ -741,8 +777,8 @@ func (s *Server) clientEntryLocked(c *client) object {
 }
 
 // clientEventLocked tells clients listening to everything (event_scope
-// "all") that a client joined, changed or left. Command lines come and go
-// too often to be worth telling.
+// "all") that a client joined, changed or left, command lines too, as Rex
+// does; or that one performed an action (client_performed).
 func (s *Server) clientEventLocked(kind string, payload object) {
 	for _, o := range s.clients {
 		if o.conn != nil && o.listening && o.all {

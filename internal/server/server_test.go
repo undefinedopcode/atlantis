@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -1255,19 +1256,38 @@ func TestClientEvents(t *testing.T) {
 	r := &rex{t: t, conn: cli}
 	r.write(map[string]any{"type": "hello", "api_revision": 18, "api_min_revision": 8,
 		"client": map[string]any{"name": "atlantis", "kind": "cli"}})
-	r.read()
+	cliID := r.read()["client"].(map[string]any)["id"]
+	// A command line comes and goes as any client does, as on Rex.
+	if c := watcher.event("client_joined")["client"].(map[string]any); c["client_id"] != cliID {
+		t.Fatalf("joined %v", c)
+	}
 	r.must("session.list", map[string]any{})
 	cli.Close(websocket.StatusNormalClosure, "")
+	if e := watcher.event("client_left"); e["client_id"] != cliID {
+		t.Fatalf("left %v", e)
+	}
+	// The app's connection is lost, and it may come back: as on Rex, that is
+	// told only to the sessions it is attached to; client.list shows it.
 	app.conn.Close(websocket.StatusNormalClosure, "")
-	// The app's connection is lost (it may come back); the command line is
-	// never mentioned.
-	c := watcher.event("client_changed")["client"].(map[string]any)
-	if c["client_id"] != appID || c["connection_state"] != "lost" {
-		t.Fatalf("lost: %v", c)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var state any
+		for _, raw := range watcher.must("client.list", map[string]any{})["clients"].([]any) {
+			if c := raw.(map[string]any); c["client_id"] == appID {
+				state = c["connection_state"]
+			}
+		}
+		if state == "lost" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the app is %v, not lost", state)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	for _, m := range watcher.events {
-		if strings.Contains(fmt.Sprint(m), "\"cli\"") || strings.Contains(fmt.Sprint(m), "kind:cli") {
-			t.Fatalf("a command line announced: %v", m)
+		if p := m["payload"].(map[string]any); p["type"] == "client_changed" || p["type"] == "client_left" {
+			t.Fatalf("the lost app announced: %v", m)
 		}
 	}
 }
@@ -2270,7 +2290,13 @@ func TestRexAppNeeds(t *testing.T) {
 	app.must("session.attach", map[string]any{"session_id": sid})
 
 	ports := app.must("block.method", map[string]any{"session_id": sid, "block_id": block, "method": "ports"})
-	if ports["status"] != "unsupported" || ports["ports"] == nil || ports["processes"] == nil {
+	// Listed on Linux (the shell listens on none); elsewhere unsupported,
+	// both lists empty.
+	wantStatus := "unsupported"
+	if runtime.GOOS == "linux" {
+		wantStatus = "ok"
+	}
+	if ports["status"] != wantStatus || ports["ports"] == nil || ports["processes"] == nil {
 		t.Fatalf("ports: %v", ports)
 	}
 

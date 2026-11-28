@@ -191,6 +191,7 @@ func (s *Server) RestoreSessions() (int, error) {
 		// Kept with no blocks, as before the restart: a session lasts until
 		// session.destroy.
 		s.sessions = append(s.sessions, v)
+		s.noteShapeLocked(v)
 		n++
 	}
 	return n, nil
