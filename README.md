@@ -79,3 +79,23 @@ program resume, OSC 7577).
 bin/atlantis --tailscale --tailscale-hostname harbour   # then log in at the URL logged
 ln -s ~/projects/atlantis/bin/atlantis ~/.local/bin/rex  # Rex clients' ssh:// reach it
 ```
+
+### Windows
+
+`GOOS=windows GOARCH=amd64 scripts/build.sh` cross-compiles `bin/atlantis.exe`
+(Zig builds libghostty-vt for Windows). Terminals are ConPTY pseudo consoles,
+each program in a Job Object; the local socket is the named pipe
+`\\.\pipe\atlantis-<SID>`, open to this account only. The shell is Rex's
+choice: pwsh, then Windows PowerShell, else `%ComSpec%`.
+
+- The foreground process is the newest descendant of the shell in its job,
+  so `process_changed` and pane titles follow programs as they come and go.
+  Processes' names, command lines and working directories are read from
+  their process parameters.
+- PowerShell starts with shell integration (after the profile, keeping its
+  prompt): OSC 7 for the location and OSC 133 prompt marks, with the last
+  command's status. `ATLANTIS_SHELL_INTEGRATION=0` in the server's
+  environment turns it off.
+- Not yet: the input mode (ConPTY doesn't show it), the Claude Code resume
+  hook, OpenSSH's agent pipe for SSH sign-in, and keeping a server started
+  from an SSH session running after it closes.

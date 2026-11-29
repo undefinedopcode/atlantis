@@ -12,16 +12,12 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/undefinedopcode/atlantis/internal/proc"
 )
 
 // defaultShell runs when there's no shell to be found.
 const defaultShell = "powershell.exe"
-
-// shellCommand is the shell, as Windows Terminal starts it (no login
-// shell argv[0] here: it would be in the command line).
-func shellCommand(shell string) *exec.Cmd {
-	return exec.Command(shell)
-}
 
 // conPty is a pseudo console: the program's input and output over pipes.
 type conPty struct {
@@ -29,6 +25,7 @@ type conPty struct {
 	in      *os.File // the program's input (our end)
 	out     *os.File // its output (our end)
 	once    sync.Once
+	proc    *conProcess // the program on it (Foreground)
 }
 
 // conProcess is a program on a pseudo console, in a job of its own: what
@@ -67,7 +64,7 @@ func startPty(cmd *exec.Cmd, cols, rows int) (ptyConn, ptyProcess, error) {
 		conn.Close()
 		return nil, nil, err
 	}
-	p.conn = conn
+	p.conn, conn.proc = conn, p
 	return conn, p, nil
 }
 
@@ -77,7 +74,9 @@ func startOnConsole(cmd *exec.Cmd, console windows.Handle) (*conProcess, error) 
 		return nil, err
 	}
 	defer attrs.Delete()
-	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, unsafe.Pointer(console), unsafe.Sizeof(console)); err != nil {
+	// The attribute's value is the console handle itself.
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+		*(*unsafe.Pointer)(unsafe.Pointer(&console)), unsafe.Sizeof(console)); err != nil {
 		return nil, err
 	}
 	si := &windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
@@ -96,7 +95,7 @@ func startOnConsole(cmd *exec.Cmd, console windows.Handle) (*conProcess, error) 
 	}
 	var dir *uint16
 	if cmd.Dir != "" {
-		if dir, err = windows.UTF16PtrFromString(cmd.Dir); err != nil {
+		if dir, err = windows.UTF16PtrFromString(windowsDir(cmd.Dir)); err != nil {
 			return nil, err
 		}
 	}
@@ -202,8 +201,56 @@ func (c *conPty) Close() error {
 	return c.out.Close()
 }
 
+// Foreground: Windows has no process groups, so the program at the
+// prompt's place is found in the block's job: from the shell down, at
+// each step its newest child in the job (started after it: a pid reused
+// since isn't its child), to the last.
 func (c *conPty) Foreground() (int, error) {
-	return 0, errors.New("no foreground process group on Windows")
+	p := c.proc
+	if p == nil {
+		return 0, errors.New("no program")
+	}
+	members, err := jobPids(p.job)
+	if err != nil {
+		return 0, err
+	}
+	cur, curCreated := p.pid, proc.Created(p.pid)
+	if !members[cur] {
+		return 0, errors.New("the program has exited")
+	}
+	for depth := 0; depth < 64; depth++ {
+		next, nextCreated := 0, int64(0)
+		for _, child := range proc.Children(cur) {
+			if !members[child] {
+				continue
+			}
+			if t := proc.Created(child); t >= curCreated && t > nextCreated {
+				next, nextCreated = child, t
+			}
+		}
+		if next == 0 {
+			break
+		}
+		cur, curCreated = next, nextCreated
+	}
+	return cur, nil
+}
+
+// jobPids: the processes in a job now.
+func jobPids(job windows.Handle) (map[int]bool, error) {
+	var list struct {
+		assigned, inList uint32
+		pids             [1024]uintptr
+	}
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList,
+		uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil); err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
+		return nil, err
+	}
+	out := make(map[int]bool, list.inList)
+	for _, pid := range list.pids[:min(int(list.inList), len(list.pids))] {
+		out[int(pid)] = true
+	}
+	return out, nil
 }
 
 func (c *conPty) InputMode() (bool, bool, bool, error) {
