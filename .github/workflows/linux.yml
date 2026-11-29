@@ -1,0 +1,192 @@
+# The Debian/Ubuntu and Fedora packages, as apt and dnf repositories on
+# GitHub Releases (like the Arch one, .github/workflows/arch.yml): each push
+# to main rebuilds them and replaces the releases' assets. See
+# packaging/README.md.
+#
+# atlantis needs only the C library, so one binary, built on Debian 12
+# (glibc 2.34 or later then does), goes into both packages:
+#
+#   deb         a flat apt repository: the .deb, Packages, InRelease
+#   rpm-x86_64  the .rpm
+#   repodata    the dnf metadata naming it as rpm-x86_64/NAME.rpm, for
+#               baseurl=…/releases/download/ (dnf asks for
+#               BASEURL/repodata/repomd.xml, and assets can't be in
+#               folders); also atlantis.repo
+#
+# Signed with the key in the secret ARCH_SIGNING_KEY (the Arch repository's);
+# without it, unsigned.
+name: Debian and Fedora
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: linux-packages
+  cancel-in-progress: false   # a half-replaced release is worse than a wait
+
+jobs:
+  binary:
+    runs-on: ubuntu-latest
+    container: golang:1.26-bookworm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends xz-utils
+          git config --system --add safe.directory '*'
+
+      # libghostty-vt depends only on the Ghostty revision and Zig version
+      # pinned in build.sh (as in macos.yml).
+      - name: Restore libghostty-vt
+        id: ghostty
+        uses: actions/cache/restore@v4
+        with:
+          path: .build/ghostty-linux-amd64
+          key: ghostty-linux-amd64-bookworm-${{ hashFiles('scripts/build.sh') }}
+
+      - name: Zig
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        run: |
+          # The version and checksum the Arch package pins.
+          zig=$(sed -n 's/^_zig=//p' packaging/arch/PKGBUILD)
+          sum=$(sed -n "s/^sha256sums_x86_64=('\(.*\)')$/\1/p" packaging/arch/PKGBUILD)
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://ziglang.org/download/$zig/zig-x86_64-linux-$zig.tar.xz"
+          echo "$sum  zig-x86_64-linux-$zig.tar.xz" | sha256sum -c
+          tar xf "zig-x86_64-linux-$zig.tar.xz"
+          echo "ZIG=$RUNNER_TEMP/zig-x86_64-linux-$zig/zig" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: scripts/build.sh
+
+      - name: Save libghostty-vt
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .build/ghostty-linux-amd64
+          key: ${{ steps.ghostty.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlantis-linux-amd64
+          path: bin/atlantis
+          if-no-files-found: error
+
+  deb:
+    needs: binary
+    runs-on: ubuntu-latest
+    container: debian:12
+    env:
+      ARCH_SIGNING_KEY: ${{ secrets.ARCH_SIGNING_KEY }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates dpkg-dev apt-utils gnupg binutils
+          git config --system --add safe.directory '*'
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the version counts the commits
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlantis-linux-amd64
+          path: bin
+
+      - name: Signing key
+        if: env.ARCH_SIGNING_KEY != ''
+        run: |
+          printf '%s\n' "$ARCH_SIGNING_KEY" | gpg --batch --import
+          echo "GPG_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: packaging/deb/build.sh bin/atlantis out
+
+      - name: Public key
+        if: env.GPG_KEY != ''
+        run: gpg --armor --export "$GPG_KEY" > out/atlantis.asc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: out/
+          if-no-files-found: error
+
+  rpm:
+    needs: binary
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    env:
+      ARCH_SIGNING_KEY: ${{ secrets.ARCH_SIGNING_KEY }}
+    steps:
+      - name: Tools
+        run: |
+          dnf -y -q install git-core rpm-build rpm-sign createrepo_c gnupg2 binutils
+          git config --system --add safe.directory '*'
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlantis-linux-amd64
+          path: bin
+
+      - name: Signing key
+        if: env.ARCH_SIGNING_KEY != ''
+        run: |
+          printf '%s\n' "$ARCH_SIGNING_KEY" | gpg --batch --import
+          echo "GPG_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          packaging/rpm/build.sh bin/atlantis out
+          cp packaging/rpm/atlantis.repo out/repodata/
+
+      - name: Public key
+        if: env.GPG_KEY != ''
+        run: gpg --armor --export "$GPG_KEY" > out/repodata/atlantis.asc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: out/
+          if-no-files-found: error
+
+  publish:
+    needs: [deb, rpm]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/linux
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: deb
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm
+          path: rpm
+
+      - name: Replace the releases' assets
+        run: |
+          packaging/linux/publish.sh deb deb "Debian and Ubuntu repository (amd64)"
+          # The packages before the metadata that names them.
+          packaging/linux/publish.sh rpm-x86_64 rpm/rpm-x86_64 "Fedora packages (x86_64)"
+          packaging/linux/publish.sh repodata rpm/repodata "Fedora repository metadata"
