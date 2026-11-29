@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -185,9 +186,11 @@ func TestSessionCommands(t *testing.T) {
 	ts.ok(t, "new", "work")
 	created := ts.jsonOf(t, "new", "build box", "-c", "/tmp", "--window", "make", "--", "sleep", "300")
 	buildID := str(created, "session_id")
-	ts.ok(t, "session", "new") // "Shell"
-	if got := strings.Join(ts.labels(t), ","); got != "work,build box,Shell" {
-		t.Fatalf("labels %s", got)
+	ts.ok(t, "session", "new") // named as Rex names one: "brisk-otter"
+	labels := ts.labels(t)
+	if len(labels) != 3 || strings.Join(labels[:2], ",") != "work,build box" ||
+		!regexp.MustCompile(`^[a-z]+-[a-z]+$`).MatchString(labels[2]) {
+		t.Fatalf("labels %s", strings.Join(labels, ","))
 	}
 
 	// Inspect: the window's label, the block.

@@ -122,6 +122,15 @@ func NewID(prefix string) string {
 	return fmt.Sprintf("%s:%s-%s-%s-%s-%s", prefix, h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
 }
 
+// DefaultWindowLabel is a window's label when it's given none, as Rex has
+// it: "Window " and the last 8 hex digits of its id ("Window a7e7d8c3").
+func DefaultWindowLabel(id string) string {
+	if len(id) < 8 {
+		return "Window " + id
+	}
+	return "Window " + id[len(id)-8:]
+}
+
 // Tiled is a window's tiled layer.
 func (w *Window) Tiled() *Layer {
 	for _, l := range w.Layers {

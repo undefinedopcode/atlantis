@@ -31,10 +31,11 @@ func (s *Session) NewWindow(spec any, label string, focus bool, make Factory) (*
 	if err != nil {
 		return nil, ids, err
 	}
+	id := NewID("window")
 	if label == "" {
-		label = "Shell"
+		label = DefaultWindowLabel(id)
 	}
-	w := &Window{ID: NewID("window"), Label: label, Focused: ids[0],
+	w := &Window{ID: id, Label: label, Focused: ids[0],
 		Layers: []*Layer{{ID: NewID("layer"), Kind: "tiled", Bounds: Full, Root: root}}}
 	s.Windows = append(s.Windows, w)
 	if focus || s.Active == "" {

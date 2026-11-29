@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -308,5 +309,21 @@ func TestRectJSON(t *testing.T) {
 	var r Rect
 	if json.Unmarshal([]byte(`[1,2]`), &r) == nil {
 		t.Fatal("a short array read")
+	}
+}
+
+// A window given no label is named as Rex names one: "Window " and the last
+// 8 hex digits of its id. One given a label keeps it.
+func TestDefaultWindowLabel(t *testing.T) {
+	s := mustSession(t)
+	w, _, err := s.NewWindow(shell(), "", false, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Window " + w.ID[len(w.ID)-8:]; w.Label != want || !regexp.MustCompile(`^Window [0-9a-f]{8}$`).MatchString(w.Label) {
+		t.Fatalf("label %q, want %q", w.Label, want)
+	}
+	if w, _, _ := s.NewWindow(shell(), "build", false, plain); w.Label != "build" {
+		t.Fatalf("given label became %q", w.Label)
 	}
 }

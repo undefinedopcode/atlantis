@@ -68,6 +68,9 @@ there is.
 
 `session new`, `session ls` and `session kill` are `new`, `ls` and `kill`.
 
+A session made without a LABEL is named as Rex names one, but with an animal
+(`brisk-otter`); no two live sessions get the same name.
+
 ## Windows
 
 A WINDOW is named as above, in the session `-s` names (else as above). Left

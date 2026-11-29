@@ -81,11 +81,12 @@ func (s *Session) PutBlock(b *Block, p Place) *Window {
 		return w
 	}
 	// Its place is gone.
-	label := "Shell"
+	id := NewID("window")
+	label := DefaultWindowLabel(id)
 	if w := p.Window; w != nil {
 		label = w.Label
 	}
-	nw := &Window{ID: NewID("window"), Label: label, Focused: b.ID,
+	nw := &Window{ID: id, Label: label, Focused: b.ID,
 		Layers: []*Layer{{ID: NewID("layer"), Kind: "tiled", Bounds: Full, Root: leaf}}}
 	s.Windows = append(s.Windows, nw)
 	s.focus(nw, b.ID)

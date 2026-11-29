@@ -7,6 +7,7 @@ import (
 
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/sessname"
 )
 
 const (
@@ -520,7 +521,9 @@ func (s *Server) createLocked(a object) (any, error) {
 	}
 	label := strings.TrimSpace(str(a, "label"))
 	if label == "" {
-		label = "Shell"
+		// As Rex names one (an adjective and a landform, "tidal-dune"), but
+		// an animal: "brisk-otter", one no live session has.
+		label = s.freshLabelLocked()
 	}
 	v := &model.Session{ID: model.NewID("session"), Label: label, Blocks: map[string]*model.Block{}}
 	specs, _ := a["initial_windows"].([]any)
@@ -557,6 +560,17 @@ func (s *Server) createLocked(a object) (any, error) {
 	listed := object{"session_id": v.ID, "label": v.Label}
 	s.emitLocked("session_created", object{"session": listed})
 	return object{"session_id": v.ID, "session": listed, "initial_windows": initial}, nil
+}
+
+// freshLabelLocked is a name for a new session that no session has.
+func (s *Server) freshLabelLocked() string {
+	label, err := sessname.Unique(func(name string) bool {
+		return slices.ContainsFunc(s.sessions, func(v *model.Session) bool { return v.Label == name })
+	})
+	if err != nil {
+		return sessname.Name()
+	}
+	return label
 }
 
 func (s *Server) discardAll(v *model.Session) {
