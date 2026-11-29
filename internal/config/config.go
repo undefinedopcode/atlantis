@@ -86,6 +86,18 @@ func DefaultAuthorizedKeysPath() string {
 	return filepath.Join(filepath.Dir(DefaultPath()), "authorized_keys")
 }
 
+// DefaultTrustedCAKeysPath is the SSH CAs whose user certificates may sign
+// in (as sshd's TrustedUserCAKeys): $XDG_CONFIG_HOME/rex/trusted_user_ca_keys.
+func DefaultTrustedCAKeysPath() string {
+	return filepath.Join(filepath.Dir(DefaultPath()), "trusted_user_ca_keys")
+}
+
+// DefaultRevokedKeysPath is the SSH keys that may not sign in (as sshd's
+// RevokedKeys, a plain list): $XDG_CONFIG_HOME/rex/revoked_keys.
+func DefaultRevokedKeysPath() string {
+	return filepath.Join(filepath.Dir(DefaultPath()), "revoked_keys")
+}
+
 // Host is what an action reaches while it runs: the server, as the client
 // that ran it.
 type Host interface {

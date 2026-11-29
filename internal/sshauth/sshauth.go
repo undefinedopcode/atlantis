@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,7 +153,11 @@ func Verify(blob, message []byte) (ssh.PublicKey, error) {
 	data.Write(sshString([]byte(s.HashAlg)))
 	data.Write(sshString(h))
 	// An RSA key's signature must be SHA-2, as OpenSSH requires.
-	if s.Key.Type() == ssh.KeyAlgoRSA && s.Sig.Format == ssh.KeyAlgoRSA {
+	keyType := s.Key.Type()
+	if c, ok := s.Key.(*ssh.Certificate); ok {
+		keyType = c.Key.Type()
+	}
+	if keyType == ssh.KeyAlgoRSA && s.Sig.Format == ssh.KeyAlgoRSA {
 		return nil, errors.New("an ssh-rsa (SHA-1) signature: sign with rsa-sha2-256 or rsa-sha2-512")
 	}
 	if err := s.Key.Verify(data.Bytes(), s.Sig); err != nil {
@@ -188,15 +193,17 @@ type Keys struct {
 	Path    string
 	Exists  bool
 	ByFP    map[string]Key
+	CAs     CAs      // cert-authority lines: CAs whose certificates may sign in
 	Skipped []string // why lines were left out
 }
 
 // LoadKeys reads an authorized_keys file. A missing file is no keys.
 // Lines whose options restrict the key (command=, restrict, no-pty, …)
-// are left out: such a key is meant for less than a terminal. So are
-// cert-authority lines (certificates aren't signed in with here yet).
+// are left out: such a key is meant for less than a terminal.
+// cert-authority lines are CAs (principals= says which certificate
+// principals are the account; by default its name).
 func LoadKeys(path string) (*Keys, error) {
-	k := &Keys{Path: path, ByFP: map[string]Key{}}
+	k := &Keys{Path: path, ByFP: map[string]Key{}, CAs: CAs{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return k, nil
@@ -215,6 +222,30 @@ func LoadKeys(path string) (*Keys, error) {
 			return nil, fmt.Errorf("%s:%d: %w", path, n+1, err)
 		}
 		key := Key{Key: pub, Fingerprint: ssh.FingerprintSHA256(pub), Comment: comment}
+		if slices.ContainsFunc(options, func(o string) bool { return strings.EqualFold(o, "cert-authority") }) {
+			var skip string
+			for _, o := range options {
+				name, _, _ := strings.Cut(o, "=")
+				switch strings.ToLower(name) {
+				case "command", "restrict", "no-pty", "tunnel", "permitopen", "permitlisten":
+					skip = "restricted by " + name + "= (meant for less than a terminal)"
+				}
+			}
+			ca, err := newCA(pub, comment, options, fmt.Sprintf("%s:%d", path, n+1))
+			if err == nil && skip == "" {
+				k.CAs[ca.Fingerprint] = ca
+			} else if skip == "" {
+				skip = err.Error()
+			}
+			if skip != "" {
+				k.Skipped = append(k.Skipped, fmt.Sprintf("%s:%d: CA %s: %s", path, n+1, key.Fingerprint, skip))
+			}
+			continue
+		}
+		if _, ok := pub.(*ssh.Certificate); ok {
+			k.Skipped = append(k.Skipped, fmt.Sprintf("%s:%d: %s: a certificate (list its CA as cert-authority)", path, n+1, key.Fingerprint))
+			continue
+		}
 		var skip string
 		for _, o := range options {
 			name, value, _ := strings.Cut(o, "=")
@@ -228,8 +259,6 @@ func LoadKeys(path string) (*Keys, error) {
 					return nil, fmt.Errorf("%s:%d: expiry-time %q: %w", path, n+1, value, err)
 				}
 				key.expires = t
-			case "cert-authority":
-				skip = "a cert-authority line (certificates aren't supported yet)"
 			case "command", "restrict", "no-pty", "principals", "tunnel", "permitopen", "permitlisten":
 				skip = "restricted by " + name + "= (meant for less than a terminal)"
 			}

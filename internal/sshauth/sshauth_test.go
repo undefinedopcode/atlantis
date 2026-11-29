@@ -147,8 +147,8 @@ func TestLoadKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !k.Exists || len(k.ByFP) != 2 || len(k.Skipped) != 2 {
-		t.Fatalf("keys %d skipped %q", len(k.ByFP), k.Skipped)
+	if !k.Exists || len(k.ByFP) != 2 || len(k.Skipped) != 1 || len(k.CAs) != 1 {
+		t.Fatalf("keys %d CAs %d skipped %q", len(k.ByFP), len(k.CAs), k.Skipped)
 	}
 	fp := func(line string) string {
 		p, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(line))

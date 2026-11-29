@@ -60,6 +60,16 @@ func principalView(c *client) object {
 		if len(p.Tags) > 0 {
 			o["tags"] = p.Tags
 		}
+	case "ssh":
+		// atlantis's own: signed in with an SSH key.
+		o["transport"], o["display"], o["fingerprint"] = "tcp", p.Fingerprint, p.Fingerprint
+		if p.Login != "" {
+			o["display"], o["comment"] = p.Login, p.Login
+		}
+	case "ssh-cert":
+		// atlantis's own: signed in with an SSH certificate.
+		o["transport"], o["display"], o["fingerprint"] = "tcp", p.Login, p.Fingerprint
+		o["key_id"], o["cert_principals"], o["serial"], o["ca"] = p.Login, p.CertPrincipals, p.Serial, p.CA
 	default:
 		o["transport"], o["display"] = "tcp", "anonymous"
 	}

@@ -84,6 +84,9 @@ func callerOf(p identity.Principal) accounts.Caller {
 		return accounts.Caller{Kind: "peer", UID: p.UID}
 	case "ssh":
 		return accounts.Caller{Kind: "ssh", Fingerprint: p.Fingerprint}
+	case "ssh-cert":
+		return accounts.Caller{Kind: "ssh-cert", Fingerprint: p.Fingerprint, KeyID: p.Login,
+			CertPrincipals: p.CertPrincipals, CA: p.CA}
 	case "tailscale":
 		c := accounts.Caller{Kind: "tailscale", Node: p.Node, Tags: p.Tags}
 		if len(p.Tags) == 0 {
@@ -99,12 +102,15 @@ func callerOf(p identity.Principal) accounts.Caller {
 func (s *Server) admitLocked(p identity.Principal, requested string) *accounts.Refusal {
 	me := s.self
 	name := requested
-	if p.Kind == "ssh" && !s.knownKeyLocked(p.Fingerprint) {
-		return sshRefuse(http.StatusUnauthorized, "authentication_expired", "key %s may no longer sign in here", p.Fingerprint)
+	if p.Kind == "ssh" || p.Kind == "ssh-cert" {
+		if err := s.acceptableLocked(p, ""); err != nil {
+			return sshRefuse(http.StatusUnauthorized, "authentication_expired", "%v", err)
+		}
 	}
 	// The server's own user, on its socket, is the account itself; so is a
-	// caller signed in with one of its own SSH keys.
-	if s.policy != nil && !p.Local() && !s.ownKeyLocked(p) {
+	// caller signed in with one of its own SSH keys, or a certificate
+	// naming it.
+	if s.policy != nil && !p.Local() && !s.ownLocked(p) {
 		var r *accounts.Refusal
 		if name, r = s.policy.Choose(callerOf(p), requested, lookupAccount); r != nil {
 			return r

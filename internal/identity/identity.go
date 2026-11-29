@@ -18,18 +18,26 @@ import (
 	"net"
 	"net/http"
 	"os"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // Principal is a caller.
 type Principal struct {
-	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale", "ssh"
+	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale", "ssh", "ssh-cert"
 	UID   int      `json:"uid,omitempty"`  // unix
 	User  string   `json:"user,omitempty"` // tailscale: the user id
 	Login string   `json:"login_name,omitempty"`
 	Node  string   `json:"node,omitempty"`
 	Tags  []string `json:"tags,omitempty"`
 	// ssh: the key it signed in with (SHA256:…); Login is the key's comment.
+	// ssh-cert: the certificate's key; Login is its key ID.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// ssh-cert: the certificate's principals, serial and CA (SHA256:…).
+	CertPrincipals []string         `json:"cert_principals,omitempty"`
+	Serial         uint64           `json:"serial,omitempty"`
+	CA             string           `json:"ca,omitempty"`
+	Cert           *ssh.Certificate `json:"-"` // ssh-cert: the certificate, to check again on reload
 }
 
 // Local is a caller on the Unix socket: the only one that may administer

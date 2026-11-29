@@ -158,6 +158,10 @@ func serve(args []string) {
 	accountsPath := flag.String("accounts", config.DefaultAccountsPath(), "the accounts file: who may connect (if it exists; SIGHUP reloads it)")
 	keysPath := flag.String("authorized-keys", config.DefaultAuthorizedKeysPath(),
 		"SSH public keys that may sign in as you over https or loopback (if it exists; SIGHUP reloads it)")
+	caPath := flag.String("trusted-user-ca-keys", config.DefaultTrustedCAKeysPath(),
+		"SSH CAs whose user certificates may sign in (if it exists; SIGHUP reloads it)")
+	revokedPath := flag.String("revoked-keys", config.DefaultRevokedKeysPath(),
+		"SSH keys and CAs that may not sign in (if it exists; SIGHUP reloads it)")
 	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
 	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
 	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
@@ -256,7 +260,8 @@ func serve(args []string) {
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
 		Stop:         func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) },
-		AccountsPath: *accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *keysPath})
+		AccountsPath: *accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *keysPath,
+		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath})
 	if err := srv.LoadAccounts(); err != nil {
 		log.Fatalf("loading accounts file: %v", err)
 	}
@@ -264,10 +269,10 @@ func serve(args []string) {
 		log.Printf("accounts file %s decides who may connect", *accountsPath)
 	}
 	if err := srv.LoadAuthorizedKeys(); err != nil {
-		log.Fatalf("loading authorized keys: %v", err)
+		log.Fatalf("loading SSH keys: %v", err)
 	}
-	if n := srv.AuthorizedKeyCount(); n > 0 {
-		log.Printf("%d SSH key(s) in %s may sign in as you", n, *keysPath)
+	if keys, cas := srv.AuthorizedKeyCount(); keys > 0 || cas > 0 {
+		log.Printf("SSH sign-in: %d key(s) of yours, %d trusted CA(s)", keys, cas)
 	}
 	srv.LoadConfig()
 	if n, err := srv.RestoreSessions(); err != nil {

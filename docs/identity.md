@@ -8,6 +8,7 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 | Unix socket (`--socket`, default `$XDG_RUNTIME_DIR/atlantis/control.sock`, mode 0600) | `unix`, by peer uid | the peer's uid must be the server's |
 | TCP (`--listen`, default `127.0.0.1:51433`, and `--extra-listen`; plain HTTP, or TLS for `https://` endpoints) | `anonymous` | loopback only, unless `--allow-anonymous` |
 | TCP or TLS, signed in with an SSH key (`--authorized-keys`, or `ssh:` principals) | `ssh`, by key fingerprint | TLS or loopback only; the account's own keys are the account itself, others need an accounts-file entry |
+| TCP or TLS, signed in with an SSH certificate (`cert-authority` lines, `--trusted-user-ca-keys`) | `ssh-cert`, by the certificate's principals and CA | TLS or loopback only; a certificate naming the account is the account itself, others need an accounts-file entry |
 | ssh, through `dial-stdio` | `unix`, as the ssh login | as the Unix socket: the login must be the server's user |
 | Tailscale (`--tailscale`, or `server.tailscale.enable`) | `tailscale`, by tailnet user (a tagged node is its own) | the account that enrolled the node only; other accounts and tagged nodes get 403, unless `allow_tailnet_members` |
 
@@ -61,7 +62,10 @@ While a file is in force:
 - Principals: `tailscale:LOGIN` (or a user ID), `tailscale:tag:NAME`,
   `tailscale:*` (any person), `tailscale:tag:*` (any tagged device),
   `peer:UID`, `ssh:SHA256:FINGERPRINT` (atlantis's own: a key signed in
-  with, as `ssh-keygen -l` prints it), `identified`, `anonymous`. A tagged device never matches a
+  with, as `ssh-keygen -l` prints it), `sshcert:PRINCIPAL` and
+  `sshcert:ca:SHA256:FINGERPRINT` (atlantis's own: a certificate naming
+  that principal, from any trusted CA; anything that CA signed),
+  `identified`, `anonymous`. A tagged device never matches a
   person's login or `tailscale:*`. `anonymous` can't be under `"*"`, and
   anonymous callers never get root.
 - Refusals are Rex's: HTTP 403 or 400 with `{error, code}`, the code one
@@ -122,11 +126,34 @@ does.
   you, as your own user on the Unix socket is, whatever the accounts file
   says. `from="…"` (addresses, CIDR blocks, globs; not host names) and
   `expiry-time="…"` apply; lines with `command=`, `restrict`, `no-pty` and
-  the like are left out (such keys are meant for less than a terminal),
-  as are `cert-authority` lines, for now.
+  the like are left out (such keys are meant for less than a terminal).
 - **Other people's keys** are let in by the accounts file:
   `"principals": ["ssh:SHA256:…"]`. They may then sign in, and the file
   decides as for any caller.
+- **Certificates** (from an SSO-backed CA such as step-ca, Teleport, Vault
+  or an Entra- or Okta-backed one: sign in there, get a certificate for a
+  few hours, connect) are trusted as sshd trusts them:
+  - CAs: `cert-authority` lines in the authorized keys file (with
+    `principals="a,b"` and `from=` honoured), and the keys in
+    `$XDG_CONFIG_HOME/rex/trusted_user_ca_keys` (`--trusted-user-ca-keys`,
+    sshd's `TrustedUserCAKeys` format).
+  - A certificate whose principals include your account name (or, for a
+    `cert-authority` line with `principals=`, one of those) is you.
+    Others are let in by the accounts file: `sshcert:PRINCIPAL` or
+    `sshcert:ca:SHA256:…`. A certificate with no principals is refused.
+  - It must be a user certificate, within its validity (a minute's clock
+    skew allowed), with `source-address` honoured. `force-command`, and
+    any other critical option, gets it refused; extensions are ignored.
+  - The sign-in's token ends when the certificate does, so reconnecting
+    needs a current one; a connection already open stays, as with sshd.
+  - The client signs with the certificate's key and sends the
+    certificate as `public_key`; the login's reply describes it
+    (`certificate`: `key_id`, `principals`, `serial`, `ca`,
+    `valid_before`), as does `server.whoami`.
+- **Revoked keys**: `$XDG_CONFIG_HOME/rex/revoked_keys`
+  (`--revoked-keys`), public keys one per line, as sshd's `RevokedKeys`
+  also takes: a key, a certificate's key, or a CA, revoked. OpenSSH's
+  binary KRL format isn't read (a KRL file is refused, not ignored).
 - The exchange: `POST /api/auth/ssh/challenge` gives a one-time challenge
   (30 s) and the host id; the client signs both with OpenSSH's SSHSIG
   (`ssh-keygen -Y sign`, namespace `rex-auth@atlantis`, so a signature
@@ -142,9 +169,11 @@ does.
   told so: the refusal carries `"methods": ["ssh"]` (HTTP 401
   `authentication_required` where the transport would refuse it, or the
   accounts file's 403). `atlantis -S https://…` and PuddleJumper then
-  sign in with ssh-agent's keys, each in turn (up to 8), and connect again.
-- SIGHUP reloads the keys file with the accounts file; a key taken out of
-  both ends its sign-ins and closes its connections. A file that fails to
+  sign in with ssh-agent's keys, certificates first, each in turn (up to
+  8), and connect again.
+- SIGHUP reloads the keys, CA and revoked files with the accounts file; a
+  key or CA taken out (or revoked) ends its sign-ins and closes its
+  connections. A file that fails to
   load keeps the previous keys (and stops the server at start).
 - Refusals: `authentication_failed` (a bad signature, a challenge used
   or expired), `key_not_authorized`, `authentication_expired` (sign in

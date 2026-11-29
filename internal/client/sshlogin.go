@@ -67,27 +67,33 @@ func SignInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fi
 	if client == nil {
 		client = http.DefaultClient
 	}
-	var last error
-	for i, k := range keys {
+	// Certificates first: a key's certificate says more than the key.
+	var pubs []ssh.PublicKey
+	for _, certs := range []bool{true, false} {
+		for _, k := range keys {
+			pub, err := ssh.ParsePublicKey(k.Blob)
+			if _, isCert := pub.(*ssh.Certificate); err == nil && isCert == certs {
+				pubs = append(pubs, pub)
+			}
+		}
+	}
+	var why []string
+	for i, pub := range pubs {
 		if i == maxKeys {
 			break
-		}
-		pub, err := ssh.ParsePublicKey(k.Blob)
-		if err != nil {
-			continue
 		}
 		token, err := signInWith(ctx, client, base, a, pub)
 		if err == nil {
 			return token, ssh.FingerprintSHA256(pub), nil
 		}
-		last = err
 		var r *refusalError
 		if errors.As(err, &r) && r.Code == "key_not_authorized" {
+			why = append(why, err.Error())
 			continue // the next key, then
 		}
 		return "", "", err
 	}
-	return "", "", fmt.Errorf("none of ssh-agent's keys may sign in: %w", last)
+	return "", "", fmt.Errorf("none of ssh-agent's keys may sign in: %s", strings.Join(why, "; "))
 }
 
 type refusalError struct{ refusal }
@@ -108,7 +114,7 @@ func signInWith(ctx context.Context, client *http.Client, base string, a agent.E
 		return "", fmt.Errorf("the server signs in with version %d, namespace %q", ch.Version, ch.Namespace)
 	}
 	var flags agent.SignatureFlags
-	if pub.Type() == ssh.KeyAlgoRSA {
+	if underlying(pub).Type() == ssh.KeyAlgoRSA {
 		flags = agent.SignatureFlagRsaSha512
 	}
 	sig, err := a.SignWithFlags(pub, sshauth.SignedData(sshauth.Namespace, sshauth.Message(ch.Challenge, ch.HostID)), flags)
@@ -125,6 +131,14 @@ func signInWith(ctx context.Context, client *http.Client, base string, a agent.E
 		return "", err
 	}
 	return out.Token, nil
+}
+
+// underlying is a certificate's key, or the key.
+func underlying(pub ssh.PublicKey) ssh.PublicKey {
+	if c, ok := pub.(*ssh.Certificate); ok {
+		return c.Key
+	}
+	return pub
 }
 
 func post(ctx context.Context, client *http.Client, u string, body, out any) error {

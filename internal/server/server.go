@@ -82,6 +82,10 @@ type Options struct {
 	// AuthorizedKeysPath is the SSH keys that sign in as this account over
 	// http(s) (sshauth.go); empty: none. A missing file is no keys.
 	AuthorizedKeysPath string
+	// TrustedCAKeysPath is SSH CAs whose user certificates may sign in;
+	// RevokedKeysPath, keys (and CAs) that may not. Empty or missing: none.
+	TrustedCAKeysPath string
+	RevokedKeysPath   string
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -126,7 +130,7 @@ type Server struct {
 	self         accounts.User      // the account this server runs as
 	live         map[*live]struct{} // admitted connections, for revoking
 	listeners    func() []any       // server.status's listeners (API revision 12); nil: not told
-	keys         *sshauth.Keys      // the account's own SSH keys (sshauth.go)
+	trust        *sshTrust          // SSH keys and CAs that may sign in (sshauth.go)
 	signIns      map[string]*signIn // SSH sign-ins by token
 	challenges   sshauth.Challenges
 }

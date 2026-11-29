@@ -39,7 +39,7 @@ import (
 
 // Caller is who is connecting, as the listener identified them.
 type Caller struct {
-	Kind   string   // "peer" (a local user), "tailscale", "ssh" (signed in with a key), or "anonymous"
+	Kind   string   // "peer" (a local user), "tailscale", "ssh" (signed in with a key), "ssh-cert" (with a certificate), or "anonymous"
 	UID    int      // peer
 	Login  string   // tailscale: a person's login name
 	UserID string   // tailscale: a person's user ID
@@ -47,6 +47,10 @@ type Caller struct {
 	Tags   []string // tailscale: a tagged device's tags ("tag:ci"); a tagged device is not a person
 	// ssh: the key's fingerprint (SHA256:…), as ssh-keygen -l prints it.
 	Fingerprint string
+	// ssh-cert: the certificate's key ID, principals and CA (SHA256:…).
+	KeyID          string
+	CertPrincipals []string
+	CA             string
 }
 
 // Display is how refusals name the caller.
@@ -64,6 +68,8 @@ func (c Caller) Display() string {
 		return "tailscale:" + c.Login
 	case "ssh":
 		return "ssh:" + c.Fingerprint
+	case "ssh-cert":
+		return fmt.Sprintf("certificate %q (%s)", c.KeyID, strings.Join(c.CertPrincipals, ", "))
 	}
 	return "anonymous"
 }
@@ -77,25 +83,27 @@ type selector struct {
 }
 
 const (
-	selPeer          = iota // peer:UID
-	selTailscaleUser        // tailscale:LOGIN (or a user ID)
-	selTailscaleTag         // tailscale:tag:NAME
-	selTailscaleAny         // tailscale:*
-	selTailscaleTags        // tailscale:tag:*
-	selIdentified           // identified
-	selAnonymous            // anonymous
-	selSSHKey               // ssh:SHA256:… (atlantis's own: a key signed in with)
+	selPeer             = iota // peer:UID
+	selTailscaleUser           // tailscale:LOGIN (or a user ID)
+	selTailscaleTag            // tailscale:tag:NAME
+	selTailscaleAny            // tailscale:*
+	selTailscaleTags           // tailscale:tag:*
+	selIdentified              // identified
+	selAnonymous               // anonymous
+	selSSHKey                  // ssh:SHA256:… (atlantis's own: a key signed in with)
+	selSSHCertPrincipal        // sshcert:NAME (atlantis's own: a certificate principal)
+	selSSHCertCA               // sshcert:ca:SHA256:… (anything a CA signed)
 )
 
 // specificity orders matching defaults: a login or user ID first, then a
 // tag, then a Tailscale wildcard, then identified, then anonymous.
 func (s selector) specificity() int {
 	switch s.kind {
-	case selPeer, selTailscaleUser, selSSHKey:
+	case selPeer, selTailscaleUser, selSSHKey, selSSHCertPrincipal:
 		return 0
 	case selTailscaleTag:
 		return 1
-	case selTailscaleAny, selTailscaleTags:
+	case selTailscaleAny, selTailscaleTags, selSSHCertCA:
 		return 2
 	case selIdentified:
 		return 3
@@ -116,13 +124,24 @@ func parseSelector(text string) (selector, error) {
 			return selector{}, bad
 		}
 		return selector{text: text, kind: selPeer, uid: n}, nil
-	case strings.HasPrefix(text, "ssh:SHA256:"):
-		// The base64 of a SHA-256, unpadded: 43 characters.
-		b64 := text[len("ssh:SHA256:"):]
-		if len(b64) != 43 || strings.Trim(b64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") != "" {
+	case strings.HasPrefix(text, "ssh:"):
+		fp := text[len("ssh:"):]
+		if !isFingerprint(fp) {
 			return selector{}, bad
 		}
-		return selector{text: text, kind: selSSHKey, arg: text[len("ssh:"):]}, nil
+		return selector{text: text, kind: selSSHKey, arg: fp}, nil
+	case strings.HasPrefix(text, "sshcert:ca:"):
+		fp := text[len("sshcert:ca:"):]
+		if !isFingerprint(fp) {
+			return selector{}, bad
+		}
+		return selector{text: text, kind: selSSHCertCA, arg: fp}, nil
+	case strings.HasPrefix(text, "sshcert:"):
+		name := text[len("sshcert:"):]
+		if name == "" || strings.ContainsAny(name, "*?, \t") {
+			return selector{}, bad
+		}
+		return selector{text: text, kind: selSSHCertPrincipal, arg: name}, nil
 	case text == "tailscale:*":
 		return selector{text: text, kind: selTailscaleAny}, nil
 	case text == "tailscale:tag:*":
@@ -160,6 +179,10 @@ func (s selector) matches(c Caller) bool {
 		return c.Kind == "tailscale" && slices.Contains(c.Tags, s.arg)
 	case selSSHKey:
 		return c.Kind == "ssh" && c.Fingerprint == s.arg
+	case selSSHCertPrincipal:
+		return c.Kind == "ssh-cert" && slices.Contains(c.CertPrincipals, s.arg)
+	case selSSHCertCA:
+		return c.Kind == "ssh-cert" && c.CA == s.arg
 	case selTailscaleUser:
 		// A tagged device never matches a person's login.
 		return person && (strings.EqualFold(c.Login, s.arg) || c.UserID != "" && c.UserID == s.arg)
@@ -420,6 +443,34 @@ func Requested(r *http.Request) (string, *Refusal) {
 	return "", Refuse(http.StatusBadRequest, "account_token_duplicate", "more than one rex.as. subprotocol was offered")
 }
 
+// isFingerprint: SHA256: and the base64 of a SHA-256, unpadded (43
+// characters), as ssh-keygen -l prints a key's.
+func isFingerprint(s string) bool {
+	b64, ok := strings.CutPrefix(s, "SHA256:")
+	return ok && len(b64) == 43 && strings.Trim(b64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") == ""
+}
+
+// NamesCert says whether any account lists a certificate caller (by a
+// principal of its certificate, or its CA) among its principals: only
+// then may a certificate that isn't the account's own sign in.
+func (p *Policy) NamesCert(c Caller) bool {
+	all := []*account{p.any}
+	for _, a := range p.accounts {
+		all = append(all, a)
+	}
+	for _, a := range all {
+		if a == nil {
+			continue
+		}
+		for _, s := range a.principals {
+			if (s.kind == selSSHCertPrincipal || s.kind == selSSHCertCA) && s.matches(c) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // NamesKey says whether any account lists this key (ssh:SHA256:…) among
 // its principals: only then may the key sign in through the file.
 func (p *Policy) NamesKey(fingerprint string) bool {
@@ -440,7 +491,7 @@ func (p *Policy) NamesKey(fingerprint string) bool {
 	return false
 }
 
-// NamesAnyKey says whether any account lists an ssh key.
+// NamesAnyKey says whether any account lists an ssh key or certificate.
 func (p *Policy) NamesAnyKey() bool {
 	all := []*account{p.any}
 	for _, a := range p.accounts {
@@ -451,7 +502,7 @@ func (p *Policy) NamesAnyKey() bool {
 			continue
 		}
 		for _, s := range a.principals {
-			if s.kind == selSSHKey {
+			if s.kind == selSSHKey || s.kind == selSSHCertPrincipal || s.kind == selSSHCertCA {
 				return true
 			}
 		}
