@@ -39,10 +39,10 @@ import (
 
 // Caller is who is connecting, as the listener identified them.
 type Caller struct {
-	Kind   string   // "peer" (a local user), "tailscale", "ssh" (signed in with a key), "ssh-cert" (with a certificate), or "anonymous"
+	Kind   string   // "peer" (a local user), "tailscale", "ssh" (signed in with a key), "ssh-cert" (with a certificate), "oidc" (through an auth proxy), or "anonymous"
 	UID    int      // peer
-	Login  string   // tailscale: a person's login name
-	UserID string   // tailscale: a person's user ID
+	Login  string   // tailscale: a person's login name; oidc: the email address
+	UserID string   // tailscale: a person's user ID; oidc: the subject
 	Node   string   // tailscale: the device's name
 	Tags   []string // tailscale: a tagged device's tags ("tag:ci"); a tagged device is not a person
 	// ssh: the key's fingerprint (SHA256:…), as ssh-keygen -l prints it.
@@ -51,6 +51,8 @@ type Caller struct {
 	KeyID          string
 	CertPrincipals []string
 	CA             string
+	// oidc: the groups the token names.
+	Groups []string
 }
 
 // Display is how refusals name the caller.
@@ -70,6 +72,11 @@ func (c Caller) Display() string {
 		return "ssh:" + c.Fingerprint
 	case "ssh-cert":
 		return fmt.Sprintf("certificate %q (%s)", c.KeyID, strings.Join(c.CertPrincipals, ", "))
+	case "oidc":
+		if c.Login != "" {
+			return "oidc:" + c.Login
+		}
+		return "oidc:sub:" + c.UserID
 	}
 	return "anonymous"
 }
@@ -93,17 +100,21 @@ const (
 	selSSHKey                  // ssh:SHA256:… (atlantis's own: a key signed in with)
 	selSSHCertPrincipal        // sshcert:NAME (atlantis's own: a certificate principal)
 	selSSHCertCA               // sshcert:ca:SHA256:… (anything a CA signed)
+	selOIDCEmail               // oidc:EMAIL (atlantis's own: through an auth proxy)
+	selOIDCSubject             // oidc:sub:SUBJECT
+	selOIDCGroup               // oidc:group:NAME
+	selOIDCAny                 // oidc:* (anyone the proxy let through)
 )
 
 // specificity orders matching defaults: a login or user ID first, then a
 // tag, then a Tailscale wildcard, then identified, then anonymous.
 func (s selector) specificity() int {
 	switch s.kind {
-	case selPeer, selTailscaleUser, selSSHKey, selSSHCertPrincipal:
+	case selPeer, selTailscaleUser, selSSHKey, selSSHCertPrincipal, selOIDCEmail, selOIDCSubject:
 		return 0
-	case selTailscaleTag:
+	case selTailscaleTag, selOIDCGroup:
 		return 1
-	case selTailscaleAny, selTailscaleTags, selSSHCertCA:
+	case selTailscaleAny, selTailscaleTags, selSSHCertCA, selOIDCAny:
 		return 2
 	case selIdentified:
 		return 3
@@ -142,6 +153,23 @@ func parseSelector(text string) (selector, error) {
 			return selector{}, bad
 		}
 		return selector{text: text, kind: selSSHCertPrincipal, arg: name}, nil
+	case text == "oidc:*":
+		return selector{text: text, kind: selOIDCAny}, nil
+	case strings.HasPrefix(text, "oidc:sub:"), strings.HasPrefix(text, "oidc:group:"):
+		kind, arg := selOIDCSubject, text[len("oidc:sub:"):]
+		if strings.HasPrefix(text, "oidc:group:") {
+			kind, arg = selOIDCGroup, text[len("oidc:group:"):]
+		}
+		if arg == "" || strings.ContainsAny(arg, "*\t") {
+			return selector{}, bad
+		}
+		return selector{text: text, kind: kind, arg: arg}, nil
+	case strings.HasPrefix(text, "oidc:"):
+		email := text[len("oidc:"):]
+		if !strings.Contains(email, "@") || strings.ContainsAny(email, "* \t") {
+			return selector{}, bad
+		}
+		return selector{text: text, kind: selOIDCEmail, arg: email}, nil
 	case text == "tailscale:*":
 		return selector{text: text, kind: selTailscaleAny}, nil
 	case text == "tailscale:tag:*":
@@ -183,6 +211,14 @@ func (s selector) matches(c Caller) bool {
 		return c.Kind == "ssh-cert" && slices.Contains(c.CertPrincipals, s.arg)
 	case selSSHCertCA:
 		return c.Kind == "ssh-cert" && c.CA == s.arg
+	case selOIDCEmail:
+		return c.Kind == "oidc" && c.Login != "" && strings.EqualFold(c.Login, s.arg)
+	case selOIDCSubject:
+		return c.Kind == "oidc" && c.UserID == s.arg
+	case selOIDCGroup:
+		return c.Kind == "oidc" && slices.Contains(c.Groups, s.arg)
+	case selOIDCAny:
+		return c.Kind == "oidc"
 	case selTailscaleUser:
 		// A tagged device never matches a person's login.
 		return person && (strings.EqualFold(c.Login, s.arg) || c.UserID != "" && c.UserID == s.arg)

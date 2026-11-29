@@ -24,7 +24,7 @@ import (
 
 // Principal is a caller.
 type Principal struct {
-	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale", "ssh", "ssh-cert"
+	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale", "ssh", "ssh-cert", "oidc"
 	UID   int      `json:"uid,omitempty"`  // unix
 	User  string   `json:"user,omitempty"` // tailscale: the user id
 	Login string   `json:"login_name,omitempty"`
@@ -38,6 +38,10 @@ type Principal struct {
 	Serial         uint64           `json:"serial,omitempty"`
 	CA             string           `json:"ca,omitempty"`
 	Cert           *ssh.Certificate `json:"-"` // ssh-cert: the certificate, to check again on reload
+	// oidc: let in by an identity-aware proxy, as its signed token says:
+	// User is the subject, Login the email address.
+	Issuer string   `json:"issuer,omitempty"`
+	Groups []string `json:"groups,omitempty"`
 }
 
 // Local is a caller on the Unix socket: the only one that may administer
@@ -54,6 +58,9 @@ func With(ctx context.Context, p Principal) context.Context {
 
 // Key compares principals.
 func (p Principal) Key() string {
+	if p.Kind == "oidc" {
+		return fmt.Sprintf("oidc:%s:%s:%s", p.Issuer, p.User, p.Login)
+	}
 	return fmt.Sprintf("%s:%d:%s:%s", p.Kind, p.UID, p.User, p.Fingerprint)
 }
 

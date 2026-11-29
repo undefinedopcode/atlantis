@@ -884,6 +884,12 @@ func (s *Server) ReloadConfig() object {
 			accountsErr = err
 		}
 	}
+	if err := s.LoadProxyConfig(); err != nil {
+		s.opts.Logf("auth proxy reload failed; previous configuration retained: %v", err)
+		if accountsErr == nil {
+			accountsErr = err
+		}
+	}
 	switch {
 	case accountsErr != nil:
 		s.opts.Logf("account policy reload failed; previous policy retained: %v", accountsErr)

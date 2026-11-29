@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,9 +166,21 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	if o.Kind == "" {
 		o.Kind = "cli"
 	}
+	opts := &websocket.DialOptions{Subprotocols: []string{Protocol}}
+	// Behind an identity-aware proxy: the sign-in command's headers (before
+	// the timeout starts: it may wait for a browser).
+	authCmd := os.Getenv(AuthCommandEnv)
+	if authCmd != "" && ep.Socket == "" {
+		base, err := httpBase(ep)
+		if err != nil {
+			return nil, err
+		}
+		if opts.HTTPHeader, err = RunAuthCommand(ctx, authCmd, base); err != nil {
+			return nil, fmt.Errorf("%s: %w", ep, err)
+		}
+	}
 	dctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	opts := &websocket.DialOptions{Subprotocols: []string{Protocol}}
 	target := ep.URL
 	if ep.Socket != "" {
 		sock := ep.Socket
@@ -191,7 +204,10 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 			if serr != nil {
 				return nil, fmt.Errorf("%s: %s; signing in: %w", ep, r.Error, serr)
 			}
-			opts.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}}
+			if opts.HTTPHeader == nil {
+				opts.HTTPHeader = http.Header{}
+			}
+			opts.HTTPHeader.Set("Authorization", "Bearer "+token)
 			ws, resp, err = websocket.Dial(dctx, target, opts)
 			r = refusal{}
 			if err != nil && resp != nil && resp.Body != nil {
@@ -201,6 +217,12 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		}
 		if err != nil && r.Error != "" {
 			return nil, fmt.Errorf("%s: %s", ep, r.Error)
+		}
+		if hint := proxyRefusal(resp, target); err != nil && hint != "" && ep.Socket == "" {
+			if authCmd != "" {
+				return nil, fmt.Errorf("%s: %s, and didn't take the sign-in command's headers (%s)", ep, hint, AuthCommandEnv)
+			}
+			return nil, fmt.Errorf("%s: %s; set %s to a command that signs in through it", ep, hint, AuthCommandEnv)
 		}
 	}
 	if err != nil {

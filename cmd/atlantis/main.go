@@ -3,6 +3,7 @@
 //	atlantis [serve] [--listen 127.0.0.1:51433] [--socket PATH] [--allow-anonymous]
 //	         [--extra-listen ENDPOINT]... [--tls-cert FILE --tls-key FILE]
 //	         [--accounts FILE] [--shell PATH] [--state-dir DIR]
+//	         [--proxy-listen ENDPOINT]... [--auth-proxy FILE]
 //	         [--tailscale [--tailscale-hostname NAME] [--tailscale-members]]
 //
 // Tailscale, once enabled (by --tailscale, or server.tailscale.enable over
@@ -144,6 +145,12 @@ func serve(args []string) {
 		extraListen = append(extraListen, v)
 		return nil
 	})
+	var proxyListen []string
+	flag.Func("proxy-listen", "listen on this TCP endpoint for an identity-aware proxy (Cloudflare Access, Pomerium, oauth2-proxy): every caller must carry its signed identity, as --auth-proxy says (repeatable)", func(v string) error {
+		proxyListen = append(proxyListen, v)
+		return nil
+	})
+	proxyPath := flag.String("auth-proxy", config.DefaultProxyConfigPath(), "the auth proxy's configuration: whose signed identities --proxy-listen takes (SIGHUP reloads it)")
 	tlsCert := flag.String("tls-cert", "", "the certificate (PEM, with its chain) for https:// endpoints; reloaded when it changes and on SIGHUP")
 	tlsKey := flag.String("tls-key", "", "the certificate's private key (PEM)")
 	socket := flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
@@ -196,10 +203,12 @@ func serve(args []string) {
 	var names []string // for the log
 	var described []listenerInfo
 	var pair *tlsfile.Pair
-	for _, spec := range append([]string{*listen}, extraListen...) {
+	var proxied []bool // listeners[i] is the auth proxy's
+	for i, spec := range append(append([]string{*listen}, extraListen...), proxyListen...) {
 		if spec == "" {
 			continue
 		}
+		forProxy := i > len(extraListen)
 		ep, err := parseEndpoint(spec)
 		if err != nil {
 			log.Fatalf("--listen %s: %v", spec, err)
@@ -217,10 +226,17 @@ func serve(args []string) {
 			log.Fatal(err)
 		}
 		info := listenerInfo{endpoint: spec, address: l.Addr().String(), transport: "tcp", admission: "anonymous"}
+		if forProxy {
+			info.admission = "auth_proxy" // atlantis's own
+			host, _, _ := net.SplitHostPort(ep.addr)
+			if ip := net.ParseIP(host); !ep.tls && host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+				log.Printf("--proxy-listen %s: not loopback, and not https: only the proxy should be able to reach it", spec)
+			}
+		}
 		if ep.tls {
 			l, info.tls = tls.NewListener(l, pair.Config()), pair
 		}
-		listeners, described = append(listeners, l), append(described, info)
+		listeners, described, proxied = append(listeners, l), append(described, info), append(proxied, forProxy)
 		names = append(names, map[bool]string{true: "https", false: "http"}[ep.tls]+"://"+l.Addr().String())
 	}
 	if pair == nil && (*tlsCert != "" || *tlsKey != "") {
@@ -242,7 +258,7 @@ func serve(args []string) {
 		}
 		os.Chmod(*socket, 0o600)
 		defer os.Remove(*socket)
-		listeners = append(listeners, l)
+		listeners, proxied = append(listeners, l), append(proxied, false)
 		names = append(names, "unix://"+*socket)
 		// The socket is the primary endpoint, as Rex lists it: first.
 		described = append([]listenerInfo{{endpoint: "unix://" + *socket, address: *socket, transport: "unix",
@@ -261,7 +277,7 @@ func serve(args []string) {
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
 		Stop:         func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) },
 		AccountsPath: *accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *keysPath,
-		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath})
+		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath, ProxyConfigPath: *proxyPath})
 	if err := srv.LoadAccounts(); err != nil {
 		log.Fatalf("loading accounts file: %v", err)
 	}
@@ -273,6 +289,17 @@ func serve(args []string) {
 	}
 	if keys, cas := srv.AuthorizedKeyCount(); keys > 0 || cas > 0 {
 		log.Printf("SSH sign-in: %d key(s) of yours, %d trusted CA(s)", keys, cas)
+	}
+	if err := srv.LoadProxyConfig(); err != nil {
+		log.Fatalf("loading the auth proxy's configuration: %v", err)
+	}
+	if issuer := srv.ProxyConfigured(); issuer != "" {
+		log.Printf("auth proxy: taking identities issued by %s on --proxy-listen", issuer)
+	} else if len(proxyListen) > 0 {
+		log.Fatalf("--proxy-listen needs the auth proxy's configuration (%s)", *proxyPath)
+	}
+	if len(proxyListen) > 0 && !srv.AccountsActive() {
+		log.Printf("auth proxy: no accounts file yet, so nobody may come in through it (list them as oidc:EMAIL)")
 	}
 	srv.LoadConfig()
 	if n, err := srv.RestoreSessions(); err != nil {
@@ -309,6 +336,7 @@ func serve(args []string) {
 		log.Printf("tailscale: %v", err)
 	}
 	hs := &http.Server{Handler: srv.Handler(), ConnContext: identity.ConnContext, ReadHeaderTimeout: 10 * time.Second}
+	hp := &http.Server{Handler: srv.ProxyHandler(), ConnContext: identity.ConnContext, ReadHeaderTimeout: 10 * time.Second}
 
 	if pair != nil {
 		go func() { // the expiry warning, now and then
@@ -319,11 +347,11 @@ func serve(args []string) {
 	}
 	for i, l := range listeners {
 		log.Printf("atlantis %s listening on %s", server.Version, names[i])
-		go func(l net.Listener) {
+		go func(l net.Listener, hs *http.Server) {
 			if err := hs.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Fatal(err)
 			}
-		}(l)
+		}(l, map[bool]*http.Server{false: hs, true: hp}[proxied[i]])
 	}
 
 	sig := make(chan os.Signal, 1)
@@ -346,6 +374,7 @@ func serve(args []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	hs.Shutdown(ctx)
+	hp.Shutdown(ctx)
 }
 
 func defaultSocket() string {

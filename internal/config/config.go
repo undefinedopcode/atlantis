@@ -98,6 +98,12 @@ func DefaultRevokedKeysPath() string {
 	return filepath.Join(filepath.Dir(DefaultPath()), "revoked_keys")
 }
 
+// DefaultProxyConfigPath is the auth proxy's configuration (whose signed
+// identities the proxy listener takes): $XDG_CONFIG_HOME/rex/auth-proxy.jsonc.
+func DefaultProxyConfigPath() string {
+	return filepath.Join(filepath.Dir(DefaultPath()), "auth-proxy.jsonc")
+}
+
 // Host is what an action reaches while it runs: the server, as the client
 // that ran it.
 type Host interface {

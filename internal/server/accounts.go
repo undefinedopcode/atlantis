@@ -87,6 +87,8 @@ func callerOf(p identity.Principal) accounts.Caller {
 	case "ssh-cert":
 		return accounts.Caller{Kind: "ssh-cert", Fingerprint: p.Fingerprint, KeyID: p.Login,
 			CertPrincipals: p.CertPrincipals, CA: p.CA}
+	case "oidc":
+		return accounts.Caller{Kind: "oidc", Login: p.Login, UserID: p.User, Groups: p.Groups}
 	case "tailscale":
 		c := accounts.Caller{Kind: "tailscale", Node: p.Node, Tags: p.Tags}
 		if len(p.Tags) == 0 {
@@ -105,6 +107,11 @@ func (s *Server) admitLocked(p identity.Principal, requested string) *accounts.R
 	if p.Kind == "ssh" || p.Kind == "ssh-cert" {
 		if err := s.acceptableLocked(p, ""); err != nil {
 			return sshRefuse(http.StatusUnauthorized, "authentication_expired", "%v", err)
+		}
+	}
+	if p.Kind == "oidc" {
+		if r := s.proxyAdmitLocked(p); r != nil {
+			return r
 		}
 	}
 	// The server's own user, on its socket, is the account itself; so is a
@@ -142,8 +149,13 @@ func (s *Server) revokeLocked() {
 // and the accounts file allow it; the connection is then kept until it
 // ends, so that a reload can close it.
 func (s *Server) gate(next http.HandlerFunc) http.HandlerFunc {
+	return s.gateBy(s.caller, next)
+}
+
+// gateBy is gate, with callers identified by identify.
+func (s *Server) gateBy(identify func(http.ResponseWriter, *http.Request) (identity.Principal, bool), next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		p, ok := s.caller(w, r)
+		p, ok := identify(w, r)
 		if !ok {
 			return
 		}

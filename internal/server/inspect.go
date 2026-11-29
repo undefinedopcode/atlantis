@@ -70,6 +70,20 @@ func principalView(c *client) object {
 		// atlantis's own: signed in with an SSH certificate.
 		o["transport"], o["display"], o["fingerprint"] = "tcp", p.Login, p.Fingerprint
 		o["key_id"], o["cert_principals"], o["serial"], o["ca"] = p.Login, p.CertPrincipals, p.Serial, p.CA
+	case "oidc":
+		// atlantis's own: let in by an auth proxy.
+		o["transport"], o["display"], o["issuer"] = "tcp", p.Login, p.Issuer
+		if p.Login == "" {
+			o["display"] = p.User
+		}
+		for k, v := range map[string]string{"subject": p.User, "email": p.Login} {
+			if v != "" {
+				o[k] = v
+			}
+		}
+		if len(p.Groups) > 0 {
+			o["groups"] = p.Groups
+		}
 	default:
 		o["transport"], o["display"] = "tcp", "anonymous"
 	}

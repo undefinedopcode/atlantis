@@ -54,9 +54,10 @@ func TestParseErrors(t *testing.T) {
 
 func TestSelectors(t *testing.T) {
 	good := []string{"peer:1000", "peer:0", "tailscale:*", "tailscale:tag:*", "tailscale:tag:ci", "tailscale:a@b.c",
-		"tailscale:Alice@B.c", "tailscale:12345", "tailscale:alice", "identified", "anonymous"}
+		"tailscale:Alice@B.c", "tailscale:12345", "tailscale:alice", "identified", "anonymous",
+		"oidc:*", "oidc:a@b.c", "oidc:sub:1234", "oidc:group:eng", "oidc:group:Platform Team"}
 	bad := []string{"peer:-1", "peer:*", "peer:", "peer:01", "TAILSCALE:x@y", "tailscale:", "tailscale:tag:", "Anonymous",
-		"unix:1000", "windows_peer:S-1", "*", ""}
+		"unix:1000", "windows_peer:S-1", "*", "", "oidc:", "oidc:alice", "oidc:*@corp.com", "oidc:group:", "oidc:sub:"}
 	for _, s := range good {
 		if _, err := parseSelector(s); err != nil {
 			t.Errorf("%q: %v", s, err)
@@ -73,6 +74,7 @@ func TestSelectors(t *testing.T) {
 }
 
 func TestMatching(t *testing.T) {
+	sso := Caller{Kind: "oidc", Login: "alice@example.com", UserID: "u-1", Groups: []string{"eng"}}
 	for _, tc := range []struct {
 		sel  string
 		c    Caller
@@ -86,6 +88,10 @@ func TestMatching(t *testing.T) {
 		{"tailscale:tag:ci", ci, true}, {"tailscale:tag:prod", ci, false},
 		{"tailscale:alice@example.com", ts, true}, {"tailscale:ALICE@example.com", ts, true},
 		{"tailscale:123", ts, true}, {"tailscale:bob@example.com", ts, false},
+		{"oidc:Alice@Example.com", sso, true}, {"oidc:bob@example.com", sso, false}, {"oidc:alice@example.com", ts, false},
+		{"oidc:sub:u-1", sso, true}, {"oidc:group:eng", sso, true}, {"oidc:group:ops", sso, false},
+		{"oidc:*", sso, true}, {"oidc:*", ts, false}, {"identified", sso, true},
+		{"oidc:alice@example.com", Caller{Kind: "oidc", UserID: "u-2"}, false},
 		// A tagged device never matches a person's login.
 		{"tailscale:alice@example.com", Caller{Kind: "tailscale", Login: "alice@example.com", Tags: []string{"tag:ci"}}, false},
 	} {

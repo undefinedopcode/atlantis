@@ -9,6 +9,7 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 | TCP (`--listen`, default `127.0.0.1:51433`, and `--extra-listen`; plain HTTP, or TLS for `https://` endpoints) | `anonymous` | loopback only, unless `--allow-anonymous` |
 | TCP or TLS, signed in with an SSH key (`--authorized-keys`, or `ssh:` principals) | `ssh`, by key fingerprint | TLS or loopback only; the account's own keys are the account itself, others need an accounts-file entry |
 | TCP or TLS, signed in with an SSH certificate (`cert-authority` lines, `--trusted-user-ca-keys`) | `ssh-cert`, by the certificate's principals and CA | TLS or loopback only; a certificate naming the account is the account itself, others need an accounts-file entry |
+| TCP or TLS behind an identity-aware proxy (`--proxy-listen`, `--auth-proxy`) | `oidc`, by the email, subject and groups in the proxy's signed token | the accounts file only (`oidc:EMAIL`, `oidc:group:NAME`, `oidc:*`); nothing else is accepted on that listener |
 | ssh, through `dial-stdio` | `unix`, as the ssh login | as the Unix socket: the login must be the server's user |
 | Tailscale (`--tailscale`, or `server.tailscale.enable`) | `tailscale`, by tailnet user (a tagged node is its own) | the account that enrolled the node only; other accounts and tagged nodes get 403, unless `allow_tailnet_members` |
 
@@ -65,6 +66,8 @@ While a file is in force:
   with, as `ssh-keygen -l` prints it), `sshcert:PRINCIPAL` and
   `sshcert:ca:SHA256:FINGERPRINT` (atlantis's own: a certificate naming
   that principal, from any trusted CA; anything that CA signed),
+  `oidc:EMAIL`, `oidc:sub:SUBJECT`, `oidc:group:NAME`, `oidc:*`
+  (atlantis's own: let in by an auth proxy, below),
   `identified`, `anonymous`. A tagged device never matches a
   person's login or `tailscale:*`. `anonymous` can't be under `"*"`, and
   anonymous callers never get root.
@@ -178,6 +181,77 @@ does.
 - Refusals: `authentication_failed` (a bad signature, a challenge used
   or expired), `key_not_authorized`, `authentication_expired` (sign in
   again), `authentication_unavailable` (no keys may sign in here).
+
+## Auth proxy
+
+An identity-aware proxy (Cloudflare Access, Pomerium, oauth2-proxy) can do
+the sign-in, with whatever identity provider it uses (Google, Entra ID,
+Okta, GitHub...), and atlantis checks who it let through. This is
+atlantis's own.
+
+    atlantis serve --proxy-listen 127.0.0.1:7298
+
+- `--proxy-listen ENDPOINT` (repeatable) is a listener for the proxy
+  alone: point the proxy (or `cloudflared tunnel`) at it, and keep it where
+  only the proxy can reach it (loopback, or `https://` on a private
+  address; anything else is logged at start). Every request there must
+  carry the proxy's signed token; nothing else is accepted, not anonymous
+  callers from loopback (the proxy is on loopback), nor SSH sign-ins.
+- `$XDG_CONFIG_HOME/rex/auth-proxy.jsonc` (`--auth-proxy FILE`) says whose
+  tokens to take:
+
+  ```jsonc
+  // Cloudflare Access: the team, and the application's AUD tag
+  {"version": 1, "cloudflare_team": "example", "audience": "4714c1358e65fe4b408ad6d4..."}
+
+  // Pomerium: the route's domain (its issuer and audience)
+  {"version": 1, "pomerium": "atlantis.example.com"}
+
+  // oauth2-proxy --pass-authorization-header: the IdP's own ID token
+  {"version": 1, "header": "Authorization", "issuer": "https://accounts.google.com",
+   "audience": "CLIENT_ID.apps.googleusercontent.com"}
+  ```
+
+  By hand: `header` (`Authorization` takes a Bearer token), `issuer` (the
+  token's `iss`, exactly), `audience` (one or a list; the token's `aud`
+  must name one), `jwks_url` (the issuer's keys, over https; without it,
+  the issuer's OpenID discovery document says), `email_claim` and
+  `groups_claim` (`email`, `groups`).
+- The token's signature is checked against the issuer's published keys
+  (fetched at start, again hourly, and when a token names a new key: not
+  more than every 30 s), and its issuer, audience, `exp` and `nbf` (a
+  minute's clock skew). RS256/384/512, PS256/384/512, ES256/384/512 and
+  EdDSA; never `none` or HMAC.
+- Callers through it are `oidc` principals: the token's `sub`, `email`
+  (left out if `email_verified` is false) and groups. Only the accounts
+  file lets them in, so one is needed: `oidc:alice@example.com`
+  (case-insensitive), `oidc:sub:SUBJECT`, `oidc:group:NAME` (Cloudflare
+  puts no groups in its token; Entra's are object IDs), `oidc:*`.
+  `server.whoami` shows the email, subject, issuer and groups.
+- Who a caller is is fixed when the connection opens, as for Tailscale; a
+  reload (SIGHUP) that takes them out of the accounts file, or changes the
+  issuer, closes their connections. A configuration that fails to load
+  keeps the previous one (and stops the server at start, as does
+  `--proxy-listen` without one).
+- Refusals: `authentication_required` (no token: the proxy isn't adding
+  it), `authentication_failed` (a token that doesn't verify),
+  `authentication_unavailable`, and the accounts file's.
+
+### Clients behind the proxy
+
+A proxy sends a client without its browser cookie to a sign-in page. A
+sign-in command gets through: run by the shell with `ATLANTIS_SERVER` set
+to the server's `http(s)://host:port`, it prints the headers every
+connection carries, one `Name: value` per line (a line that is only a token
+is `Authorization: Bearer TOKEN`). For Cloudflare Access, after
+`cloudflared access login https://atlantis.example.com`:
+
+    echo "cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)"
+
+The atlantis CLI runs `$ATLANTIS_AUTH_COMMAND`; PuddleJumper a saved
+server's sign-in command (Settings, Servers), else
+`$PUDDLEJUMPER_AUTH_COMMAND`, and runs it again once if the proxy refuses
+what it printed. Without one, both say that a sign-in page is in the way.
 
 ## ssh
 

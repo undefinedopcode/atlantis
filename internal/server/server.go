@@ -30,6 +30,7 @@ import (
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/internal/proxyauth"
 	"github.com/undefinedopcode/atlantis/internal/resume"
 	"github.com/undefinedopcode/atlantis/internal/sshauth"
 )
@@ -86,6 +87,10 @@ type Options struct {
 	// RevokedKeysPath, keys (and CAs) that may not. Empty or missing: none.
 	TrustedCAKeysPath string
 	RevokedKeysPath   string
+	// ProxyConfigPath is the auth proxy's configuration (proxyauth.go):
+	// whose tokens the proxy listener takes. Empty or missing: none.
+	ProxyConfigPath string
+	ProxyClient     *http.Client // fetches the issuer's keys; nil: the default
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -126,12 +131,13 @@ type Server struct {
 	shapes       map[string]*shape   // each session's windows and blocks at the last look (shape.go)
 	portScan     *portScanner        // what the port scans have seen (ports.go)
 	tailnet      Tailnet
-	policy       *accounts.Policy   // the accounts file in force; nil: none (accounts.go)
-	self         accounts.User      // the account this server runs as
-	live         map[*live]struct{} // admitted connections, for revoking
-	listeners    func() []any       // server.status's listeners (API revision 12); nil: not told
-	trust        *sshTrust          // SSH keys and CAs that may sign in (sshauth.go)
-	signIns      map[string]*signIn // SSH sign-ins by token
+	policy       *accounts.Policy    // the accounts file in force; nil: none (accounts.go)
+	self         accounts.User       // the account this server runs as
+	live         map[*live]struct{}  // admitted connections, for revoking
+	listeners    func() []any        // server.status's listeners (API revision 12); nil: not told
+	trust        *sshTrust           // SSH keys and CAs that may sign in (sshauth.go)
+	proxy        *proxyauth.Verifier // the auth proxy's tokens (proxyauth.go); nil: none
+	signIns      map[string]*signIn  // SSH sign-ins by token
 	challenges   sshauth.Challenges
 }
 
