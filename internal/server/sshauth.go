@@ -260,8 +260,13 @@ func (s *Server) sshChallenge(w http.ResponseWriter, r *http.Request) {
 		accounts.Refuse(http.StatusServiceUnavailable, "busy", "too many sign-ins at once; try again shortly").Write(w)
 		return
 	}
+	// Whether certificates may sign in (a CA is trusted): a client whose
+	// keys are all refused can then say why, and get a new certificate.
+	s.mu.Lock()
+	certs := s.trust != nil && len(s.trust.allCAs()) > 0
+	s.mu.Unlock()
 	writeJSON(w, object{"version": sshauth.Version, "challenge": ch, "namespace": sshauth.Namespace,
-		"host_id": s.hostID, "expires_in": int(sshauth.ChallengeLife / time.Second)})
+		"host_id": s.hostID, "expires_in": int(sshauth.ChallengeLife / time.Second), "certificates": certs})
 }
 
 func (s *Server) sshLogin(w http.ResponseWriter, r *http.Request) {

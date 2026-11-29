@@ -160,7 +160,8 @@ does.
   also takes: a key, a certificate's key, or a CA, revoked. OpenSSH's
   binary KRL format isn't read (a KRL file is refused, not ignored).
 - The exchange: `POST /api/auth/ssh/challenge` gives a one-time challenge
-  (30 s) and the host id; the client signs both with OpenSSH's SSHSIG
+  (30 s), the host id, and whether certificates may sign in
+  (`certificates`: a CA is trusted); the client signs both with OpenSSH's SSHSIG
   (`ssh-keygen -Y sign`, namespace `rex-auth@atlantis`, so a signature
   made for git or anything else is no use here, nor the reverse) and posts
   `{version, challenge, public_key, signature}` to
@@ -176,6 +177,17 @@ does.
   accounts file's 403). `atlantis -S https://…` and PuddleJumper then
   sign in with ssh-agent's keys, certificates first, each in turn (up to
   8), and connect again.
+- **An expired certificate**: `ssh-add` won't load one, so the agent
+  offers the plain key, which is refused. When no key gets in and the
+  server takes certificates, the client gets a new one with a
+  certificate login command, run by the shell with `ATLANTIS_SERVER`
+  set (`step ssh login "$USER"`, `tsh login --proxy=…`: whatever puts a
+  certificate in the agent), and tries the keys again, once:
+  `$ATLANTIS_CERT_LOGIN_COMMAND` for the CLI (on the terminal, so it may
+  ask), the saved server's **Certificate login** setting in PuddleJumper
+  (else `$PUDDLEJUMPER_CERT_LOGIN_COMMAND`). Without one, the refusal says
+  what `~/.ssh/*-cert.pub` shows: the newest certificate's end (`expired
+  at 18:40`), or a valid one the agent doesn't hold (`ssh-add`).
 - SIGHUP reloads the keys, CA and revoked files with the accounts file; a
   key or CA taken out (or revoked) ends its sign-ins and closes its
   connections. A file that fails to

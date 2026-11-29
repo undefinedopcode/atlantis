@@ -199,11 +199,16 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 			json.Unmarshal(data, &r)
 		}
 		if r.offers("ssh") && ep.Socket == "" {
-			// Signing in might help: with ssh-agent's keys.
-			token, _, serr := SignInSSH(dctx, ep, opts.HTTPClient)
+			// Signing in might help: with ssh-agent's keys (not under the
+			// dial's timeout: a certificate login may wait for a browser),
+			// then a new timeout for the connection.
+			token, _, serr := SignInSSH(ctx, ep, opts.HTTPClient)
 			if serr != nil {
 				return nil, fmt.Errorf("%s: %s; signing in: %w", ep, r.Error, serr)
 			}
+			rctx, rcancel := context.WithTimeout(ctx, o.Timeout)
+			defer rcancel()
+			dctx = rctx
 			if opts.HTTPHeader == nil {
 				opts.HTTPHeader = http.Header{}
 			}

@@ -123,6 +123,10 @@ func TestSSHSignIn(t *testing.T) {
 	if err := srv.LoadAccounts(); err != nil {
 		t.Fatal(err)
 	}
+	// Keys, no CA: certificates can't sign in, and the challenge says so.
+	if st, ch := postJSON(t, base+"/api/auth/ssh/challenge", nil); st != 200 || ch["certificates"] != false {
+		t.Fatalf("challenge without a CA: %d %v", st, ch)
+	}
 	if st, m := refusedDial(t, url+"/api/control", controlProtocol); st != 403 || m["code"] != "account_not_listed" ||
 		len(m["methods"].([]any)) != 1 {
 		t.Fatalf("anonymous: %d %v", st, m)
@@ -250,6 +254,10 @@ func TestSSHCertSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "http" + strings.TrimPrefix(url, "ws")
+	// A CA trusted: the challenge says certificates may sign in.
+	if st, ch := postJSON(t, base+"/api/auth/ssh/challenge", nil); st != 200 || ch["certificates"] != true {
+		t.Fatalf("challenge with a CA: %d %v", st, ch)
+	}
 
 	// A certificate naming the account: its own; its token ends with it.
 	mine := certKey(t, ca.signer, "me@corp", []string{self().Name}, 30*time.Minute)

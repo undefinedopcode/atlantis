@@ -39,30 +39,32 @@ func (r refusal) offers(method string) bool {
 	return false
 }
 
-// SignInSSH signs in to a server's http(s) endpoint with the keys in
-// ssh-agent ($SSH_AUTH_SOCK), trying each in turn, and gives the token a
-// connection carries.
-func SignInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fingerprint string, err error) {
+// signInSSH tries each of ssh-agent's keys, certificates first; it gives
+// the agent's key blobs too (for CertHint).
+func signInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fingerprint string, blobs [][]byte, err error) {
 	sock := os.Getenv("SSH_AUTH_SOCK")
 	if sock == "" {
-		return "", "", errors.New("the server asks for an SSH key, and no ssh-agent is running (SSH_AUTH_SOCK)")
+		return "", "", nil, errors.New("the server asks for an SSH key, and no ssh-agent is running (SSH_AUTH_SOCK)")
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	if err != nil {
-		return "", "", fmt.Errorf("ssh-agent: %w", err)
+		return "", "", nil, fmt.Errorf("ssh-agent: %w", err)
 	}
 	defer conn.Close()
 	a := agent.NewClient(conn)
 	keys, err := a.List()
 	if err != nil {
-		return "", "", fmt.Errorf("ssh-agent: %w", err)
+		return "", "", nil, fmt.Errorf("ssh-agent: %w", err)
+	}
+	for _, k := range keys {
+		blobs = append(blobs, k.Blob)
 	}
 	if len(keys) == 0 {
-		return "", "", errors.New("the server asks for an SSH key, and ssh-agent has none (ssh-add)")
+		return "", "", nil, &noKeyError{"the server asks for an SSH key, and ssh-agent has none (ssh-add)"}
 	}
 	base, err := httpBase(ep)
 	if err != nil {
-		return "", "", err
+		return "", "", blobs, err
 	}
 	if client == nil {
 		client = http.DefaultClient
@@ -84,16 +86,16 @@ func SignInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fi
 		}
 		token, err := signInWith(ctx, client, base, a, pub)
 		if err == nil {
-			return token, ssh.FingerprintSHA256(pub), nil
+			return token, ssh.FingerprintSHA256(pub), blobs, nil
 		}
 		var r *refusalError
 		if errors.As(err, &r) && r.Code == "key_not_authorized" {
 			why = append(why, err.Error())
 			continue // the next key, then
 		}
-		return "", "", err
+		return "", "", blobs, err
 	}
-	return "", "", fmt.Errorf("none of ssh-agent's keys may sign in: %s", strings.Join(why, "; "))
+	return "", "", blobs, &noKeyError{"none of ssh-agent's keys may sign in: " + strings.Join(why, "; ")}
 }
 
 type refusalError struct{ refusal }
