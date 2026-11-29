@@ -40,10 +40,14 @@ func newTestIssuer(t *testing.T) *testIssuer {
 }
 
 func (is *testIssuer) token(iss, email string, groups ...string) string {
+	return is.tokenFor(iss, "app", email, time.Hour, groups...)
+}
+
+func (is *testIssuer) tokenFor(iss, aud, email string, life time.Duration, groups ...string) string {
 	b64 := base64.RawURLEncoding
 	head, _ := json.Marshal(map[string]any{"alg": "ES256", "kid": "k1"})
-	body, _ := json.Marshal(map[string]any{"iss": iss, "aud": "app", "sub": "sub-" + email, "email": email, "groups": groups,
-		"exp": time.Now().Add(time.Hour).Unix()})
+	body, _ := json.Marshal(map[string]any{"iss": iss, "aud": aud, "sub": "sub-" + email, "email": email, "groups": groups,
+		"exp": time.Now().Add(life).Unix()})
 	signed := b64.EncodeToString(head) + "." + b64.EncodeToString(body)
 	d := sha256.Sum256([]byte(signed))
 	r, s, _ := ecdsa.Sign(rand.Reader, is.key, d[:])

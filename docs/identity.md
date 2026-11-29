@@ -10,6 +10,7 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 | TCP or TLS, signed in with an SSH key (`--authorized-keys`, or `ssh:` principals) | `ssh`, by key fingerprint | TLS or loopback only; the account's own keys are the account itself, others need an accounts-file entry |
 | TCP or TLS, signed in with an SSH certificate (`cert-authority` lines, `--trusted-user-ca-keys`) | `ssh-cert`, by the certificate's principals and CA | TLS or loopback only; a certificate naming the account is the account itself, others need an accounts-file entry |
 | TCP or TLS behind an identity-aware proxy (`--proxy-listen`, `--auth-proxy`) | `oidc`, by the email, subject and groups in the proxy's signed token | the accounts file only (`oidc:EMAIL`, `oidc:group:NAME`, `oidc:*`); nothing else is accepted on that listener |
+| TLS or loopback, signed in with an identity provider (`--oidc`) | `oidc`, by the email, subject and groups in the ID token | the accounts file only (`oidc:EMAIL`, `oidc:group:NAME`, `oidc:*`) |
 | ssh, through `dial-stdio` | `unix`, as the ssh login | as the Unix socket: the login must be the server's user |
 | Tailscale (`--tailscale`, or `server.tailscale.enable`) | `tailscale`, by tailnet user (a tagged node is its own) | the account that enrolled the node only; other accounts and tagged nodes get 403, unless `allow_tailnet_members` |
 
@@ -67,7 +68,8 @@ While a file is in force:
   `sshcert:ca:SHA256:FINGERPRINT` (atlantis's own: a certificate naming
   that principal, from any trusted CA; anything that CA signed),
   `oidc:EMAIL`, `oidc:sub:SUBJECT`, `oidc:group:NAME`, `oidc:*`
-  (atlantis's own: let in by an auth proxy, below),
+  (atlantis's own: let in by an auth proxy, or signed in with an identity
+  provider, below),
   `identified`, `anonymous`. A tagged device never matches a
   person's login or `tailscale:*`. `anonymous` can't be under `"*"`, and
   anonymous callers never get root.
@@ -252,6 +254,49 @@ The atlantis CLI runs `$ATLANTIS_AUTH_COMMAND`; PuddleJumper a saved
 server's sign-in command (Settings, Servers), else
 `$PUDDLEJUMPER_AUTH_COMMAND`, and runs it again once if the proxy refuses
 what it printed. Without one, both say that a sign-in page is in the way.
+
+## OIDC
+
+A client can sign in with an identity provider itself (Google, Entra ID,
+Okta, any OpenID Connect issuer), with no proxy in front. This is
+atlantis's own.
+
+- `$XDG_CONFIG_HOME/rex/oidc.jsonc` (`--oidc FILE`) names the providers,
+  and the app registered with each (a desktop or "public" client, with
+  `http://127.0.0.1` as its redirect; any port):
+
+  ```jsonc
+  {
+    "version": 1,
+    "issuers": [{
+      "issuer": "https://accounts.google.com",
+      "client_id": "1234-abc.apps.googleusercontent.com",
+      // Google's desktop apps have one, and want it: it is given to every
+      // client, so it is no secret
+      "client_secret": "GOCSPX-...",
+    }],
+  }
+  ```
+
+  Also: `scopes` (`openid email profile`), `audiences` (taken beside the
+  client ID), `jwks_url` (else from the issuer's discovery document),
+  `email_claim` (Entra: `preferred_username` if `email` is missing),
+  `groups_claim`.
+- `GET /api/auth/oidc` tells clients whom to sign in with: `{version,
+  issuers: [{issuer, client_id, client_secret?, scopes}]}`. A refusal that
+  signing in might help carries `"methods": ["oidc"]` (beside `"ssh"`).
+- The client signs in in the browser (authorization code with PKCE, sent
+  back to a loopback port), and sends the ID token as
+  `Authorization: Bearer` on its control and data connections, over TLS or
+  from this machine only. It is checked as an auth proxy's is: the
+  issuer's keys, the issuer, the client ID as audience, `exp` and `nbf`.
+  Callers are `oidc` principals, and only the accounts file lets them in.
+- Who a caller is is fixed when the connection opens; an expired token
+  (`authentication_expired`) is renewed by the client with its refresh
+  token, and a reload that takes the issuer out, or the caller out of the
+  accounts file, closes their connections.
+- PuddleJumper does all this when a server asks; the atlantis CLI sends
+  an ID token that `$ATLANTIS_AUTH_COMMAND` prints.
 
 ## ssh
 

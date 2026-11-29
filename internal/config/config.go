@@ -104,6 +104,12 @@ func DefaultProxyConfigPath() string {
 	return filepath.Join(filepath.Dir(DefaultPath()), "auth-proxy.jsonc")
 }
 
+// DefaultOIDCConfigPath is the identity providers whose ID tokens sign in:
+// $XDG_CONFIG_HOME/rex/oidc.jsonc.
+func DefaultOIDCConfigPath() string {
+	return filepath.Join(filepath.Dir(DefaultPath()), "oidc.jsonc")
+}
+
 // Host is what an action reaches while it runs: the server, as the client
 // that ran it.
 type Host interface {

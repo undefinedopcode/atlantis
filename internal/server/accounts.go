@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"strings"
 
 	"github.com/undefinedopcode/atlantis/internal/accounts"
 	"github.com/undefinedopcode/atlantis/internal/identity"
+	"github.com/undefinedopcode/atlantis/internal/proxyauth"
 )
 
 // Who may connect, beyond the transport's own rules (docs/identity.md): an
@@ -172,8 +174,8 @@ func (s *Server) gateBy(identify func(http.ResponseWriter, *http.Request) (ident
 		}
 		s.mu.Unlock()
 		if refusal != nil {
-			if p.Kind == "anonymous" && refusal.Code == "account_not_listed" && s.sshEnabledLocked() {
-				refusal.Methods = []string{"ssh"} // signing in might help
+			if p.Kind == "anonymous" && (refusal.Code == "account_not_listed" || refusal.Code == "account_not_permitted") {
+				refusal.Methods = s.methodsLocked() // signing in might help
 			}
 			s.opts.Logf("refused %s (%s, account %q): %v", r.RemoteAddr, callerOf(p).Display(), requested, refusal)
 			refusal.Write(w)
@@ -193,6 +195,9 @@ func (s *Server) gateBy(identify func(http.ResponseWriter, *http.Request) (ident
 // it may sign in, when it may.
 func (s *Server) caller(w http.ResponseWriter, r *http.Request) (identity.Principal, bool) {
 	if token := bearer(r); token != "" {
+		s.mu.Lock()
+		oidc := s.oidc != nil
+		s.mu.Unlock()
 		if r.Header.Get("Origin") != "" {
 			http.Error(w, "browser origins are not accepted", http.StatusForbidden)
 			return identity.Principal{}, false
@@ -201,6 +206,9 @@ func (s *Server) caller(w http.ResponseWriter, r *http.Request) (identity.Princi
 			accounts.Refuse(http.StatusForbidden, "insecure_transport",
 				"a sign-in is only accepted over TLS (an https:// endpoint) or from this machine").Write(w)
 			return identity.Principal{}, false
+		}
+		if oidc && proxyauth.LooksLikeJWT(token) {
+			return s.oidcCaller(w, r, token)
 		}
 		s.mu.Lock()
 		p, refusal := s.signedInLocked(token, r)
@@ -215,11 +223,13 @@ func (s *Server) caller(w http.ResponseWriter, r *http.Request) (identity.Princi
 	if r.Header.Get("Origin") == "" {
 		if _, err := s.opts.Identity.From(r); err != nil {
 			s.mu.Lock()
-			enabled := s.sshEnabledLocked()
+			methods := s.methodsLocked()
 			s.mu.Unlock()
-			if enabled && secure(r) {
+			if len(methods) > 0 && secure(r) {
 				s.opts.Logf("refused %s: %v (told to sign in)", r.RemoteAddr, err)
-				sshRefuse(http.StatusUnauthorized, "authentication_required", "sign in with an SSH key").Write(w)
+				ref := accounts.Refuse(http.StatusUnauthorized, "authentication_required", "sign in (%s)", strings.Join(methods, " or "))
+				ref.Methods = methods
+				ref.Write(w)
 				return identity.Principal{}, false
 			}
 		}

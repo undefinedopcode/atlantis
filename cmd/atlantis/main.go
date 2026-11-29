@@ -3,7 +3,7 @@
 //	atlantis [serve] [--listen 127.0.0.1:51433] [--socket PATH] [--allow-anonymous]
 //	         [--extra-listen ENDPOINT]... [--tls-cert FILE --tls-key FILE]
 //	         [--accounts FILE] [--shell PATH] [--state-dir DIR]
-//	         [--proxy-listen ENDPOINT]... [--auth-proxy FILE]
+//	         [--proxy-listen ENDPOINT]... [--auth-proxy FILE] [--oidc FILE]
 //	         [--tailscale [--tailscale-hostname NAME] [--tailscale-members]]
 //
 // Tailscale, once enabled (by --tailscale, or server.tailscale.enable over
@@ -150,6 +150,7 @@ func serve(args []string) {
 		proxyListen = append(proxyListen, v)
 		return nil
 	})
+	oidcPath := flag.String("oidc", config.DefaultOIDCConfigPath(), "the identity providers whose ID tokens sign in, over TLS or from this machine (SIGHUP reloads it)")
 	proxyPath := flag.String("auth-proxy", config.DefaultProxyConfigPath(), "the auth proxy's configuration: whose signed identities --proxy-listen takes (SIGHUP reloads it)")
 	tlsCert := flag.String("tls-cert", "", "the certificate (PEM, with its chain) for https:// endpoints; reloaded when it changes and on SIGHUP")
 	tlsKey := flag.String("tls-key", "", "the certificate's private key (PEM)")
@@ -277,7 +278,7 @@ func serve(args []string) {
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
 		Stop:         func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) },
 		AccountsPath: *accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *keysPath,
-		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath, ProxyConfigPath: *proxyPath})
+		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath, ProxyConfigPath: *proxyPath, OIDCConfigPath: *oidcPath})
 	if err := srv.LoadAccounts(); err != nil {
 		log.Fatalf("loading accounts file: %v", err)
 	}
@@ -289,6 +290,15 @@ func serve(args []string) {
 	}
 	if keys, cas := srv.AuthorizedKeyCount(); keys > 0 || cas > 0 {
 		log.Printf("SSH sign-in: %d key(s) of yours, %d trusted CA(s)", keys, cas)
+	}
+	if err := srv.LoadOIDCConfig(); err != nil {
+		log.Fatalf("loading the OIDC configuration: %v", err)
+	}
+	if issuers := srv.OIDCIssuers(); len(issuers) > 0 {
+		log.Printf("OIDC sign-in: ID tokens from %s", strings.Join(issuers, ", "))
+		if !srv.AccountsActive() {
+			log.Printf("OIDC sign-in: no accounts file yet, so nobody may sign in with it (list them as oidc:EMAIL)")
+		}
 	}
 	if err := srv.LoadProxyConfig(); err != nil {
 		log.Fatalf("loading the auth proxy's configuration: %v", err)

@@ -40,6 +40,9 @@ import (
 	"github.com/tailscale/hujson"
 )
 
+// ErrExpired is a token past its expiry: the client should get a new one.
+var ErrExpired = errors.New("token expired")
+
 // ClockSkew is how far the proxy's clock and this one may disagree.
 const ClockSkew = time.Minute
 
@@ -282,7 +285,7 @@ func (v *Verifier) check(claims map[string]any, now time.Time) (Identity, error)
 		return Identity{}, errors.New("token has no expiry")
 	}
 	if now.After(exp.Add(ClockSkew)) {
-		return Identity{}, fmt.Errorf("token expired at %s", exp.UTC().Format(time.RFC3339))
+		return Identity{}, fmt.Errorf("%w at %s", ErrExpired, exp.UTC().Format(time.RFC3339))
 	}
 	if nbf, ok := numeric(claims["nbf"]); ok && now.Add(ClockSkew).Before(nbf) {
 		return Identity{}, fmt.Errorf("token isn't valid until %s", nbf.UTC().Format(time.RFC3339))
@@ -422,7 +425,7 @@ func (v *Verifier) fetch(ctx context.Context) ([]jwk, error) {
 		if disc.Issuer != v.Config.Issuer {
 			return nil, fmt.Errorf("the discovery document is for issuer %q", disc.Issuer)
 		}
-		if !strings.HasPrefix(disc.JWKSURI, "https://") {
+		if !strings.HasPrefix(disc.JWKSURI, "https://") && !(loopbackURL(v.Config.Issuer) && loopbackURL(disc.JWKSURI)) {
 			return nil, fmt.Errorf("the discovery document's jwks_uri %q isn't https", disc.JWKSURI)
 		}
 		url = disc.JWKSURI

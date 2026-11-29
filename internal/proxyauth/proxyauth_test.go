@@ -240,3 +240,27 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOIDC(t *testing.T) {
+	c, err := ParseOIDC([]byte(`{"version": 1, "issuers": [{"issuer": "https://accounts.google.com", "client_id": "a",
+		"client_secret": "s"}, {"issuer": "https://login.microsoftonline.com/t/v2.0", "client_id": "b", "scopes": ["openid"],
+		"email_claim": "preferred_username"}]}`))
+	if err != nil || len(c.Issuers) != 2 || len(c.Issuers[0].Scopes) != 3 || c.Issuers[1].Config().EmailClaim != "preferred_username" ||
+		c.Issuers[0].Config().Audience[0] != "a" || c.Issuers[0].Config().Header != "Authorization" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, bad := range []string{
+		`{"version": 1, "issuers": []}`,
+		`{"version": 1, "issuers": [{"issuer": "http://idp.example", "client_id": "a"}]}`,
+		`{"version": 1, "issuers": [{"issuer": "https://idp.example"}]}`,
+		`{"version": 1, "issuers": [{"issuer": "https://i", "client_id": "a"}, {"issuer": "https://i", "client_id": "b"}]}`,
+		`{"version": 1, "issuers": [{"issuer": "https://i", "client_id": "a", "secret": "x"}]}`,
+	} {
+		if _, err := ParseOIDC([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	if !LooksLikeJWT("eyJh.eyJi.c2ln") || LooksLikeJWT("abcDEF_ghi") || UnverifiedIssuer("eyJh."+b64.EncodeToString([]byte(`{"iss":"x"}`))+".s") != "x" {
+		t.Error("JWT helpers")
+	}
+}

@@ -216,6 +216,10 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 			}
 		}
 		if err != nil && r.Error != "" {
+			if r.offers("oidc") && authCmd == "" {
+				return nil, fmt.Errorf("%s: %s; this server takes OIDC sign-ins (as PuddleJumper does them): set %s to a command that prints an ID token for it",
+					ep, r.Error, AuthCommandEnv)
+			}
 			return nil, fmt.Errorf("%s: %s", ep, r.Error)
 		}
 		if hint := proxyRefusal(resp, target); err != nil && hint != "" && ep.Socket == "" {

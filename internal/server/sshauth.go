@@ -226,6 +226,7 @@ func (s *Server) signedInLocked(token string, r *http.Request) (identity.Princip
 func (s *Server) authHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/ssh/challenge", s.sshChallenge)
 	mux.HandleFunc("POST /api/auth/ssh/login", s.sshLogin)
+	mux.HandleFunc("GET /api/auth/oidc", s.oidcInfo)
 }
 
 // authPrecheck: not from a browser, over a secure transport, with keys to

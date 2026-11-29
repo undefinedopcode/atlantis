@@ -884,6 +884,12 @@ func (s *Server) ReloadConfig() object {
 			accountsErr = err
 		}
 	}
+	if err := s.LoadOIDCConfig(); err != nil {
+		s.opts.Logf("OIDC reload failed; previous configuration retained: %v", err)
+		if accountsErr == nil {
+			accountsErr = err
+		}
+	}
 	if err := s.LoadProxyConfig(); err != nil {
 		s.opts.Logf("auth proxy reload failed; previous configuration retained: %v", err)
 		if accountsErr == nil {

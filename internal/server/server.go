@@ -91,6 +91,9 @@ type Options struct {
 	// whose tokens the proxy listener takes. Empty or missing: none.
 	ProxyConfigPath string
 	ProxyClient     *http.Client // fetches the issuer's keys; nil: the default
+	// OIDCConfigPath is the identity providers whose ID tokens sign in
+	// (oidc.go). Empty or missing: none.
+	OIDCConfigPath string
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -137,6 +140,7 @@ type Server struct {
 	listeners    func() []any        // server.status's listeners (API revision 12); nil: not told
 	trust        *sshTrust           // SSH keys and CAs that may sign in (sshauth.go)
 	proxy        *proxyauth.Verifier // the auth proxy's tokens (proxyauth.go); nil: none
+	oidc         *oidcTrust          // native OIDC sign-in (oidc.go); nil: none
 	signIns      map[string]*signIn  // SSH sign-ins by token
 	challenges   sshauth.Challenges
 }

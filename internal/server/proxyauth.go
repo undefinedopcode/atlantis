@@ -113,13 +113,13 @@ func (s *Server) proxyCaller(w http.ResponseWriter, r *http.Request) (identity.P
 // proxyAdmitLocked: a proxy's caller is still from the issuer in force,
 // and there is an accounts file to say who of them may come in.
 func (s *Server) proxyAdmitLocked(p identity.Principal) *accounts.Refusal {
-	if s.proxy == nil || s.proxy.Config.Issuer != p.Issuer {
+	if !s.issuerTrustedLocked(p.Issuer) {
 		return accounts.Refuse(http.StatusUnauthorized, "authentication_expired",
 			"tokens from %s are no longer accepted here", p.Issuer)
 	}
 	if s.policy == nil {
 		return accounts.Refuse(http.StatusForbidden, "account_not_listed",
-			"%s may not use this server: callers through the auth proxy need an accounts file entry (oidc:EMAIL)",
+			"%s may not use this server: callers signed in with OIDC need an accounts file entry (oidc:EMAIL)",
 			callerOf(p).Display())
 	}
 	return nil
