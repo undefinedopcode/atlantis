@@ -31,6 +31,7 @@ import (
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/model"
 	"github.com/undefinedopcode/atlantis/internal/resume"
+	"github.com/undefinedopcode/atlantis/internal/sshauth"
 )
 
 const (
@@ -78,6 +79,9 @@ type Options struct {
 	// missing file is no policy unless AccountsRequired.
 	AccountsPath     string
 	AccountsRequired bool
+	// AuthorizedKeysPath is the SSH keys that sign in as this account over
+	// http(s) (sshauth.go); empty: none. A missing file is no keys.
+	AuthorizedKeysPath string
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -122,6 +126,9 @@ type Server struct {
 	self         accounts.User      // the account this server runs as
 	live         map[*live]struct{} // admitted connections, for revoking
 	listeners    func() []any       // server.status's listeners (API revision 12); nil: not told
+	keys         *sshauth.Keys      // the account's own SSH keys (sshauth.go)
+	signIns      map[string]*signIn // SSH sign-ins by token
+	challenges   sshauth.Challenges
 }
 
 // SetListeners tells the server what it listens on, for server.status.
@@ -148,7 +155,7 @@ func New(o Options) *Server {
 		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}, shapes: map[string]*shape{}, portScan: newPortScanner(),
-		self: self(), live: map[*live]struct{}{}}
+		self: self(), live: map[*live]struct{}{}, signIns: map[string]*signIn{}}
 	go s.portWatcher()
 	s.resumeRules.Store(resume.Builtins())
 	if o.ProgramResume {
@@ -166,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/control", s.gate(s.control))
 	mux.HandleFunc("GET /api/data", s.gate(s.data))
 	mux.HandleFunc("GET /api/help", serveHelp)
+	s.authHandlers(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}` + "\n"))

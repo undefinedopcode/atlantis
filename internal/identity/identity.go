@@ -22,12 +22,14 @@ import (
 
 // Principal is a caller.
 type Principal struct {
-	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale"
+	Kind  string   `json:"kind"`           // "unix", "anonymous", "tailscale", "ssh"
 	UID   int      `json:"uid,omitempty"`  // unix
 	User  string   `json:"user,omitempty"` // tailscale: the user id
 	Login string   `json:"login_name,omitempty"`
 	Node  string   `json:"node,omitempty"`
 	Tags  []string `json:"tags,omitempty"`
+	// ssh: the key it signed in with (SHA256:…); Login is the key's comment.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // Local is a caller on the Unix socket: the only one that may administer
@@ -43,7 +45,9 @@ func With(ctx context.Context, p Principal) context.Context {
 }
 
 // Key compares principals.
-func (p Principal) Key() string { return fmt.Sprintf("%s:%d:%s", p.Kind, p.UID, p.User) }
+func (p Principal) Key() string {
+	return fmt.Sprintf("%s:%d:%s:%s", p.Kind, p.UID, p.User, p.Fingerprint)
+}
 
 type connKey struct{}
 
@@ -51,6 +55,12 @@ type connKey struct{}
 // http.Server's ConnContext.
 func ConnContext(ctx context.Context, c net.Conn) context.Context {
 	return context.WithValue(ctx, connKey{}, c)
+}
+
+// Conn is the connection a request came on (ConnContext), or nil.
+func Conn(r *http.Request) net.Conn {
+	c, _ := r.Context().Value(connKey{}).(net.Conn)
+	return c
 }
 
 // Policy decides who may connect.

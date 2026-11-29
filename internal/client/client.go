@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -176,7 +177,32 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 			}}}
 		target = "ws://localhost/api/control"
 	}
-	ws, _, err := websocket.Dial(dctx, target, opts)
+	ws, resp, err := websocket.Dial(dctx, target, opts)
+	if err != nil && resp != nil {
+		// Refused, with the server's reason ({error, code}).
+		var r refusal
+		if resp.Body != nil {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+			json.Unmarshal(data, &r)
+		}
+		if r.offers("ssh") && ep.Socket == "" {
+			// Signing in might help: with ssh-agent's keys.
+			token, _, serr := SignInSSH(dctx, ep, opts.HTTPClient)
+			if serr != nil {
+				return nil, fmt.Errorf("%s: %s; signing in: %w", ep, r.Error, serr)
+			}
+			opts.HTTPHeader = http.Header{"Authorization": {"Bearer " + token}}
+			ws, resp, err = websocket.Dial(dctx, target, opts)
+			r = refusal{}
+			if err != nil && resp != nil && resp.Body != nil {
+				data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+				json.Unmarshal(data, &r)
+			}
+		}
+		if err != nil && r.Error != "" {
+			return nil, fmt.Errorf("%s: %s", ep, r.Error)
+		}
+	}
 	if err != nil {
 		return nil, &DialError{Endpoint: ep, Err: err}
 	}

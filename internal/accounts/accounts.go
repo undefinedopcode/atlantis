@@ -39,12 +39,14 @@ import (
 
 // Caller is who is connecting, as the listener identified them.
 type Caller struct {
-	Kind   string   // "peer" (a local user), "tailscale", or "anonymous"
+	Kind   string   // "peer" (a local user), "tailscale", "ssh" (signed in with a key), or "anonymous"
 	UID    int      // peer
 	Login  string   // tailscale: a person's login name
 	UserID string   // tailscale: a person's user ID
 	Node   string   // tailscale: the device's name
 	Tags   []string // tailscale: a tagged device's tags ("tag:ci"); a tagged device is not a person
+	// ssh: the key's fingerprint (SHA256:…), as ssh-keygen -l prints it.
+	Fingerprint string
 }
 
 // Display is how refusals name the caller.
@@ -60,6 +62,8 @@ func (c Caller) Display() string {
 			return "tailscale:" + strings.Join(c.Tags, ",")
 		}
 		return "tailscale:" + c.Login
+	case "ssh":
+		return "ssh:" + c.Fingerprint
 	}
 	return "anonymous"
 }
@@ -80,13 +84,14 @@ const (
 	selTailscaleTags        // tailscale:tag:*
 	selIdentified           // identified
 	selAnonymous            // anonymous
+	selSSHKey               // ssh:SHA256:… (atlantis's own: a key signed in with)
 )
 
 // specificity orders matching defaults: a login or user ID first, then a
 // tag, then a Tailscale wildcard, then identified, then anonymous.
 func (s selector) specificity() int {
 	switch s.kind {
-	case selPeer, selTailscaleUser:
+	case selPeer, selTailscaleUser, selSSHKey:
 		return 0
 	case selTailscaleTag:
 		return 1
@@ -111,6 +116,13 @@ func parseSelector(text string) (selector, error) {
 			return selector{}, bad
 		}
 		return selector{text: text, kind: selPeer, uid: n}, nil
+	case strings.HasPrefix(text, "ssh:SHA256:"):
+		// The base64 of a SHA-256, unpadded: 43 characters.
+		b64 := text[len("ssh:SHA256:"):]
+		if len(b64) != 43 || strings.Trim(b64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") != "" {
+			return selector{}, bad
+		}
+		return selector{text: text, kind: selSSHKey, arg: text[len("ssh:"):]}, nil
 	case text == "tailscale:*":
 		return selector{text: text, kind: selTailscaleAny}, nil
 	case text == "tailscale:tag:*":
@@ -146,6 +158,8 @@ func (s selector) matches(c Caller) bool {
 		return c.Kind == "tailscale" && len(c.Tags) > 0
 	case selTailscaleTag:
 		return c.Kind == "tailscale" && slices.Contains(c.Tags, s.arg)
+	case selSSHKey:
+		return c.Kind == "ssh" && c.Fingerprint == s.arg
 	case selTailscaleUser:
 		// A tagged device never matches a person's login.
 		return person && (strings.EqualFold(c.Login, s.arg) || c.UserID != "" && c.UserID == s.arg)
@@ -288,6 +302,7 @@ type Refusal struct {
 	Status     int      `json:"-"`
 	Message    string   `json:"error"`
 	Code       string   `json:"code"`
+	Methods    []string `json:"methods,omitempty"` // atlantis's own: ways to sign in that might be let in
 	Accounts   []string `json:"accounts,omitempty"`
 	AnyRegular bool     `json:"any_regular_account,omitempty"`
 }
@@ -403,6 +418,45 @@ func Requested(r *http.Request) (string, *Refusal) {
 		return names[0], nil
 	}
 	return "", Refuse(http.StatusBadRequest, "account_token_duplicate", "more than one rex.as. subprotocol was offered")
+}
+
+// NamesKey says whether any account lists this key (ssh:SHA256:…) among
+// its principals: only then may the key sign in through the file.
+func (p *Policy) NamesKey(fingerprint string) bool {
+	all := []*account{p.any}
+	for _, a := range p.accounts {
+		all = append(all, a)
+	}
+	for _, a := range all {
+		if a == nil {
+			continue
+		}
+		for _, s := range a.principals {
+			if s.kind == selSSHKey && s.arg == fingerprint {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// NamesAnyKey says whether any account lists an ssh key.
+func (p *Policy) NamesAnyKey() bool {
+	all := []*account{p.any}
+	for _, a := range p.accounts {
+		all = append(all, a)
+	}
+	for _, a := range all {
+		if a == nil {
+			continue
+		}
+		for _, s := range a.principals {
+			if s.kind == selSSHKey {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Who lists the principals that may use an account (its user ID decides

@@ -82,6 +82,8 @@ func callerOf(p identity.Principal) accounts.Caller {
 	switch p.Kind {
 	case "unix":
 		return accounts.Caller{Kind: "peer", UID: p.UID}
+	case "ssh":
+		return accounts.Caller{Kind: "ssh", Fingerprint: p.Fingerprint}
 	case "tailscale":
 		c := accounts.Caller{Kind: "tailscale", Node: p.Node, Tags: p.Tags}
 		if len(p.Tags) == 0 {
@@ -97,8 +99,12 @@ func callerOf(p identity.Principal) accounts.Caller {
 func (s *Server) admitLocked(p identity.Principal, requested string) *accounts.Refusal {
 	me := s.self
 	name := requested
-	// The server's own user, on its socket, is the account itself.
-	if s.policy != nil && !p.Local() {
+	if p.Kind == "ssh" && !s.knownKeyLocked(p.Fingerprint) {
+		return sshRefuse(http.StatusUnauthorized, "authentication_expired", "key %s may no longer sign in here", p.Fingerprint)
+	}
+	// The server's own user, on its socket, is the account itself; so is a
+	// caller signed in with one of its own SSH keys.
+	if s.policy != nil && !p.Local() && !s.ownKeyLocked(p) {
 		var r *accounts.Refusal
 		if name, r = s.policy.Choose(callerOf(p), requested, lookupAccount); r != nil {
 			return r
@@ -116,6 +122,7 @@ func (s *Server) admitLocked(p identity.Principal, requested string) *accounts.R
 
 // revokeLocked closes every connection the policy no longer admits.
 func (s *Server) revokeLocked() {
+	s.forgetSignInsLocked()
 	for l := range s.live {
 		if r := s.admitLocked(l.principal, l.requested); r != nil {
 			s.opts.Logf("closing a connection whose access was removed: %v", r)
@@ -130,7 +137,7 @@ func (s *Server) revokeLocked() {
 // ends, so that a reload can close it.
 func (s *Server) gate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		p, ok := s.refuse(w, r)
+		p, ok := s.caller(w, r)
 		if !ok {
 			return
 		}
@@ -147,6 +154,9 @@ func (s *Server) gate(next http.HandlerFunc) http.HandlerFunc {
 		}
 		s.mu.Unlock()
 		if refusal != nil {
+			if p.Kind == "anonymous" && refusal.Code == "account_not_listed" && s.sshEnabledLocked() {
+				refusal.Methods = []string{"ssh"} // signing in might help
+			}
 			s.opts.Logf("refused %s (%s, account %q): %v", r.RemoteAddr, callerOf(p).Display(), requested, refusal)
 			refusal.Write(w)
 			return
@@ -158,4 +168,43 @@ func (s *Server) gate(next http.HandlerFunc) http.HandlerFunc {
 		}()
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// caller identifies a request's caller: by its sign-in token if it carries
+// one, else as the transport does. A caller the transport refuses is told
+// it may sign in, when it may.
+func (s *Server) caller(w http.ResponseWriter, r *http.Request) (identity.Principal, bool) {
+	if token := bearer(r); token != "" {
+		if r.Header.Get("Origin") != "" {
+			http.Error(w, "browser origins are not accepted", http.StatusForbidden)
+			return identity.Principal{}, false
+		}
+		if !secure(r) {
+			accounts.Refuse(http.StatusForbidden, "insecure_transport",
+				"a sign-in is only accepted over TLS (an https:// endpoint) or from this machine").Write(w)
+			return identity.Principal{}, false
+		}
+		s.mu.Lock()
+		p, refusal := s.signedInLocked(token, r)
+		s.mu.Unlock()
+		if refusal != nil {
+			s.opts.Logf("refused %s: %v", r.RemoteAddr, refusal)
+			refusal.Write(w)
+			return p, false
+		}
+		return p, true
+	}
+	if r.Header.Get("Origin") == "" {
+		if _, err := s.opts.Identity.From(r); err != nil {
+			s.mu.Lock()
+			enabled := s.sshEnabledLocked()
+			s.mu.Unlock()
+			if enabled && secure(r) {
+				s.opts.Logf("refused %s: %v (told to sign in)", r.RemoteAddr, err)
+				sshRefuse(http.StatusUnauthorized, "authentication_required", "sign in with an SSH key").Write(w)
+				return identity.Principal{}, false
+			}
+		}
+	}
+	return s.refuse(w, r)
 }

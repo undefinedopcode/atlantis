@@ -878,6 +878,12 @@ func (s *Server) storeResumeRulesLocked(rules *resume.Rules) {
 func (s *Server) ReloadConfig() object {
 	cfg := config.Load(s.opts.ConfigPath, s.opts.Logf)
 	accountsErr := s.LoadAccounts()
+	if err := s.LoadAuthorizedKeys(); err != nil {
+		s.opts.Logf("authorized keys reload failed; previous keys retained: %v", err)
+		if accountsErr == nil {
+			accountsErr = err
+		}
+	}
 	switch {
 	case accountsErr != nil:
 		s.opts.Logf("account policy reload failed; previous policy retained: %v", accountsErr)

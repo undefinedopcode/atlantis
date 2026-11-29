@@ -7,6 +7,7 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 |---|---|---|
 | Unix socket (`--socket`, default `$XDG_RUNTIME_DIR/atlantis/control.sock`, mode 0600) | `unix`, by peer uid | the peer's uid must be the server's |
 | TCP (`--listen`, default `127.0.0.1:51433`, and `--extra-listen`; plain HTTP, or TLS for `https://` endpoints) | `anonymous` | loopback only, unless `--allow-anonymous` |
+| TCP or TLS, signed in with an SSH key (`--authorized-keys`, or `ssh:` principals) | `ssh`, by key fingerprint | TLS or loopback only; the account's own keys are the account itself, others need an accounts-file entry |
 | ssh, through `dial-stdio` | `unix`, as the ssh login | as the Unix socket: the login must be the server's user |
 | Tailscale (`--tailscale`, or `server.tailscale.enable`) | `tailscale`, by tailnet user (a tagged node is its own) | the account that enrolled the node only; other accounts and tagged nodes get 403, unless `allow_tailnet_members` |
 
@@ -59,7 +60,8 @@ While a file is in force:
   it may use. That account must be this server's.
 - Principals: `tailscale:LOGIN` (or a user ID), `tailscale:tag:NAME`,
   `tailscale:*` (any person), `tailscale:tag:*` (any tagged device),
-  `peer:UID`, `identified`, `anonymous`. A tagged device never matches a
+  `peer:UID`, `ssh:SHA256:FINGERPRINT` (atlantis's own: a key signed in
+  with, as `ssh-keygen -l` prints it), `identified`, `anonymous`. A tagged device never matches a
   person's login or `tailscale:*`. `anonymous` can't be under `"*"`, and
   anonymous callers never get root.
 - Refusals are Rex's: HTTP 403 or 400 with `{error, code}`, the code one
@@ -95,8 +97,9 @@ needs a certificate:
   `atlantis server status`. Check a self-signed certificate's SHA-256 there
   before trusting it in a client (PuddleJumper offers to, as ssh does a
   host key).
-- Callers on a TLS endpoint are anonymous, as on plain TCP: TLS hides the
-  traffic, it doesn't say who is calling. Beyond loopback that still needs
+- Callers on a TLS endpoint are anonymous, as on plain TCP, unless they
+  sign in with an SSH key (below): TLS hides the traffic, it doesn't say
+  who is calling. Anonymous callers beyond loopback still need
   `--allow-anonymous`, and an accounts file can limit them to `anonymous`
   entries.
 - `server.status` lists every listener as Rex does (`endpoint`,
@@ -104,6 +107,48 @@ needs a certificate:
 - Rex's own server has no TLS endpoint: it gets HTTPS from Tailscale only.
   A TLS-terminating proxy (Caddy, nginx) in front of a loopback listener
   works for both.
+
+## SSH keys
+
+Over an `https://` endpoint (or from this machine), a client can sign in
+with an SSH key in ssh-agent, without sshd or Tailscale. This is
+atlantis's own (version 1); Rex plans SSH keys in its own auth system and
+hasn't published a format, so it will be added beside this one when it
+does.
+
+- **Your own keys** go in `$XDG_CONFIG_HOME/rex/authorized_keys`
+  (`~/.config/rex/authorized_keys`), or `serve --authorized-keys FILE`
+  (`~/.ssh/authorized_keys` works too). A caller signed in with one is
+  you, as your own user on the Unix socket is, whatever the accounts file
+  says. `from="…"` (addresses, CIDR blocks, globs; not host names) and
+  `expiry-time="…"` apply; lines with `command=`, `restrict`, `no-pty` and
+  the like are left out (such keys are meant for less than a terminal),
+  as are `cert-authority` lines, for now.
+- **Other people's keys** are let in by the accounts file:
+  `"principals": ["ssh:SHA256:…"]`. They may then sign in, and the file
+  decides as for any caller.
+- The exchange: `POST /api/auth/ssh/challenge` gives a one-time challenge
+  (30 s) and the host id; the client signs both with OpenSSH's SSHSIG
+  (`ssh-keygen -Y sign`, namespace `rex-auth@atlantis`, so a signature
+  made for git or anything else is no use here, nor the reverse) and posts
+  `{version, challenge, public_key, signature}` to
+  `POST /api/auth/ssh/login`, which gives a token for 12 hours. Its
+  connections carry it as `Authorization: Bearer TOKEN`. Ed25519, ECDSA,
+  RSA (SHA-2 signatures only); FIDO (`sk-`) keys should work but are
+  untested.
+- Only over TLS or loopback: elsewhere the endpoints and tokens are
+  refused (`insecure_transport`).
+- A caller the server refuses, but who might be let in by signing in, is
+  told so: the refusal carries `"methods": ["ssh"]` (HTTP 401
+  `authentication_required` where the transport would refuse it, or the
+  accounts file's 403). `atlantis -S https://…` and PuddleJumper then
+  sign in with ssh-agent's keys, each in turn (up to 8), and connect again.
+- SIGHUP reloads the keys file with the accounts file; a key taken out of
+  both ends its sign-ins and closes its connections. A file that fails to
+  load keeps the previous keys (and stops the server at start).
+- Refusals: `authentication_failed` (a bad signature, a challenge used
+  or expired), `key_not_authorized`, `authentication_expired` (sign in
+  again), `authentication_unavailable` (no keys may sign in here).
 
 ## ssh
 

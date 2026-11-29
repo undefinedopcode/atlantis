@@ -1,0 +1,174 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/undefinedopcode/atlantis/internal/sshauth"
+)
+
+// maxKeys is how many of the agent's keys are offered, as ssh limits them.
+const maxKeys = 8
+
+// refusal is a server's JSON refusal.
+type refusal struct {
+	Error   string   `json:"error"`
+	Code    string   `json:"code"`
+	Methods []string `json:"methods"`
+}
+
+func (r refusal) offers(method string) bool {
+	for _, m := range r.Methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
+// SignInSSH signs in to a server's http(s) endpoint with the keys in
+// ssh-agent ($SSH_AUTH_SOCK), trying each in turn, and gives the token a
+// connection carries.
+func SignInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fingerprint string, err error) {
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" {
+		return "", "", errors.New("the server asks for an SSH key, and no ssh-agent is running (SSH_AUTH_SOCK)")
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	if err != nil {
+		return "", "", fmt.Errorf("ssh-agent: %w", err)
+	}
+	defer conn.Close()
+	a := agent.NewClient(conn)
+	keys, err := a.List()
+	if err != nil {
+		return "", "", fmt.Errorf("ssh-agent: %w", err)
+	}
+	if len(keys) == 0 {
+		return "", "", errors.New("the server asks for an SSH key, and ssh-agent has none (ssh-add)")
+	}
+	base, err := httpBase(ep)
+	if err != nil {
+		return "", "", err
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	var last error
+	for i, k := range keys {
+		if i == maxKeys {
+			break
+		}
+		pub, err := ssh.ParsePublicKey(k.Blob)
+		if err != nil {
+			continue
+		}
+		token, err := signInWith(ctx, client, base, a, pub)
+		if err == nil {
+			return token, ssh.FingerprintSHA256(pub), nil
+		}
+		last = err
+		var r *refusalError
+		if errors.As(err, &r) && r.Code == "key_not_authorized" {
+			continue // the next key, then
+		}
+		return "", "", err
+	}
+	return "", "", fmt.Errorf("none of ssh-agent's keys may sign in: %w", last)
+}
+
+type refusalError struct{ refusal }
+
+func (e *refusalError) Error() string { return e.refusal.Error }
+
+func signInWith(ctx context.Context, client *http.Client, base string, a agent.ExtendedAgent, pub ssh.PublicKey) (string, error) {
+	var ch struct {
+		Version   int    `json:"version"`
+		Challenge string `json:"challenge"`
+		Namespace string `json:"namespace"`
+		HostID    string `json:"host_id"`
+	}
+	if err := post(ctx, client, base+"/api/auth/ssh/challenge", nil, &ch); err != nil {
+		return "", err
+	}
+	if ch.Version != sshauth.Version || ch.Namespace != sshauth.Namespace {
+		return "", fmt.Errorf("the server signs in with version %d, namespace %q", ch.Version, ch.Namespace)
+	}
+	var flags agent.SignatureFlags
+	if pub.Type() == ssh.KeyAlgoRSA {
+		flags = agent.SignatureFlagRsaSha512
+	}
+	sig, err := a.SignWithFlags(pub, sshauth.SignedData(sshauth.Namespace, sshauth.Message(ch.Challenge, ch.HostID)), flags)
+	if err != nil {
+		return "", fmt.Errorf("ssh-agent would not sign with %s: %w", ssh.FingerprintSHA256(pub), err)
+	}
+	req := map[string]any{"version": sshauth.Version, "challenge": ch.Challenge,
+		"public_key": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))),
+		"signature":  base64.StdEncoding.EncodeToString(sshauth.MarshalSignature(pub, sshauth.Namespace, sig))}
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := post(ctx, client, base+"/api/auth/ssh/login", req, &out); err != nil {
+		return "", err
+	}
+	return out.Token, nil
+}
+
+func post(ctx context.Context, client *http.Client, u string, body, out any) error {
+	var rd io.Reader = http.NoBody
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		var r refusal
+		if json.Unmarshal(data, &r) == nil && r.Error != "" {
+			return &refusalError{r}
+		}
+		return fmt.Errorf("%s: %s", u, resp.Status)
+	}
+	return json.Unmarshal(data, out)
+}
+
+// httpBase is the http(s) address of a ws(s) endpoint.
+func httpBase(ep Endpoint) (string, error) {
+	if ep.Socket != "" {
+		return "http://localhost", nil
+	}
+	u, err := url.Parse(ep.URL)
+	if err != nil {
+		return "", err
+	}
+	switch u.Scheme {
+	case "wss":
+		u.Scheme = "https"
+	default:
+		u.Scheme = "http"
+	}
+	u.Path, u.RawQuery = "", ""
+	return u.String(), nil
+}

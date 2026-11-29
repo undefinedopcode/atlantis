@@ -80,6 +80,12 @@ func DefaultAccountsPath() string {
 	return filepath.Join(filepath.Dir(DefaultPath()), "accounts.jsonc")
 }
 
+// DefaultAuthorizedKeysPath is the SSH keys that sign in as the account
+// (atlantis's own, not sshd's): $XDG_CONFIG_HOME/rex/authorized_keys.
+func DefaultAuthorizedKeysPath() string {
+	return filepath.Join(filepath.Dir(DefaultPath()), "authorized_keys")
+}
+
 // Host is what an action reaches while it runs: the server, as the client
 // that ran it.
 type Host interface {
