@@ -1,0 +1,259 @@
+//go:build windows
+
+package term
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// defaultShell runs when there's no shell to be found.
+const defaultShell = "powershell.exe"
+
+// shellCommand is the shell, as Windows Terminal starts it (no login
+// shell argv[0] here: it would be in the command line).
+func shellCommand(shell string) *exec.Cmd {
+	return exec.Command(shell)
+}
+
+// conPty is a pseudo console: the program's input and output over pipes.
+type conPty struct {
+	console windows.Handle
+	in      *os.File // the program's input (our end)
+	out     *os.File // its output (our end)
+	once    sync.Once
+}
+
+// conProcess is a program on a pseudo console, in a job of its own: what
+// it starts is ended with it (Hangup), and is known to be its (sameSession).
+type conProcess struct {
+	pid     int
+	process windows.Handle
+	job     windows.Handle
+	conn    *conPty
+}
+
+// jobs: each running program's job, by its pid (sameSession).
+var jobs sync.Map
+
+func startPty(cmd *exec.Cmd, cols, rows int) (ptyConn, ptyProcess, error) {
+	var inR, inW, outR, outW windows.Handle
+	if err := windows.CreatePipe(&inR, &inW, nil, 0); err != nil {
+		return nil, nil, err
+	}
+	if err := windows.CreatePipe(&outR, &outW, nil, 0); err != nil {
+		windows.CloseHandle(inR)
+		windows.CloseHandle(inW)
+		return nil, nil, err
+	}
+	// Ours once the console has them (it holds its own).
+	defer windows.CloseHandle(inR)
+	defer windows.CloseHandle(outW)
+	conn := &conPty{in: os.NewFile(uintptr(inW), "conpty-in"), out: os.NewFile(uintptr(outR), "conpty-out")}
+	if err := windows.CreatePseudoConsole(windows.Coord{X: int16(cols), Y: int16(rows)}, inR, outW, 0, &conn.console); err != nil {
+		conn.in.Close()
+		conn.out.Close()
+		return nil, nil, err
+	}
+	p, err := startOnConsole(cmd, conn.console)
+	if err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	p.conn = conn
+	return conn, p, nil
+}
+
+func startOnConsole(cmd *exec.Cmd, console windows.Handle) (*conProcess, error) {
+	attrs, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return nil, err
+	}
+	defer attrs.Delete()
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, unsafe.Pointer(console), unsafe.Sizeof(console)); err != nil {
+		return nil, err
+	}
+	si := &windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
+	si.Cb = uint32(unsafe.Sizeof(*si))
+	// Not the server's own stdio (redirected to its log): everything
+	// through the pseudo console.
+	si.Flags |= windows.STARTF_USESTDHANDLES
+
+	app, err := windows.UTF16PtrFromString(cmd.Path)
+	if err != nil {
+		return nil, err
+	}
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(cmd.Args))
+	if err != nil {
+		return nil, err
+	}
+	var dir *uint16
+	if cmd.Dir != "" {
+		if dir, err = windows.UTF16PtrFromString(cmd.Dir); err != nil {
+			return nil, err
+		}
+	}
+	env, err := envBlock(cmd.Env)
+	if err != nil {
+		return nil, err
+	}
+
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		windows.CloseHandle(job)
+		return nil, err
+	}
+	var pi windows.ProcessInformation
+	// Suspended until it's in its job, so nothing it starts escapes it.
+	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
+	if err := windows.CreateProcess(app, line, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi); err != nil {
+		windows.CloseHandle(job)
+		return nil, err
+	}
+	windows.CloseHandle(pi.Thread)
+	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
+		windows.TerminateProcess(pi.Process, 1)
+		windows.CloseHandle(pi.Process)
+		windows.CloseHandle(job)
+		return nil, err
+	}
+	thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, pi.ThreadId)
+	if err == nil {
+		windows.ResumeThread(thread)
+		windows.CloseHandle(thread)
+	}
+	p := &conProcess{pid: int(pi.ProcessId), process: pi.Process, job: job}
+	jobs.Store(p.pid, job)
+	return p, nil
+}
+
+// envBlock is a Unicode environment block: NAME=value, each NUL-ended,
+// then a NUL. A later NAME replaces an earlier one (as os/exec does).
+func envBlock(env []string) (*uint16, error) {
+	if env == nil {
+		return nil, nil
+	}
+	seen := map[string]int{}
+	var kept []string
+	for _, e := range env {
+		name, _, ok := strings.Cut(e, "=")
+		if !ok || strings.ContainsRune(e, 0) {
+			continue
+		}
+		key := strings.ToUpper(name)
+		if i, ok := seen[key]; ok {
+			kept[i] = e
+			continue
+		}
+		seen[key] = len(kept)
+		kept = append(kept, e)
+	}
+	var b []uint16
+	for _, e := range kept {
+		u, err := windows.UTF16FromString(e)
+		if err != nil {
+			return nil, err
+		}
+		b = append(b, u...) // ends with its NUL
+	}
+	b = append(b, 0)
+	if len(kept) == 0 {
+		b = append(b, 0)
+	}
+	return &b[0], nil
+}
+
+func (c *conPty) Read(b []byte) (int, error)  { return c.out.Read(b) }
+func (c *conPty) Write(b []byte) (int, error) { return c.in.Write(b) }
+
+func (c *conPty) Resize(cols, rows, _, _ int) error {
+	return windows.ResizePseudoConsole(c.console, windows.Coord{X: int16(cols), Y: int16(rows)})
+}
+
+// closeConsole ends the pseudo console: its last output, then the end of
+// the output pipe. Until it's closed, the pipe stays open after the
+// program exits.
+func (c *conPty) closeConsole() {
+	// Before Windows 11, closing waits for its output to be read: the
+	// reader (or Close's drain) keeps reading meanwhile.
+	c.once.Do(func() {
+		windows.ClosePseudoConsole(c.console)
+		c.in.Close()
+	})
+}
+
+func (c *conPty) Close() error {
+	// Drain what's left, so closing the console doesn't wait on it.
+	go io.Copy(io.Discard, c.out)
+	c.closeConsole()
+	return c.out.Close()
+}
+
+func (c *conPty) Foreground() (int, error) {
+	return 0, errors.New("no foreground process group on Windows")
+}
+
+func (c *conPty) InputMode() (bool, bool, bool, error) {
+	return false, false, false, errNoInputMode
+}
+
+func (p *conProcess) Pid() int { return p.pid }
+
+func (p *conProcess) Wait() int {
+	windows.WaitForSingleObject(p.process, windows.INFINITE)
+	var code uint32
+	windows.GetExitCodeProcess(p.process, &code)
+	jobs.Delete(p.pid)
+	// The program is gone: close the console, so its output ends (the
+	// reader sees EOF once the last of it is read).
+	go p.conn.closeConsole()
+	return int(code)
+}
+
+func (p *conProcess) Hangup() {
+	windows.TerminateJobObject(p.job, 1)
+}
+
+var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+// sameSession: pid is alive and in the job of the program leader started.
+func sameSession(leader, pid int) bool {
+	job, ok := jobs.Load(leader)
+	if !ok {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	if ev, _ := windows.WaitForSingleObject(h, 0); ev != uint32(windows.WAIT_TIMEOUT) {
+		return false // exited
+	}
+	var in int32
+	r, _, _ := procIsProcessInJob.Call(uintptr(h), uintptr(job.(windows.Handle)), uintptr(unsafe.Pointer(&in)))
+	return r != 0 && in != 0
+}
+
+func processAlive(pid int) bool {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	ev, _ := windows.WaitForSingleObject(h, 0)
+	return ev == uint32(windows.WAIT_TIMEOUT)
+}

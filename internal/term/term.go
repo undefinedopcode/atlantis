@@ -9,17 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	ghostty "go.mitchellh.com/libghostty"
 )
 
@@ -46,8 +43,8 @@ type Event struct {
 // Terminal is a running block.
 type Terminal struct {
 	mu         sync.Mutex
-	file       *os.File
-	cmd        *exec.Cmd
+	pty        ptyConn
+	proc       ptyProcess
 	vt         *ghostty.Terminal
 	mouse      *ghostty.MouseEncoder
 	in         *writer
@@ -117,12 +114,9 @@ func Start(o Options) (*Terminal, error) {
 	if len(argv) == 0 {
 		shell := o.Shell
 		if shell == "" {
-			shell = "/bin/sh"
+			shell = defaultShell
 		}
-		// A login shell, as a terminal window starts one: "-zsh" as argv[0].
-		cmd := exec.Command(shell)
-		cmd.Args = []string{"-" + baseName(shell)}
-		return start(cmd, o)
+		return start(shellCommand(shell), o)
 	}
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
@@ -173,7 +167,7 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 		env = append(env, resumeEnv+"="+o.ResumeToken)
 	}
 	cmd.Env = append(env, o.Env...)
-	t := &Terminal{cmd: cmd, cols: o.Cols, rows: o.Rows, cellW: 8, cellH: 16, streams: map[*Stream]bool{},
+	t := &Terminal{cols: o.Cols, rows: o.Rows, cellW: 8, cellH: 16, streams: map[*Stream]bool{},
 		outputDone: make(chan struct{}), resumeToken: o.ResumeToken, resume: map[int]*ResumeRecord{},
 		resumeTime: map[int]int64{}}
 	vt, err := ghostty.NewTerminal(
@@ -203,13 +197,13 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 		return nil, err
 	}
 	t.vt = vt
-	file, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(o.Cols), Rows: uint16(o.Rows)})
+	conn, proc, err := startPty(cmd, o.Cols, o.Rows)
 	if err != nil {
 		vt.Close()
 		return nil, err
 	}
-	t.file = file
-	t.in = newWriter(file)
+	t.pty, t.proc = conn, proc
+	t.in = newWriter(conn)
 	t.in.onWrite = t.pokeForeground
 	return t, nil
 }
@@ -219,12 +213,8 @@ func (t *Terminal) Run() {
 	go t.readOutput()
 	t.pokeForeground() // generation 1, even for a program that never writes
 	go func() {
-		t.cmd.Wait()
+		code := t.proc.Wait()
 		<-t.outputDone
-		code := t.cmd.ProcessState.ExitCode()
-		if ws, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			code = 128 + int(ws.Signal())
-		}
 		t.mu.Lock()
 		t.exit = &code
 		for s := range t.streams {
@@ -243,7 +233,7 @@ func (t *Terminal) readOutput() {
 	defer close(t.outputDone)
 	buf := make([]byte, 32<<10)
 	for {
-		n, err := t.file.Read(buf)
+		n, err := t.pty.Read(buf)
 		if n > 0 {
 			t.mu.Lock()
 			if t.closed {
@@ -289,11 +279,11 @@ func (t *Terminal) Close() {
 		s.end(true)
 	}
 	t.streams = nil
-	if t.exit == nil && t.cmd.Process != nil {
-		syscall.Kill(-t.cmd.Process.Pid, syscall.SIGHUP)
+	if t.exit == nil {
+		t.proc.Hangup()
 	}
 	t.in.close()
-	t.file.Close()
+	t.pty.Close()
 	if t.mouse != nil {
 		t.mouse.Close()
 	}
@@ -453,8 +443,7 @@ func (t *Terminal) applySizeLocked(cols, rows, cellW, cellH int) (bool, error) {
 	if cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH {
 		return false, nil
 	}
-	if err := pty.Setsize(t.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows),
-		X: uint16(min(cols*cellW, math.MaxUint16)), Y: uint16(min(rows*cellH, math.MaxUint16))}); err != nil {
+	if err := t.pty.Resize(cols, rows, cols*cellW, rows*cellH); err != nil {
 		return false, err
 	}
 	if err := t.vt.Resize(uint16(cols), uint16(rows), uint32(cellW), uint32(cellH)); err != nil {
@@ -497,10 +486,7 @@ func (t *Terminal) Pwd() string {
 
 // Pid is the program's process id.
 func (t *Terminal) Pid() int {
-	if t.cmd.Process == nil {
-		return 0
-	}
-	return t.cmd.Process.Pid
+	return t.proc.Pid()
 }
 
 // Foreground is the PTY's foreground process group.
@@ -515,7 +501,7 @@ func (t *Terminal) foregroundLocked() int {
 	if t.closed || t.exit != nil {
 		return 0
 	}
-	pgrp, err := tcgetpgrp(t.file)
+	pgrp, err := t.pty.Foreground()
 	if err != nil {
 		return 0
 	}

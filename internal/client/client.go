@@ -79,13 +79,13 @@ func (e *DialError) Unwrap() error { return e.Err }
 
 // Endpoint is where a server is.
 type Endpoint struct {
-	Socket string // a Unix socket path, or
+	Socket string // a Unix socket path (on Windows, a pipe: \\.\pipe\NAME), or
 	URL    string // a ws:// or wss:// URL of /api/control
 }
 
 func (e Endpoint) String() string {
 	if e.Socket != "" {
-		return "unix://" + e.Socket
+		return localString(e.Socket)
 	}
 	return e.URL
 }
@@ -94,6 +94,9 @@ func (e Endpoint) String() string {
 // http(s)://host[:port], or host:port (ws://). A path on a URL is replaced
 // by /api/control.
 func ParseEndpoint(s, defaultSocket string) (Endpoint, error) {
+	if ep, ok, err := parseLocal(s); ok {
+		return ep, err
+	}
 	switch {
 	case s == "":
 		return Endpoint{Socket: defaultSocket}, nil
@@ -186,7 +189,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		sock := ep.Socket
 		opts.HTTPClient = &http.Client{Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+				return DialLocal(ctx, sock)
 			}}}
 		target = "ws://localhost/api/control"
 	}

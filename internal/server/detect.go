@@ -1,7 +1,6 @@
 package server
 
 import (
-	"syscall"
 	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/model"
@@ -68,7 +67,7 @@ func (s *Server) detectIn(t *term.Terminal, rules *resume.Rules, now time.Time) 
 // command line was read when it was found.
 func (s *Server) detectedVerdict(t *term.Terminal, r term.ResumeRecord) (resume.Verdict, bool) {
 	p := resume.Live(r.Pid, t.Pid())
-	if syscall.Kill(r.Pid, 0) != nil {
+	if !processAlive(r.Pid) {
 		p.Parent = nil
 	}
 	return s.resumeRules.Load().Detect(r.Argv, r.Cwd, p)

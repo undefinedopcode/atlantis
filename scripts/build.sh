@@ -10,6 +10,8 @@
 # headers rarely match the Go binding.
 #
 #   scripts/build.sh            build bin/atlantis for this machine
+#   GOOS=windows scripts/build.sh   bin/atlantis.exe for Windows (x86-64),
+#                               cross-compiled with Zig as the C compiler
 #   scripts/build.sh env        print the environment for go build/test/vet
 #   eval "$(scripts/build.sh env)"; go test ./...
 set -euo pipefail
@@ -28,16 +30,24 @@ case "$target" in
   linux-arm64) zig_target=aarch64-linux-gnu ;;
   darwin-arm64) zig_target=aarch64-macos ;;
   darwin-amd64) zig_target=x86_64-macos ;;
+  windows-amd64) zig_target=x86_64-windows-gnu ;;
   *) echo "Unsupported target: $target" >&2; exit 1 ;;
 esac
+# Zig names the static library for the target's toolchain.
+lib_name=libghostty-vt.a
+exe=atlantis
+if [[ $target == windows-* ]]; then
+  lib_name=ghostty-vt-static.lib
+  exe=atlantis.exe
+fi
 mkdir -p "$build_dir"
 if [[ -n ${GHOSTTY_PREFIX:-} ]]; then
-  need_build=$([[ -f "$GHOSTTY_PREFIX/lib/libghostty-vt.a" ]] && echo no || echo yes)
+  need_build=$([[ -f "$GHOSTTY_PREFIX/lib/$lib_name" ]] && echo no || echo yes)
 else
   export GHOSTTY_PREFIX="$build_dir/ghostty-$target"
   # A build of another revision (or one from before REVISION was written)
   # doesn't match go.mod's binding: start again.
-  if [[ -f "$GHOSTTY_PREFIX/lib/libghostty-vt.a" && $(cat "$GHOSTTY_PREFIX/REVISION" 2>/dev/null) == "$revision" ]]; then
+  if [[ -f "$GHOSTTY_PREFIX/lib/$lib_name" && $(cat "$GHOSTTY_PREFIX/REVISION" 2>/dev/null) == "$revision" ]]; then
     need_build=no
   else
     need_build=yes
@@ -79,19 +89,25 @@ cat > "$PKG_CONFIG" <<'SH'
 for arg in "$@"; do
   case "$arg" in
     --cflags) printf '%s\n' "-I${GHOSTTY_PREFIX:?}/include"; exit 0 ;;
-    --libs) printf '%s\n' "${GHOSTTY_PREFIX:?}/lib/libghostty-vt.a"; exit 0 ;;
+    --libs) printf '%s\n' "${GHOSTTY_PREFIX:?}/lib/${GHOSTTY_LIB:?}"; exit 0 ;;
     --modversion) echo 0.1.0-dev; exit 0 ;;
   esac
 done
 exit 0
 SH
 chmod +x "$PKG_CONFIG"
-export CGO_ENABLED=1
+export CGO_ENABLED=1 GHOSTTY_LIB="$lib_name"
+# Windows from elsewhere: Zig's C compiler for the target (cgo needs one).
+if [[ $target == windows-* && $(uname -s) != MINGW* && $(uname -s) != MSYS* && -z ${CC:-} ]]; then
+  zig=${ZIG:-zig}
+  export CC="$zig cc -target $zig_target"
+fi
 
 if [[ ${1:-} == env ]]; then
-  printf 'export GHOSTTY_PREFIX=%q PKG_CONFIG=%q CGO_ENABLED=1\n' "$GHOSTTY_PREFIX" "$PKG_CONFIG"
+  printf 'export GHOSTTY_PREFIX=%q GHOSTTY_LIB=%q PKG_CONFIG=%q CGO_ENABLED=1\n' "$GHOSTTY_PREFIX" "$lib_name" "$PKG_CONFIG"
+  [[ -n ${CC:-} ]] && printf 'export CC=%q\n' "$CC"
   exit 0
 fi
 mkdir -p "$root/bin"
-go build -trimpath -o "$root/bin/atlantis" ./cmd/atlantis
-echo "$root/bin/atlantis"
+go build -trimpath -o "$root/bin/$exe" ./cmd/atlantis
+echo "$root/bin/$exe"

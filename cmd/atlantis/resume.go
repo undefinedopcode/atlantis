@@ -39,7 +39,7 @@ func resumeHelper(args []string) int {
 	}
 	if r.AfterPid > 0 {
 		deadline := time.Now().Add(10 * time.Second)
-		for syscall.Kill(r.AfterPid, 0) == nil {
+		for processAlive(r.AfterPid) {
 			if time.Now().After(deadline) {
 				fmt.Fprintf(os.Stderr, "atlantis: not resuming %s: process %d is still running\n", r.Argv[0], r.AfterPid)
 				return 1

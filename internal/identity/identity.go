@@ -1,4 +1,5 @@
-// Package identity says who is calling: a Unix socket peer (by uid), or an
+// Package identity says who is calling: a Unix socket peer (by uid), or on
+// Windows a named pipe's (by the account's SID), or an
 // anonymous TCP caller. Rex trusts callers by how they connect; nothing is
 // sent in the protocol itself. Tickets and resume tokens are bound to the
 // principal that got them.
@@ -17,7 +18,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -89,15 +89,8 @@ func (p Policy) From(r *http.Request) (Principal, error) {
 		return pr, nil
 	}
 	c, _ := r.Context().Value(connKey{}).(net.Conn)
-	if uc, ok := c.(*net.UnixConn); ok {
-		uid, err := peerUID(uc)
-		if err != nil {
-			return Principal{}, fmt.Errorf("unix peer credentials: %w", err)
-		}
-		if uid != os.Getuid() {
-			return Principal{}, fmt.Errorf("unix peer uid %d is not the server's", uid)
-		}
-		return Principal{Kind: "unix", UID: uid}, nil
+	if pr, ok, err := localPeer(c); ok {
+		return pr, err
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

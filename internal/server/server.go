@@ -155,10 +155,7 @@ func (s *Server) SetListeners(f func() []any) {
 // New makes a server.
 func New(o Options) *Server {
 	if o.Shell == "" {
-		o.Shell = os.Getenv("SHELL")
-	}
-	if o.Shell == "" {
-		o.Shell = "/bin/sh"
+		o.Shell = defaultShell()
 	}
 	if o.Logf == nil {
 		o.Logf = log.Printf

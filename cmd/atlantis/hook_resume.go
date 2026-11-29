@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/undefinedopcode/atlantis/internal/proc"
 	"github.com/undefinedopcode/atlantis/internal/resume"
 )
@@ -110,20 +108,6 @@ func claudeResumeReport(in hookInput, token string, now time.Time) (string, stri
 	}
 	mac := sha256.Sum256([]byte(body + ":" + token))
 	return "\x1b]7577;" + body + ":mac=" + hex.EncodeToString(mac[:]) + "\x1b\\", ""
-}
-
-// terminalOf opens the terminal to report on: Claude Code's own (the hook
-// has none of its own: it runs in a session of its own), else ours.
-func terminalOf(pid int) (*os.File, error) {
-	if t := proc.TTY(pid); t != "" {
-		if f, err := os.OpenFile(t, os.O_WRONLY|unix.O_NOCTTY, 0); err == nil {
-			return f, nil
-		}
-	}
-	if f, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
-		return f, nil
-	}
-	return nil, fmt.Errorf("no terminal to report on (claude's, pid %d, or the hook's)", pid)
 }
 
 // reportClaudeResume does it; why it didn't goes to the log with

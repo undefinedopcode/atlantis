@@ -11,11 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/sys/unix"
 )
 
 // Program resume (OSC 7577), as Superlogical's spec (version 0.5) has it:
@@ -338,8 +335,7 @@ func (t *Terminal) ownsPid(pid int) bool {
 	if pid <= 0 || leader <= 0 {
 		return false
 	}
-	sid, err := unix.Getsid(pid)
-	return err == nil && sid == leader
+	return sameSession(leader, pid)
 }
 
 func (t *Terminal) removeResume(pid int, reason string) {
@@ -413,7 +409,7 @@ func (t *Terminal) pruneResumeLocked() {
 		if r.Source == "detected" {
 			continue
 		}
-		if t.exit != nil || !t.ownsPid(pid) || syscall.Kill(pid, 0) != nil {
+		if t.exit != nil || !t.ownsPid(pid) || !processAlive(pid) {
 			t.removeResume(pid, "exited")
 		}
 	}

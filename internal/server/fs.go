@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -242,12 +241,10 @@ func (s *Server) fsUploadBeginLocked(c *client, v *model.Session, b *model.Block
 	if !u.into {
 		where = filepath.Dir(p)
 	}
-	if syscall.Access(where, 2 /* W_OK */) != nil {
+	if !canWrite(where) {
 		return nil, bad(where + ": the server may not write there")
 	}
-	var st syscall.Statfs_t
-	if syscall.Statfs(where, &st) == nil {
-		free := int64(st.Bavail) * int64(st.Bsize)
+	if free, ok := freeSpace(where); ok {
 		if size > free-fsSpare {
 			return nil, &apiError{"too_large", fmt.Sprintf("too large: the upload needs %d bytes and must leave %d free, but %s has %d free",
 				size, int64(fsSpare), where, free)}
@@ -703,7 +700,7 @@ func (s *Server) fsDownloadBeginLocked(c *client, v *model.Session, b *model.Blo
 			case !fi.IsDir() && !fi.Mode().IsRegular():
 				return nil, bad(m + ": is not a file or a directory, so it cannot be copied")
 			}
-			if syscall.Access(m, 4 /* R_OK */) != nil {
+			if !canRead(m) {
 				return nil, bad(m + ": the server may not read it")
 			}
 			name := filepath.Base(m)

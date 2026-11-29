@@ -1,10 +1,8 @@
 package term
 
 import (
-	"os"
+	"io"
 	"sync"
-
-	"golang.org/x/sys/unix"
 )
 
 // writer queues input for the PTY so a program that isn't reading never
@@ -23,7 +21,7 @@ type writer struct {
 // maxQueued bounds input waiting for a program that has stopped reading.
 const maxQueued = 4 << 20
 
-func newWriter(f *os.File) *writer {
+func newWriter(f io.Writer) *writer {
 	w := &writer{}
 	w.cond = sync.NewCond(&w.mu)
 	go func() {
@@ -70,8 +68,4 @@ func (w *writer) close() {
 	w.closed = true
 	w.cond.Broadcast()
 	w.mu.Unlock()
-}
-
-func tcgetpgrp(f *os.File) (int, error) {
-	return unix.IoctlGetInt(int(f.Fd()), unix.TIOCGPGRP)
 }

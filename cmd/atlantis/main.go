@@ -24,6 +24,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"flag"
@@ -244,39 +245,37 @@ func serve(args []string) {
 		log.Fatal("--tls-cert and --tls-key are for https:// endpoints, and there are none")
 	}
 	if *socket != "" {
-		if err := os.MkdirAll(filepath.Dir(*socket), 0o700); err != nil {
-			log.Fatal(err)
-		}
-		// A stale socket from a server that's gone: only if nobody answers.
-		if c, err := net.Dial("unix", *socket); err == nil {
-			c.Close()
-			log.Fatalf("%s: another server is listening", *socket)
-		}
-		os.Remove(*socket)
-		l, err := net.Listen("unix", *socket)
+		// The Unix socket (on Windows, the named pipe).
+		l, endpoint, transport, cleanup, err := listenLocal(*socket)
 		if err != nil {
 			log.Fatal(err)
 		}
-		os.Chmod(*socket, 0o600)
-		defer os.Remove(*socket)
+		defer cleanup()
 		listeners, proxied = append(listeners, l), append(proxied, false)
-		names = append(names, "unix://"+*socket)
+		names = append(names, endpoint)
 		// The socket is the primary endpoint, as Rex lists it: first.
-		described = append([]listenerInfo{{endpoint: "unix://" + *socket, address: *socket, transport: "unix",
+		described = append([]listenerInfo{{endpoint: endpoint, address: *socket, transport: transport,
 			admission: "peer_credentials", primary: true}}, described...)
 	}
-	if len(described) > 0 && described[0].transport != "unix" {
+	if len(described) > 0 && !described[0].primary {
 		described[0].primary = true
 	}
 	if len(listeners) == 0 {
 		log.Fatal("nothing to listen on: give --listen or --socket")
 	}
+	// Signals for the server (and its own stop, server.stop).
+	sig := make(chan os.Signal, 1)
 	accountsGiven := false // then the file must exist
 	flag.Visit(func(f *cliFlag) { accountsGiven = accountsGiven || f.Name == "accounts" })
 	srv := server.New(server.Options{Shell: *shell, NoFS: *noFS, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
-		Stop:         func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) },
+		Stop: func() {
+			select {
+			case sig <- syscall.SIGTERM:
+			default:
+			}
+		},
 		AccountsPath: *accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *keysPath,
 		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath, ProxyConfigPath: *proxyPath, OIDCConfigPath: *oidcPath})
 	if err := srv.LoadAccounts(); err != nil {
@@ -364,7 +363,6 @@ func serve(args []string) {
 		}(l, map[bool]*http.Server{false: hs, true: hp}[proxied[i]])
 	}
 
-	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	for s := range sig {
 		if s != syscall.SIGHUP {
@@ -385,13 +383,6 @@ func serve(args []string) {
 	defer cancel()
 	hs.Shutdown(ctx)
 	hp.Shutdown(ctx)
-}
-
-func defaultSocket() string {
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		return filepath.Join(dir, "atlantis", "control.sock")
-	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("atlantis-%d", os.Getuid()), "control.sock")
 }
 
 func defaultStateDir() string {
@@ -419,12 +410,7 @@ func hostID(dir string) (string, error) {
 		return "", err
 	}
 	var b [16]byte
-	f, err := os.Open("/dev/urandom")
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	if _, err := f.Read(b[:]); err != nil {
+	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
 	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])

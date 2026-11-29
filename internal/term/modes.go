@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	ghostty "go.mitchellh.com/libghostty"
-	"golang.org/x/sys/unix"
 )
 
 // The modes a program can set, named as Ghostty names them, ANSI modes
@@ -96,19 +95,15 @@ func (t *Terminal) Modes() (map[string]any, error) {
 // and signal-key settings, which the program in it sets.
 func (t *Terminal) InputMode() (map[string]any, error) {
 	t.mu.Lock()
-	f := t.file
+	p := t.pty
 	closed := t.closed
 	t.mu.Unlock()
-	if closed || f == nil {
+	if closed || p == nil {
 		return nil, ErrClosed
 	}
-	tio, err := unix.IoctlGetTermios(int(f.Fd()), ioctlGetTermios)
+	echo, canonical, signals, err := p.InputMode()
 	if err != nil {
 		return nil, fmt.Errorf("reading the terminal's input mode: %w", err)
 	}
-	return map[string]any{
-		"echo":      tio.Lflag&unix.ECHO != 0,
-		"canonical": tio.Lflag&unix.ICANON != 0,
-		"signals":   tio.Lflag&unix.ISIG != 0,
-	}, nil
+	return map[string]any{"echo": echo, "canonical": canonical, "signals": signals}, nil
 }

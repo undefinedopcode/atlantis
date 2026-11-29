@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,8 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/undefinedopcode/atlantis/internal/client"
 )
 
 // dialStdio relays stdin/stdout to the server's Unix socket: the far end of
@@ -34,7 +36,7 @@ func dialStdio(args []string) int {
 		fmt.Fprintln(os.Stderr, "atlantis:", err)
 		return 2
 	}
-	conn, err := net.Dial("unix", sock)
+	conn, err := client.DialLocal(context.Background(), sock)
 	if err != nil && *autostart && *endpoint == "" {
 		if err = startServer(sock); err == nil {
 			conn, err = waitDial(sock, 10*time.Second)
@@ -109,10 +111,16 @@ func startDetached(args []string, stateDir string, maxLog int64) (int, error) {
 		return 0, err
 	}
 	defer logf.Close()
-	cmd := exec.Command(exe, append([]string{"serve"}, args...)...)
-	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	var cmd *exec.Cmd
+	for _, attr := range detachedAttrs() {
+		cmd = exec.Command(exe, append([]string{"serve"}, args...)...)
+		cmd.Stdout, cmd.Stderr = logf, logf
+		cmd.SysProcAttr = attr
+		if err = cmd.Start(); err == nil {
+			break
+		}
+	}
+	if err != nil {
 		return 0, err
 	}
 	pid := cmd.Process.Pid
@@ -124,7 +132,7 @@ func startDetached(args []string, stateDir string, maxLog int64) (int, error) {
 func waitDial(sock string, d time.Duration) (net.Conn, error) {
 	deadline := time.Now().Add(d)
 	for {
-		c, err := net.Dial("unix", sock)
+		c, err := client.DialLocal(context.Background(), sock)
 		if err == nil || time.Now().After(deadline) {
 			return c, err
 		}
