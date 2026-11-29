@@ -121,6 +121,14 @@ type Server struct {
 	policy       *accounts.Policy   // the accounts file in force; nil: none (accounts.go)
 	self         accounts.User      // the account this server runs as
 	live         map[*live]struct{} // admitted connections, for revoking
+	listeners    func() []any       // server.status's listeners (API revision 12); nil: not told
+}
+
+// SetListeners tells the server what it listens on, for server.status.
+func (s *Server) SetListeners(f func() []any) {
+	s.mu.Lock()
+	s.listeners = f
+	s.mu.Unlock()
 }
 
 // New makes a server.
@@ -631,7 +639,14 @@ func (s *Server) status() object {
 	return object{"api_revision": apiRevision, "api_min_revision": apiMinRevision,
 		"pid": os.Getpid(), "instance_id": s.instanceID, "host_id": s.hostID, "started_at": s.started,
 		"session_count": len(s.sessions), "server": "atlantis", "version": Version, "exit_empty": false,
-		"config": s.configInfoLocked(), "tailscale": s.tailscaleStatus()}
+		"config": s.configInfoLocked(), "tailscale": s.tailscaleStatus(), "listeners": s.listenersView()}
+}
+
+func (s *Server) listenersView() []any {
+	if s.listeners == nil {
+		return []any{}
+	}
+	return s.listeners()
 }
 
 func (s *Server) version() object {

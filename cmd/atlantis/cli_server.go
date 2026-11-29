@@ -69,8 +69,24 @@ func cmdServerStatus(c *cli, args []string) error {
 		}
 		fmt.Fprintf(tw, "tailscale\t%s\n", line)
 	}
+	for _, raw := range asList(st["listeners"]) {
+		l := asObject(raw)
+		line := str(l, "endpoint")
+		if l["primary"] == true {
+			line += " (primary)"
+		}
+		if t := asObject(l["tls"]); t != nil {
+			line += fmt.Sprintf("\n\t  certificate until %s, SHA-256 %s", str(t, "not_after"), str(t, "sha256"))
+		}
+		fmt.Fprintf(tw, "listening\t%s\n", line)
+	}
 	fmt.Fprintf(tw, "endpoint\t%s\n", endpointText(c))
 	return tw.Flush()
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
 }
 
 // num shows a JSON number as it was meant: 2170863, not 2.170863e+06.

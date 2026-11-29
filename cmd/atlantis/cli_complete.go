@@ -56,7 +56,8 @@ var globalFlags = map[string]bool{"S": true, "server": true, "timeout": true, "C
 // serveFlags: atlantis serve's, for server start (whose -h would exit).
 var serveFlags = map[string]bool{"listen": true, "socket": true, "allow-anonymous": false, "shell": true,
 	"restore": false, "program-resume": false, "config": true, "state-dir": true, "tailscale": false,
-	"tailscale-hostname": true, "tailscale-members": false, "log-max-size": true, "json": false}
+	"tailscale-hostname": true, "tailscale-members": false, "log-max-size": true, "json": false,
+	"extra-listen": true, "tls-cert": true, "tls-key": true, "accounts": true, "no-fs": false, "trace": true}
 
 type flagInfo struct {
 	takesValue bool

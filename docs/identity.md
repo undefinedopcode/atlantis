@@ -6,7 +6,7 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 | Transport | Principal | Rule |
 |---|---|---|
 | Unix socket (`--socket`, default `$XDG_RUNTIME_DIR/atlantis/control.sock`, mode 0600) | `unix`, by peer uid | the peer's uid must be the server's |
-| TCP (`--listen`, default `127.0.0.1:51433`) | `anonymous` | loopback only, unless `--allow-anonymous` |
+| TCP (`--listen`, default `127.0.0.1:51433`, and `--extra-listen`; plain HTTP, or TLS for `https://` endpoints) | `anonymous` | loopback only, unless `--allow-anonymous` |
 | ssh, through `dial-stdio` | `unix`, as the ssh login | as the Unix socket: the login must be the server's user |
 | Tailscale (`--tailscale`, or `server.tailscale.enable`) | `tailscale`, by tailnet user (a tagged node is its own) | the account that enrolled the node only; other accounts and tagged nodes get 403, unless `allow_tailnet_members` |
 
@@ -72,6 +72,38 @@ While a file is in force:
   taken up. A file that fails to load at start stops the server, as does
   a missing one named with `--accounts`.
 - `atlantis config check` checks it and lists who may use your account.
+
+## TLS
+
+`--listen` and `--extra-listen` (repeatable) take `HOST:PORT` or, as Rex
+spells endpoints, `http://HOST[:PORT]` or `https://HOST[:PORT]` (port 7297,
+Rex's, when none is given: a Rex client given a bare host name tries https
+on 443, then https on 7297, then http on 7297). An `https://` endpoint
+needs a certificate:
+
+    atlantis serve --listen https://0.0.0.0 --allow-anonymous \
+        --tls-cert /etc/letsencrypt/live/build.example/fullchain.pem \
+        --tls-key /etc/letsencrypt/live/build.example/privkey.pem
+
+- PEM files, the certificate with its chain. TLS 1.2 or later, HTTP/1.1.
+- A renewed certificate is taken up within seconds of the files changing
+  (certbot, step-ca), and on SIGHUP. A renewal that fails to load keeps
+  the certificate in use and is logged; so is a certificate within 14 days
+  of expiring, at start and twice a day.
+- The certificate's names, end date and SHA-256 are logged at start and
+  listed in `server.status` (`listeners[].tls`, atlantis's own field) and
+  `atlantis server status`. Check a self-signed certificate's SHA-256 there
+  before trusting it in a client (PuddleJumper offers to, as ssh does a
+  host key).
+- Callers on a TLS endpoint are anonymous, as on plain TCP: TLS hides the
+  traffic, it doesn't say who is calling. Beyond loopback that still needs
+  `--allow-anonymous`, and an accounts file can limit them to `anonymous`
+  entries.
+- `server.status` lists every listener as Rex does (`endpoint`,
+  `addresses`, `transport`, `admission`, `primary`), the Unix socket first.
+- Rex's own server has no TLS endpoint: it gets HTTPS from Tailscale only.
+  A TLS-terminating proxy (Caddy, nginx) in front of a loopback listener
+  works for both.
 
 ## ssh
 

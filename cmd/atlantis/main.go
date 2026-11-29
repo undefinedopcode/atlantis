@@ -1,7 +1,8 @@
 // Command atlantis is a Rex server.
 //
 //	atlantis [serve] [--listen 127.0.0.1:51433] [--socket PATH] [--allow-anonymous]
-//	         [--shell PATH] [--state-dir DIR]
+//	         [--extra-listen ENDPOINT]... [--tls-cert FILE --tls-key FILE]
+//	         [--accounts FILE] [--shell PATH] [--state-dir DIR]
 //	         [--tailscale [--tailscale-hostname NAME] [--tailscale-members]]
 //
 // Tailscale, once enabled (by --tailscale, or server.tailscale.enable over
@@ -22,6 +23,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,6 +42,7 @@ import (
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
 	"github.com/undefinedopcode/atlantis/internal/tailnet"
+	"github.com/undefinedopcode/atlantis/internal/tlsfile"
 )
 
 func main() {
@@ -78,12 +81,71 @@ func unknownCommand(word string) {
 	os.Exit(1)
 }
 
+// endpoint is a TCP listener's address, from --listen: HOST:PORT (plain
+// HTTP), or Rex's spelling, http://HOST[:PORT] or https://HOST[:PORT] (port
+// 7297, Rex's, when none is given).
+type endpoint struct {
+	addr string
+	tls  bool
+}
+
+func parseEndpoint(spec string) (endpoint, error) {
+	scheme, rest, found := strings.Cut(spec, "://")
+	if !found {
+		if _, _, err := net.SplitHostPort(spec); err != nil {
+			return endpoint{}, fmt.Errorf("want HOST:PORT, http://HOST[:PORT] or https://HOST[:PORT]")
+		}
+		return endpoint{addr: spec}, nil
+	}
+	if scheme != "http" && scheme != "https" {
+		return endpoint{}, fmt.Errorf("%s endpoints aren't TCP (use --socket for a Unix socket)", scheme)
+	}
+	rest = strings.TrimSuffix(rest, "/")
+	if strings.ContainsAny(rest, "/?#@") {
+		return endpoint{}, fmt.Errorf("an endpoint is a host and port, without a path or account")
+	}
+	if _, _, err := net.SplitHostPort(rest); err != nil {
+		rest = net.JoinHostPort(strings.Trim(rest, "[]"), "7297")
+	}
+	return endpoint{addr: rest, tls: scheme == "https"}, nil
+}
+
+// listenerInfo is one listener, as server.status lists it.
+type listenerInfo struct {
+	endpoint, address, transport, admission string
+	primary                                 bool
+	tls                                     *tlsfile.Pair
+}
+
+func describeListeners(ls []listenerInfo) []any {
+	out := []any{}
+	for _, l := range ls {
+		o := map[string]any{"endpoint": l.endpoint, "addresses": []any{l.address}, "transport": l.transport,
+			"admission": l.admission}
+		if l.primary {
+			o["primary"] = true
+		}
+		if l.tls != nil {
+			o["tls"] = l.tls.Status() // atlantis's own: the certificate in use
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
 // cliFlag names flag.Flag where serve's flag set hides the package.
 type cliFlag = flag.Flag
 
 func serve(args []string) {
 	flag := flag.NewFlagSet("atlantis", flag.ExitOnError)
-	listen := flag.String("listen", "127.0.0.1:51433", "TCP address for anonymous callers (empty: none)")
+	listen := flag.String("listen", "127.0.0.1:51433", "TCP endpoint: HOST:PORT or http://HOST[:PORT], or https://HOST[:PORT] with --tls-cert (port 7297 if none; empty: none)")
+	var extraListen []string
+	flag.Func("extra-listen", "also listen on this TCP endpoint, as --listen (repeatable)", func(v string) error {
+		extraListen = append(extraListen, v)
+		return nil
+	})
+	tlsCert := flag.String("tls-cert", "", "the certificate (PEM, with its chain) for https:// endpoints; reloaded when it changes and on SIGHUP")
+	tlsKey := flag.String("tls-key", "", "the certificate's private key (PEM)")
 	socket := flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
 	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
 	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
@@ -125,12 +187,38 @@ func serve(args []string) {
 	// Listening comes first: a server already here (its socket, its port)
 	// stops this one before it restores any session or starts any program.
 	var listeners []net.Listener
-	if *listen != "" {
-		l, err := net.Listen("tcp", *listen)
+	var names []string // for the log
+	var described []listenerInfo
+	var pair *tlsfile.Pair
+	for _, spec := range append([]string{*listen}, extraListen...) {
+		if spec == "" {
+			continue
+		}
+		ep, err := parseEndpoint(spec)
+		if err != nil {
+			log.Fatalf("--listen %s: %v", spec, err)
+		}
+		if ep.tls && pair == nil {
+			if *tlsCert == "" || *tlsKey == "" {
+				log.Fatalf("--listen %s: an https endpoint needs --tls-cert and --tls-key", spec)
+			}
+			if pair, err = tlsfile.Load(*tlsCert, *tlsKey, log.Printf); err != nil {
+				log.Fatal(err)
+			}
+		}
+		l, err := net.Listen("tcp", ep.addr)
 		if err != nil {
 			log.Fatal(err)
 		}
-		listeners = append(listeners, l)
+		info := listenerInfo{endpoint: spec, address: l.Addr().String(), transport: "tcp", admission: "anonymous"}
+		if ep.tls {
+			l, info.tls = tls.NewListener(l, pair.Config()), pair
+		}
+		listeners, described = append(listeners, l), append(described, info)
+		names = append(names, map[bool]string{true: "https", false: "http"}[ep.tls]+"://"+l.Addr().String())
+	}
+	if pair == nil && (*tlsCert != "" || *tlsKey != "") {
+		log.Fatal("--tls-cert and --tls-key are for https:// endpoints, and there are none")
 	}
 	if *socket != "" {
 		if err := os.MkdirAll(filepath.Dir(*socket), 0o700); err != nil {
@@ -149,6 +237,13 @@ func serve(args []string) {
 		os.Chmod(*socket, 0o600)
 		defer os.Remove(*socket)
 		listeners = append(listeners, l)
+		names = append(names, "unix://"+*socket)
+		// The socket is the primary endpoint, as Rex lists it: first.
+		described = append([]listenerInfo{{endpoint: "unix://" + *socket, address: *socket, transport: "unix",
+			admission: "peer_credentials", primary: true}}, described...)
+	}
+	if len(described) > 0 && described[0].transport != "unix" {
+		described[0].primary = true
 	}
 	if len(listeners) == 0 {
 		log.Fatal("nothing to listen on: give --listen or --socket")
@@ -189,6 +284,7 @@ func serve(args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	srv.SetListeners(func() []any { return describeListeners(described) })
 	srv.SetTailnet(node)
 	node.SetAdmitAll(srv.AccountsActive)
 	defer node.Close()
@@ -201,8 +297,15 @@ func serve(args []string) {
 	}
 	hs := &http.Server{Handler: srv.Handler(), ConnContext: identity.ConnContext, ReadHeaderTimeout: 10 * time.Second}
 
-	for _, l := range listeners {
-		log.Printf("atlantis %s listening on %s %s", server.Version, l.Addr().Network(), l.Addr())
+	if pair != nil {
+		go func() { // the expiry warning, now and then
+			for range time.Tick(12 * time.Hour) {
+				pair.Check()
+			}
+		}()
+	}
+	for i, l := range listeners {
+		log.Printf("atlantis %s listening on %s", server.Version, names[i])
 		go func(l net.Listener) {
 			if err := hs.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Fatal(err)
@@ -218,6 +321,11 @@ func serve(args []string) {
 		}
 		r := srv.ReloadConfig()
 		log.Printf("config reloaded (generation %v)", r["generation"])
+		if pair != nil {
+			if err := pair.Reload(); err != nil {
+				log.Printf("%v (keeping the certificate in use)", err)
+			}
+		}
 	}
 	log.Print("shutting down")
 	srv.Close()
