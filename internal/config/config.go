@@ -74,6 +74,12 @@ func DefaultPath() string {
 	return filepath.Join(dir, "rex", "init.lua")
 }
 
+// DefaultAccountsPath is the accounts file, beside the configuration's
+// default place: $XDG_CONFIG_HOME/rex/accounts.jsonc.
+func DefaultAccountsPath() string {
+	return filepath.Join(filepath.Dir(DefaultPath()), "accounts.jsonc")
+}
+
 // Host is what an action reaches while it runs: the server, as the client
 // that ran it.
 type Host interface {

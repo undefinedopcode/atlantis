@@ -282,7 +282,7 @@ server elsewhere, only the layout and directories come over.
 
 | | |
 |---|---|
-| `config check [PATH]` | loads it here as the server would (default `$REX_CONFIG`, else `~/.config/rex/init.lua`) and lists its actions, bindings, resume rules and diagnostics; exit 1 if it fails to load |
+| `config check [PATH]` | loads it here as the server would (default `$REX_CONFIG`, else `~/.config/rex/init.lua`) and lists its actions, bindings, resume rules and diagnostics, then checks the accounts file beside it (or `--accounts FILE`) and says who may use your account; exit 1 if either fails to load |
 | `config reload` | the server reads its configuration again and clients fetch their keymaps; exit 1 if it fails to load (the previous one stays). Local only |
 
 ## Exit status

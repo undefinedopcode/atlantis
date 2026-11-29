@@ -18,6 +18,60 @@ the protocol. atlantis follows the rules settled for tuxosaurus.
 - Requests carrying an `Origin` header (browsers) are refused with 403.
 - Only a Unix-socket caller may change Tailscale settings
   (`server.tailscale.*`); anyone else gets `forbidden`.
+- A client may name the account it wants, as Rex clients do for
+  `https://ACCOUNT@host` (a `rex.as.ACCOUNT` WebSocket subprotocol beside
+  the protocol itself). atlantis serves only the account it runs as:
+  another account is refused with `account_unavailable` (or
+  `account_unknown` if there is no such account).
+
+## Accounts file
+
+An accounts file says who else may use the server, in the format of Rex's
+login server (`/etc/rex/accounts.jsonc`). atlantis reads
+`$XDG_CONFIG_HOME/rex/accounts.jsonc` (`~/.config/rex/accounts.jsonc`), or
+`serve --accounts FILE`. Without one, the rules above apply.
+
+```jsonc
+{
+  "version": 1,
+  "accounts": {
+    // you, from any of your devices, and the CI runners
+    "alice": { "principals": ["tailscale:alice@example.com", "tailscale:tag:ci"] },
+  },
+}
+```
+
+While a file is in force:
+
+- Every caller a listener can identify reaches the file, which decides:
+  the Tailscale listener lets in other accounts and tagged nodes too (the
+  file supersedes `allow_tailnet_members`). Anonymous TCP callers still
+  need loopback or `--allow-anonymous`, then must be listed as
+  `anonymous`, loopback included.
+- The server's own user on its Unix socket (and so over ssh) is the
+  account itself and needs no entry.
+- A caller may use the server if the file lets it use the server's
+  account: listed under that account's name, or under `"*"` (any account
+  with user ID 1000 or higher, not root). A caller who names no account
+  gets its `defaults` entry (the most specific match: a login or user ID,
+  then a tag, then a Tailscale wildcard, then `identified`, then
+  `anonymous`; ties go to the first in the file), else the only account
+  it may use. That account must be this server's.
+- Principals: `tailscale:LOGIN` (or a user ID), `tailscale:tag:NAME`,
+  `tailscale:*` (any person), `tailscale:tag:*` (any tagged device),
+  `peer:UID`, `identified`, `anonymous`. A tagged device never matches a
+  person's login or `tailscale:*`. `anonymous` can't be under `"*"`, and
+  anonymous callers never get root.
+- Refusals are Rex's: HTTP 403 or 400 with `{error, code}`, the code one
+  of `account_not_listed`, `account_not_permitted`, `account_required`
+  (with `accounts` and `any_regular_account`), `account_unknown`,
+  `account_unavailable`, `account_token_duplicate`.
+- SIGHUP (or `server.config_reload`) reloads it and closes the
+  connections whose access it removed. If the new file fails to load,
+  or is gone, the previous one stays in force; a file that appears is
+  taken up. A file that fails to load at start stops the server, as does
+  a missing one named with `--accounts`.
+- `atlantis config check` checks it and lists who may use your account.
 
 ## ssh
 

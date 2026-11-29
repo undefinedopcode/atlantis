@@ -78,6 +78,9 @@ func unknownCommand(word string) {
 	os.Exit(1)
 }
 
+// cliFlag names flag.Flag where serve's flag set hides the package.
+type cliFlag = flag.Flag
+
 func serve(args []string) {
 	flag := flag.NewFlagSet("atlantis", flag.ExitOnError)
 	listen := flag.String("listen", "127.0.0.1:51433", "TCP address for anonymous callers (empty: none)")
@@ -90,6 +93,7 @@ func serve(args []string) {
 		"let programs say how to start them again (OSC 7577), and do so on restore (default off as root)")
 	configPath := flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
 	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id, sessions, hosts and Tailscale keys are kept")
+	accountsPath := flag.String("accounts", config.DefaultAccountsPath(), "the accounts file: who may connect (if it exists; SIGHUP reloads it)")
 	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
 	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
 	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
@@ -149,10 +153,19 @@ func serve(args []string) {
 	if len(listeners) == 0 {
 		log.Fatal("nothing to listen on: give --listen or --socket")
 	}
+	accountsGiven := false // then the file must exist
+	flag.Visit(func(f *cliFlag) { accountsGiven = accountsGiven || f.Name == "accounts" })
 	srv := server.New(server.Options{Shell: *shell, NoFS: *noFS, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
 		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
 		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
-		Stop: func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) }})
+		Stop:         func() { syscall.Kill(os.Getpid(), syscall.SIGTERM) },
+		AccountsPath: *accountsPath, AccountsRequired: accountsGiven})
+	if err := srv.LoadAccounts(); err != nil {
+		log.Fatalf("loading accounts file: %v", err)
+	}
+	if srv.AccountsActive() {
+		log.Printf("accounts file %s decides who may connect", *accountsPath)
+	}
 	srv.LoadConfig()
 	if n, err := srv.RestoreSessions(); err != nil {
 		log.Printf("restoring sessions: %v", err)
@@ -177,6 +190,7 @@ func serve(args []string) {
 		log.Fatal(err)
 	}
 	srv.SetTailnet(node)
+	node.SetAdmitAll(srv.AccountsActive)
 	defer node.Close()
 	if *tsOn {
 		if err := node.Enable(tailnet.Config{Hostname: *tsHost, AllowTailnetMembers: *tsMembers}, os.Getenv("TS_AUTHKEY")); err != nil {

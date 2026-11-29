@@ -91,6 +91,15 @@ type Node struct {
 	changed  func(Status)
 	logf     func(string, ...any)
 	newDrive func(Config, string) backend
+	admitAll func() bool // whether every identified caller goes on (an accounts file decides)
+}
+
+// SetAdmitAll lets every caller Tailscale identifies through while f says
+// so: an accounts file then decides who may connect.
+func (n *Node) SetAdmitAll(f func() bool) {
+	n.mu.Lock()
+	n.admitAll = f
+	n.mu.Unlock()
 }
 
 type generation struct {
@@ -503,8 +512,11 @@ func (n *Node) admit(g *generation) http.Handler {
 			return
 		}
 		n.mu.Lock()
-		current, owner, allow := n.active == g, g.owner, n.config.AllowTailnetMembers
+		current, owner, allow, all := n.active == g, g.owner, n.config.AllowTailnetMembers, n.admitAll
 		n.mu.Unlock()
+		if all != nil && all() {
+			allow = true
+		}
 		if !current {
 			http.Error(w, "Tailscale is disabled", http.StatusServiceUnavailable)
 			return

@@ -26,6 +26,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/undefinedopcode/atlantis/internal/accounts"
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/model"
@@ -73,6 +74,10 @@ type Options struct {
 	NoFS bool
 	// Stop ends the process (server.stop); nil: it can't be stopped so.
 	Stop func()
+	// AccountsPath is the accounts file (accounts.go); empty: none. A
+	// missing file is no policy unless AccountsRequired.
+	AccountsPath     string
+	AccountsRequired bool
 	// ExitEmpty: Empty() reports when the last session has gone.
 }
 
@@ -113,6 +118,9 @@ type Server struct {
 	shapes       map[string]*shape   // each session's windows and blocks at the last look (shape.go)
 	portScan     *portScanner        // what the port scans have seen (ports.go)
 	tailnet      Tailnet
+	policy       *accounts.Policy   // the accounts file in force; nil: none (accounts.go)
+	self         accounts.User      // the account this server runs as
+	live         map[*live]struct{} // admitted connections, for revoking
 }
 
 // New makes a server.
@@ -131,7 +139,8 @@ func New(o Options) *Server {
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
 		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
 		shells: map[string]string{}, stopSaving: make(chan struct{}),
-		pump: newPump(), lastFocus: map[string]string{}, shapes: map[string]*shape{}, portScan: newPortScanner()}
+		pump: newPump(), lastFocus: map[string]string{}, shapes: map[string]*shape{}, portScan: newPortScanner(),
+		self: self(), live: map[*live]struct{}{}}
 	go s.portWatcher()
 	s.resumeRules.Store(resume.Builtins())
 	if o.ProgramResume {
@@ -146,8 +155,8 @@ func (s *Server) SetHostID(id string) { s.hostID = id }
 // Handler serves the API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/control", s.control)
-	mux.HandleFunc("GET /api/data", s.data)
+	mux.HandleFunc("GET /api/control", s.gate(s.control))
+	mux.HandleFunc("GET /api/data", s.gate(s.data))
 	mux.HandleFunc("GET /api/help", serveHelp)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

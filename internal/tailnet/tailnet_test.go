@@ -239,6 +239,16 @@ func TestNodeAdmitsAndPersists(t *testing.T) {
 	if code, _ := f.get(t); code != 403 {
 		t.Fatalf("another account: %d", code)
 	}
+	// While an accounts file decides, every identified caller goes on.
+	file := true
+	n.SetAdmitAll(func() bool { return file })
+	if code, body := f.get(t); code != 200 || body != "tailscale "+who(7).UserProfile.LoginName {
+		t.Fatalf("accounts file: %d %q", code, body)
+	}
+	file = false
+	if code, _ := f.get(t); code != 403 {
+		t.Fatalf("no accounts file: %d", code)
+	}
 	n.Enable(Config{AllowTailnetMembers: true}, "") // while running: only who may connect
 	if code, _ := f.get(t); code != 200 {
 		t.Fatalf("members allowed: %d", code)

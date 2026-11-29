@@ -877,6 +877,13 @@ func (s *Server) storeResumeRulesLocked(rules *resume.Rules) {
 // leaves the previous one in use.
 func (s *Server) ReloadConfig() object {
 	cfg := config.Load(s.opts.ConfigPath, s.opts.Logf)
+	accountsErr := s.LoadAccounts()
+	switch {
+	case accountsErr != nil:
+		s.opts.Logf("account policy reload failed; previous policy retained: %v", accountsErr)
+	case s.AccountsActive():
+		s.opts.Logf("account policy reloaded")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cfgGen++
@@ -893,6 +900,9 @@ func (s *Server) ReloadConfig() object {
 		s.storeResumeRulesLocked(cfg.Resume)
 		go old.Close() // once any action running in it ends
 		diagnostics = append(diagnostics, cfg.Diagnostics...)
+	}
+	if accountsErr != nil {
+		diagnostics = append(diagnostics, object{"severity": "error", "source": s.opts.AccountsPath, "message": accountsErr.Error()})
 	}
 	info := s.configInfoLocked()
 	for _, c := range s.clients {

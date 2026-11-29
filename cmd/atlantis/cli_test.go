@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -332,6 +333,22 @@ func TestConfigCheck(t *testing.T) {
 	if code := runCLIWith(ctx, []string{"config", "check", filepath.Join(dir, "none.lua")}, 0, &out, &errOut); code != 0 ||
 		!strings.Contains(out.String(), "no file") {
 		t.Fatalf("missing: %d %s", code, out.String())
+	}
+
+	// The accounts file beside it: who may use this account.
+	me, _ := user.Current()
+	os.WriteFile(filepath.Join(dir, "accounts.jsonc"), []byte(`{"version": 1, "accounts": {"*": {"principals": ["tailscale:*"]}, "`+
+		me.Username+`": {"principals": ["anonymous", "peer:4242"]}}}`), 0o600)
+	out.Reset()
+	if code := runCLIWith(ctx, []string{"config", "check", good}, 0, &out, &errOut); code != 0 ||
+		!strings.Contains(out.String(), me.Username+" may be used by: anonymous peer:4242") {
+		t.Fatalf("accounts: %d %s", code, out.String())
+	}
+	os.WriteFile(filepath.Join(dir, "accounts.jsonc"), []byte(`{"version": 1, "accounts": {"*": {"principals": ["anonymous"]}}}`), 0o600)
+	out.Reset()
+	if code := runCLIWith(ctx, []string{"config", "check", good}, 0, &out, &errOut); code != 1 ||
+		!strings.Contains(out.String(), `principal key "anonymous" is not allowed`) {
+		t.Fatalf("broken accounts: %d %s", code, out.String())
 	}
 }
 

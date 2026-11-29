@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/undefinedopcode/atlantis/internal/accounts"
 	"github.com/undefinedopcode/atlantis/internal/client"
 	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/resume"
@@ -148,8 +151,9 @@ func cmdServerStop(c *cli, args []string) error {
 
 // config check [PATH]: load it here, as the server would.
 func cmdConfigCheck(c *cli, args []string) error {
-	fs := c.flags("[PATH] [--json]")
+	fs := c.flags("[PATH] [--accounts FILE] [--json]")
 	asJSON := fs.Bool("json", false, "as JSON")
+	accountsPath := fs.String("accounts", "", "the accounts file (default: accounts.jsonc beside the configuration)")
 	words, _, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -179,17 +183,70 @@ func cmdConfigCheck(c *cli, args []string) error {
 		rules, off := resumeRulesReport(cfg.Resume)
 		report["resume_rules"], report["resume_rules_omitted"] = rules, off
 	}
+	if *accountsPath == "" {
+		*accountsPath = filepath.Join(filepath.Dir(path), "accounts.jsonc")
+	}
+	acc, accErr := checkAccounts(*accountsPath)
+	report["accounts"] = acc
 	if *asJSON {
 		if err := c.printJSON(report); err != nil {
 			return err
 		}
 	} else {
 		printConfigReport(c, cfg)
+		printAccountsReport(c, acc)
 	}
-	if cfg.Err != nil {
+	if cfg.Err != nil || accErr != nil {
 		return exitError{1}
 	}
 	return nil
+}
+
+// checkAccounts loads an accounts file and says who may use this user's
+// account through it.
+func checkAccounts(path string) (object, error) {
+	r := object{"path": path, "exists": false}
+	p, err := accounts.Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return r, nil
+	}
+	r["exists"] = true
+	if err != nil {
+		r["error"] = err.Error()
+		return r, err
+	}
+	name, uid := strconv.Itoa(os.Getuid()), os.Getuid()
+	if u, err := user.Current(); err == nil {
+		name = u.Username
+	}
+	who := []any{}
+	for _, s := range p.Who(name, uid) {
+		who = append(who, s)
+	}
+	r["account"], r["principals"] = name, who
+	return r, nil
+}
+
+func printAccountsReport(c *cli, r object) {
+	path := str(r, "path")
+	switch {
+	case r["exists"] != true:
+		fmt.Fprintf(c.out, "%s: no file (callers are let in by how they connect: docs/identity.md)\n", path)
+	case r["error"] != nil:
+		fmt.Fprintf(c.out, "%s: error: %v\n", path, r["error"])
+	default:
+		who, _ := r["principals"].([]any)
+		fmt.Fprintf(c.out, "%s: ok\n", path)
+		if len(who) == 0 {
+			fmt.Fprintf(c.out, "  nobody may use %s from other machines (its own user on the socket always may)\n", str(r, "account"))
+			return
+		}
+		fmt.Fprintf(c.out, "  %s may be used by:", str(r, "account"))
+		for _, w := range who {
+			fmt.Fprintf(c.out, " %v", w)
+		}
+		fmt.Fprintln(c.out)
+	}
 }
 
 func nonNil(v []any) []any {
