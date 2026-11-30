@@ -46,6 +46,7 @@ bin/atlantis import tmux work       # a tmux session rebuilt here (--kill: moved
 source <(bin/atlantis completion bash)  # or zsh, fish: names from the server
 bin/atlantis server start           # in the background; server logs -f
 bin/atlantis server status          # server stop [--discard], config check|reload
+bin/atlantis server install         # start it at boot (--user: at login); server uninstall
 ```
 
 See [docs/protocol.md](docs/protocol.md) for what it implements,
@@ -98,6 +99,8 @@ choice: pwsh, then Windows PowerShell, else `%ComSpec%`.
   environment turns it off.
 - SSH sign-in uses Windows OpenSSH's agent (`\\.\pipe\openssh-ssh-agent`)
   when `SSH_AUTH_SOCK` isn't set.
-- Not yet: the input mode (ConPTY doesn't show it), the Claude Code resume
-  hook, and keeping a server started from an SSH session running after it
-  closes.
+- `server start` from an SSH session leaves the session's job, so the
+  server keeps running when it closes. `server install` makes a Windows
+  Service (from boot), or with `--user` a sign-in entry (docs/cli.md).
+- Not yet: the input mode (ConPTY doesn't show it) and the Claude Code
+  resume hook.

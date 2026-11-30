@@ -276,7 +276,40 @@ server elsewhere, only the layout and directories come over.
 | `server run [flags]` | `atlantis serve`, in the foreground |
 | `server start [flags]` | `atlantis serve [flags]` in the background (its own session, so closing the terminal doesn't stop it), unless one is answering on the socket already (exit 0 either way; its configuration stands). Its log is `<state>/server.log`, moved to `server.log.1` first when over `--log-max-size` (50MiB) |
 | `server logs` | that log: the last `-n` lines (200), `--all`, `-f` to follow |
+| `server install [--user] [-- flags]` | start the server on its own, as Rex's does: at boot, and running while you're logged out; with `--user`, when you log in, until you log out. Below for each platform. Each change is printed first; `--dry-run` only prints them, `--json` reports them |
+| `server uninstall` | undo it (`--user` accepted): the server stops, except one a Windows sign-in entry started |
 | `version` | this program's and the server's |
+
+`server install` takes the server's flags after `--` (Windows PowerShell
+drops a `--`, so any flag that isn't install's own is the server's too).
+They're checked as `serve` would, kept in `<state>/install.json`, and used
+again when it runs again without them; `--` alone clears them. `--socket`
+isn't taken: commands look for the server at its default one. A server
+already running is stopped if it's idle, so the installed one takes over
+now; one with sessions or clients keeps running, and the installed one
+starts next time. `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`
+and `REX_CONFIG`, when set, are given to the installed server too.
+
+- **Linux** (systemd): `~/.config/systemd/user/atlantis.service`, enabled
+  (`KillMode=mixed`: the server saves its sessions before its programs
+  end; restarted after a failure, not after `server stop`), and lingering
+  (`loginctl enable-linger USER`) unless `--user`. A unit there that
+  atlantis didn't write (a home-manager module's, say) is left alone, and
+  install fails. Its log: `journalctl --user -u atlantis`.
+- **macOS**: a LaunchAgent, `~/Library/LaunchAgents/com.undefinedopcode.atlantis.plist`,
+  loaded with `launchctl bootstrap`: it starts when you log in, with or
+  without `--user` (at boot would take a LaunchDaemon, as root). Restarted
+  after a failure; its log is `<state>/server.log`.
+- **Windows**: a Windows Service, `atlantis-<SID>` ("atlantis (PC\you)"),
+  Automatic (Delayed Start), running `atlantis server run [flags]` as your
+  account. It needs a terminal started with Run as administrator, and your
+  Windows password (or your Microsoft account's; not a PIN), which Windows
+  keeps with the service; your account is given the right to log on as a
+  service. With `--user`, no administrator: the value "atlantis Server" in
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` runs `atlantis
+  server start [flags]` when you sign in. Only one of the two: the service
+  replaces the value, and `--user` refuses while the service exists. The
+  service's log is `<state>/server.log`.
 
 ## The configuration
 

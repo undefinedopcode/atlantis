@@ -137,6 +137,9 @@ func commands() map[string]*command {
 			"logs":   {summary: "a background server's log: logs [-f] [-n N] [--all]", run: cmdServerLogs},
 			"status": {summary: "the server's status", run: cmdServerStatus},
 			"stop":   {summary: "stop the server: stop [--discard] [--if-idle]", run: cmdServerStop},
+			"install": {summary: "start the server on its own, at boot (--user: at sign-in): install [--user] [--dry-run] [-- SERVER-FLAG...]",
+				run: cmdServerInstall},
+			"uninstall": {summary: "stop starting the server on its own: uninstall [--dry-run]", run: cmdServerUninstall},
 		}},
 		"config": {summary: "the configuration (init.lua)", sub: map[string]*command{
 			"check":  {summary: "load a configuration and report on it: check [PATH]", run: cmdConfigCheck},

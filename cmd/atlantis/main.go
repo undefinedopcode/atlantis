@@ -138,61 +138,78 @@ func describeListeners(ls []listenerInfo) []any {
 // cliFlag names flag.Flag where serve's flag set hides the package.
 type cliFlag = flag.Flag
 
-func serve(args []string) {
-	flag := flag.NewFlagSet("atlantis", flag.ExitOnError)
-	listen := flag.String("listen", "127.0.0.1:51433", "TCP endpoint: HOST:PORT or http://HOST[:PORT], or https://HOST[:PORT] with --tls-cert (port 7297 if none; empty: none)")
-	var extraListen []string
+// serveOptions: atlantis serve's flags, as newServeFlags defines them.
+type serveOptions struct {
+	listen, oidcPath, proxyPath, tlsCert, tlsKey, socket, shell, configPath, stateDir,
+	accountsPath, keysPath, caPath, revokedPath, tsHost, trace *string
+	allowAnon, restore, noFS, resume, tsOn, tsMembers, version *bool
+	extraListen, proxyListen                                   []string
+}
+
+// newServeFlags: serve's flag set (server install checks flags with it).
+func newServeFlags(h flag.ErrorHandling) (*flag.FlagSet, *serveOptions) {
+	flag := flag.NewFlagSet("atlantis", h)
+	o := &serveOptions{}
+	o.listen = flag.String("listen", "127.0.0.1:51433", "TCP endpoint: HOST:PORT or http://HOST[:PORT], or https://HOST[:PORT] with --tls-cert (port 7297 if none; empty: none)")
 	flag.Func("extra-listen", "also listen on this TCP endpoint, as --listen (repeatable)", func(v string) error {
-		extraListen = append(extraListen, v)
+		o.extraListen = append(o.extraListen, v)
 		return nil
 	})
-	var proxyListen []string
 	flag.Func("proxy-listen", "listen on this TCP endpoint for an identity-aware proxy (Cloudflare Access, Pomerium, oauth2-proxy): every caller must carry its signed identity, as --auth-proxy says (repeatable)", func(v string) error {
-		proxyListen = append(proxyListen, v)
+		o.proxyListen = append(o.proxyListen, v)
 		return nil
 	})
-	oidcPath := flag.String("oidc", config.DefaultOIDCConfigPath(), "the identity providers whose ID tokens sign in, over TLS or from this machine (SIGHUP reloads it)")
-	proxyPath := flag.String("auth-proxy", config.DefaultProxyConfigPath(), "the auth proxy's configuration: whose signed identities --proxy-listen takes (SIGHUP reloads it)")
-	tlsCert := flag.String("tls-cert", "", "the certificate (PEM, with its chain) for https:// endpoints; reloaded when it changes and on SIGHUP")
-	tlsKey := flag.String("tls-key", "", "the certificate's private key (PEM)")
-	socket := flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
-	allowAnon := flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
-	shell := flag.String("shell", "", "the shell for new blocks (default $SHELL)")
-	restore := flag.Bool("restore", true, "keep sessions across restarts (in the state directory)")
-	noFS := flag.Bool("no-fs", false, "leave out the fs block, so that clients cannot copy files to or from this machine with rex cp")
-	resume := flag.Bool("program-resume", os.Geteuid() != 0,
+	o.oidcPath = flag.String("oidc", config.DefaultOIDCConfigPath(), "the identity providers whose ID tokens sign in, over TLS or from this machine (SIGHUP reloads it)")
+	o.proxyPath = flag.String("auth-proxy", config.DefaultProxyConfigPath(), "the auth proxy's configuration: whose signed identities --proxy-listen takes (SIGHUP reloads it)")
+	o.tlsCert = flag.String("tls-cert", "", "the certificate (PEM, with its chain) for https:// endpoints; reloaded when it changes and on SIGHUP")
+	o.tlsKey = flag.String("tls-key", "", "the certificate's private key (PEM)")
+	o.socket = flag.String("socket", defaultSocket(), "Unix socket for local callers (empty: none)")
+	o.allowAnon = flag.Bool("allow-anonymous", false, "accept anonymous TCP callers from beyond loopback")
+	o.shell = flag.String("shell", "", "the shell for new blocks (default $SHELL)")
+	o.restore = flag.Bool("restore", true, "keep sessions across restarts (in the state directory)")
+	o.noFS = flag.Bool("no-fs", false, "leave out the fs block, so that clients cannot copy files to or from this machine with rex cp")
+	o.resume = flag.Bool("program-resume", os.Geteuid() != 0,
 		"let programs say how to start them again (OSC 7577), and do so on restore (default off as root)")
-	configPath := flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
-	stateDir := flag.String("state-dir", defaultStateDir(), "where the host id, sessions, hosts and Tailscale keys are kept")
-	accountsPath := flag.String("accounts", config.DefaultAccountsPath(), "the accounts file: who may connect (if it exists; SIGHUP reloads it)")
-	keysPath := flag.String("authorized-keys", config.DefaultAuthorizedKeysPath(),
+	o.configPath = flag.String("config", config.DefaultPath(), "the Lua configuration (init.lua); SIGHUP reloads it")
+	o.stateDir = flag.String("state-dir", defaultStateDir(), "where the host id, sessions, hosts and Tailscale keys are kept")
+	o.accountsPath = flag.String("accounts", config.DefaultAccountsPath(), "the accounts file: who may connect (if it exists; SIGHUP reloads it)")
+	o.keysPath = flag.String("authorized-keys", config.DefaultAuthorizedKeysPath(),
 		"SSH public keys that may sign in as you over https or loopback (if it exists; SIGHUP reloads it)")
-	caPath := flag.String("trusted-user-ca-keys", config.DefaultTrustedCAKeysPath(),
+	o.caPath = flag.String("trusted-user-ca-keys", config.DefaultTrustedCAKeysPath(),
 		"SSH CAs whose user certificates may sign in (if it exists; SIGHUP reloads it)")
-	revokedPath := flag.String("revoked-keys", config.DefaultRevokedKeysPath(),
+	o.revokedPath = flag.String("revoked-keys", config.DefaultRevokedKeysPath(),
 		"SSH keys and CAs that may not sign in (if it exists; SIGHUP reloads it)")
-	tsOn := flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
-	tsHost := flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
-	tsMembers := flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
-	trace := flag.String("trace", "", "write every control message, in and out, to this file (- for stderr)")
-	version := flag.Bool("version", false, "print the version")
+	o.tsOn = flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
+	o.tsHost = flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
+	o.tsMembers = flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
+	o.trace = flag.String("trace", "", "write every control message, in and out, to this file (- for stderr)")
+	o.version = flag.Bool("version", false, "print the version")
+	return flag, o
+}
+
+func serve(args []string) {
+	flag, o := newServeFlags(flag.ExitOnError)
 	flag.Parse(args)
 	if flag.NArg() > 0 {
 		unknownCommand(flag.Arg(0))
 	}
-	if *version {
+	if *o.version {
 		fmt.Println("atlantis", server.Version)
 		return
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	// Signals for the server (and its own stop, server.stop, and a
+	// service manager's).
+	sig := make(chan os.Signal, 1)
+	defer asService(*o.stateDir, sig)()
 
 	var traceTo io.Writer
-	switch *trace {
+	switch *o.trace {
 	case "":
 	case "-":
 		traceTo = os.Stderr
 	default:
-		f, err := os.OpenFile(*trace, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		f, err := os.OpenFile(*o.trace, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			log.Fatalf("trace: %v", err)
 		}
@@ -206,20 +223,20 @@ func serve(args []string) {
 	var described []listenerInfo
 	var pair *tlsfile.Pair
 	var proxied []bool // listeners[i] is the auth proxy's
-	for i, spec := range append(append([]string{*listen}, extraListen...), proxyListen...) {
+	for i, spec := range append(append([]string{*o.listen}, o.extraListen...), o.proxyListen...) {
 		if spec == "" {
 			continue
 		}
-		forProxy := i > len(extraListen)
+		forProxy := i > len(o.extraListen)
 		ep, err := parseEndpoint(spec)
 		if err != nil {
 			log.Fatalf("--listen %s: %v", spec, err)
 		}
 		if ep.tls && pair == nil {
-			if *tlsCert == "" || *tlsKey == "" {
+			if *o.tlsCert == "" || *o.tlsKey == "" {
 				log.Fatalf("--listen %s: an https endpoint needs --tls-cert and --tls-key", spec)
 			}
-			if pair, err = tlsfile.Load(*tlsCert, *tlsKey, log.Printf); err != nil {
+			if pair, err = tlsfile.Load(*o.tlsCert, *o.tlsKey, log.Printf); err != nil {
 				log.Fatal(err)
 			}
 		}
@@ -241,12 +258,12 @@ func serve(args []string) {
 		listeners, described, proxied = append(listeners, l), append(described, info), append(proxied, forProxy)
 		names = append(names, map[bool]string{true: "https", false: "http"}[ep.tls]+"://"+l.Addr().String())
 	}
-	if pair == nil && (*tlsCert != "" || *tlsKey != "") {
+	if pair == nil && (*o.tlsCert != "" || *o.tlsKey != "") {
 		log.Fatal("--tls-cert and --tls-key are for https:// endpoints, and there are none")
 	}
-	if *socket != "" {
+	if *o.socket != "" {
 		// The Unix socket (on Windows, the named pipe).
-		l, endpoint, transport, cleanup, err := listenLocal(*socket)
+		l, endpoint, transport, cleanup, err := listenLocal(*o.socket)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -254,7 +271,7 @@ func serve(args []string) {
 		listeners, proxied = append(listeners, l), append(proxied, false)
 		names = append(names, endpoint)
 		// The socket is the primary endpoint, as Rex lists it: first.
-		described = append([]listenerInfo{{endpoint: endpoint, address: *socket, transport: transport,
+		described = append([]listenerInfo{{endpoint: endpoint, address: *o.socket, transport: transport,
 			admission: "peer_credentials", primary: true}}, described...)
 	}
 	if len(described) > 0 && !described[0].primary {
@@ -263,26 +280,24 @@ func serve(args []string) {
 	if len(listeners) == 0 {
 		log.Fatal("nothing to listen on: give --listen or --socket")
 	}
-	// Signals for the server (and its own stop, server.stop).
-	sig := make(chan os.Signal, 1)
 	accountsGiven := false // then the file must exist
 	flag.Visit(func(f *cliFlag) { accountsGiven = accountsGiven || f.Name == "accounts" })
-	srv := server.New(server.Options{Shell: *shell, NoFS: *noFS, Identity: identity.Policy{AllowAnonymous: *allowAnon}, Trace: traceTo,
-		ConfigPath: *configPath, StateDir: *stateDir, Persist: *restore,
-		ProgramResume: *resume, ResumeHelper: resumeHelperArgv(),
+	srv := server.New(server.Options{Shell: *o.shell, NoFS: *o.noFS, Identity: identity.Policy{AllowAnonymous: *o.allowAnon}, Trace: traceTo,
+		ConfigPath: *o.configPath, StateDir: *o.stateDir, Persist: *o.restore,
+		ProgramResume: *o.resume, ResumeHelper: resumeHelperArgv(),
 		Stop: func() {
 			select {
 			case sig <- syscall.SIGTERM:
 			default:
 			}
 		},
-		AccountsPath: *accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *keysPath,
-		TrustedCAKeysPath: *caPath, RevokedKeysPath: *revokedPath, ProxyConfigPath: *proxyPath, OIDCConfigPath: *oidcPath})
+		AccountsPath: *o.accountsPath, AccountsRequired: accountsGiven, AuthorizedKeysPath: *o.keysPath,
+		TrustedCAKeysPath: *o.caPath, RevokedKeysPath: *o.revokedPath, ProxyConfigPath: *o.proxyPath, OIDCConfigPath: *o.oidcPath})
 	if err := srv.LoadAccounts(); err != nil {
 		log.Fatalf("loading accounts file: %v", err)
 	}
 	if srv.AccountsActive() {
-		log.Printf("accounts file %s decides who may connect", *accountsPath)
+		log.Printf("accounts file %s decides who may connect", *o.accountsPath)
 	}
 	if err := srv.LoadAuthorizedKeys(); err != nil {
 		log.Fatalf("loading SSH keys: %v", err)
@@ -304,10 +319,10 @@ func serve(args []string) {
 	}
 	if issuer := srv.ProxyConfigured(); issuer != "" {
 		log.Printf("auth proxy: taking identities issued by %s on --proxy-listen", issuer)
-	} else if len(proxyListen) > 0 {
-		log.Fatalf("--proxy-listen needs the auth proxy's configuration (%s)", *proxyPath)
+	} else if len(o.proxyListen) > 0 {
+		log.Fatalf("--proxy-listen needs the auth proxy's configuration (%s)", *o.proxyPath)
 	}
-	if len(proxyListen) > 0 && !srv.AccountsActive() {
+	if len(o.proxyListen) > 0 && !srv.AccountsActive() {
 		log.Printf("auth proxy: no accounts file yet, so nobody may come in through it (list them as oidc:EMAIL)")
 	}
 	srv.LoadConfig()
@@ -316,12 +331,12 @@ func serve(args []string) {
 	} else if n > 0 {
 		log.Printf("restored %d session(s)", n)
 	}
-	if id, err := hostID(*stateDir); err != nil {
+	if id, err := hostID(*o.stateDir); err != nil {
 		log.Printf("host id: %v (using a fresh one)", err)
 	} else {
 		srv.SetHostID(id)
 	}
-	node, err := tailnet.New(*stateDir, srv.Handler(), func(st tailnet.Status) {
+	node, err := tailnet.New(*o.stateDir, srv.Handler(), func(st tailnet.Status) {
 		srv.TailnetChanged(st)
 		switch {
 		case st.AuthURL != "" && st.State == "needs_login":
@@ -337,8 +352,8 @@ func serve(args []string) {
 	srv.SetTailnet(node)
 	node.SetAdmitAll(srv.AccountsActive)
 	defer node.Close()
-	if *tsOn {
-		if err := node.Enable(tailnet.Config{Hostname: *tsHost, AllowTailnetMembers: *tsMembers}, os.Getenv("TS_AUTHKEY")); err != nil {
+	if *o.tsOn {
+		if err := node.Enable(tailnet.Config{Hostname: *o.tsHost, AllowTailnetMembers: *o.tsMembers}, os.Getenv("TS_AUTHKEY")); err != nil {
 			log.Fatalf("tailscale: %v", err)
 		}
 	} else if err := node.Resume(); err != nil {
