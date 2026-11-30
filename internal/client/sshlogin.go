@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -42,11 +40,11 @@ func (r refusal) offers(method string) bool {
 // signInSSH tries each of ssh-agent's keys, certificates first; it gives
 // the agent's key blobs too (for CertHint).
 func signInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fingerprint string, blobs [][]byte, err error) {
-	sock := os.Getenv("SSH_AUTH_SOCK")
+	sock := agentSocket()
 	if sock == "" {
 		return "", "", nil, errors.New("the server asks for an SSH key, and no ssh-agent is running (SSH_AUTH_SOCK)")
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	conn, err := DialLocal(ctx, sock)
 	if err != nil {
 		return "", "", nil, fmt.Errorf("ssh-agent: %w", err)
 	}

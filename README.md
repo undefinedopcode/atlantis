@@ -96,6 +96,8 @@ choice: pwsh, then Windows PowerShell, else `%ComSpec%`.
   prompt): OSC 7 for the location and OSC 133 prompt marks, with the last
   command's status. `ATLANTIS_SHELL_INTEGRATION=0` in the server's
   environment turns it off.
+- SSH sign-in uses Windows OpenSSH's agent (`\\.\pipe\openssh-ssh-agent`)
+  when `SSH_AUTH_SOCK` isn't set.
 - Not yet: the input mode (ConPTY doesn't show it), the Claude Code resume
-  hook, OpenSSH's agent pipe for SSH sign-in, and keeping a server started
-  from an SSH session running after it closes.
+  hook, and keeping a server started from an SSH session running after it
+  closes.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 
 	winio "github.com/tailscale/go-winio"
@@ -33,6 +34,19 @@ func parseLocal(s string) (Endpoint, bool, error) {
 		}
 	}
 	return Endpoint{}, false, nil
+}
+
+// agentSocket: ssh-agent's, $SSH_AUTH_SOCK (a pipe or a Unix socket),
+// else Windows OpenSSH's agent service's pipe.
+func agentSocket() string {
+	if s := os.Getenv("SSH_AUTH_SOCK"); s != "" {
+		// //./pipe/NAME, as Git for Windows and others write it.
+		if e, ok, err := parseLocal(s); ok && err == nil {
+			return e.Socket
+		}
+		return s
+	}
+	return `\\.\pipe\openssh-ssh-agent`
 }
 
 func localString(sock string) string {

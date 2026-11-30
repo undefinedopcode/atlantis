@@ -176,7 +176,10 @@ does.
   `authentication_required` where the transport would refuse it, or the
   accounts file's 403). `atlantis -S https://…` and PuddleJumper then
   sign in with ssh-agent's keys, certificates first, each in turn (up to
-  8), and connect again.
+  8), and connect again. The agent is `$SSH_AUTH_SOCK`; on Windows,
+  when that isn't set, Windows OpenSSH's agent service
+  (`\\.\pipe\openssh-ssh-agent`). A pipe in `SSH_AUTH_SOCK` may be
+  written `//./pipe/NAME`.
 - **An expired certificate**: `ssh-add` won't load one, so the agent
   offers the plain key, which is refused. When no key gets in and the
   server takes certificates, the client gets a new one with a
