@@ -40,11 +40,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
 	"github.com/undefinedopcode/atlantis/internal/tailnet"
 	"github.com/undefinedopcode/atlantis/internal/tlsfile"
+	"github.com/undefinedopcode/atlantis/pkg/config"
 )
 
 func main() {

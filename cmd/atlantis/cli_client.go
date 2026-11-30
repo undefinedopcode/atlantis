@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // clientName: a client's label, else its app's name.

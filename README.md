@@ -55,16 +55,24 @@ See [docs/protocol.md](docs/protocol.md) for what it implements,
 
 ## Layout
 
-- `internal/model`: sessions, windows, tiled and floating layers, layout
+Packages under `pkg/` are shared with clients (such as a zeropoint port of
+PuddleJumper), so they are importable from other modules; `internal/` is
+the server's own.
+
+- `pkg/model`: sessions, windows, tiled and floating layers, layout
   trees, views, and the layout and navigation operations. No I/O.
-- `internal/term`: a program on a PTY feeding a Ghostty terminal; streams
+- `pkg/term`: a program on a PTY feeding a Ghostty terminal; streams
   that start from a snapshot and resume; input encoding; themes.
+- `pkg/client`: the control protocol from the other end, for the
+  command line (`cmd/atlantis/cli*.go`) and other clients.
+- `pkg/sshauth`: SSH-key sign-in (SSHSIG challenges).
+- `pkg/config`: the Lua configuration (init.lua), keymap merging.
+- `pkg/resume`: program resume trust rules.
+- `pkg/proc`: process information (cwd, argv, parent) on each OS.
+- `pkg/tmuximport`: tmux layouts and sessions.
 - `internal/server`: the control and data channels, dispatch and events.
 - `internal/identity`: who is calling.
 - `internal/tailnet`: the server's own Tailscale node, and who it admits.
-- `internal/config`: the Lua configuration (init.lua), keymap merging.
-- `internal/client`: the control protocol from the other end, for the
-  command line (`cmd/atlantis/cli*.go`).
 
 ## Status
 

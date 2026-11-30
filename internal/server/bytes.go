@@ -17,9 +17,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
-	"github.com/undefinedopcode/atlantis/internal/proc"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/model"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // Byte streams (rex.data.bytes.v1): uploads into a terminal and downloads

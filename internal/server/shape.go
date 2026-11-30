@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/pkg/model"
 )
 
 // A session's structural events, as Rex sends them (probed on Rex

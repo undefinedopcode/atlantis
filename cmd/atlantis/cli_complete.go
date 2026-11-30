@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // Shell completion. "atlantis completion bash|zsh|fish" prints a script

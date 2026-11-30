@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // run: a command in a new terminal, in a new window or (--split) beside a

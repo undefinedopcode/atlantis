@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // connectEvents: a connection that keeps the events it hears.

@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/undefinedopcode/atlantis/internal/proc"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
 )
 
 // defaultShell runs when there's no shell to be found.

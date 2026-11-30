@@ -20,7 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/undefinedopcode/atlantis/internal/sshauth"
+	"github.com/undefinedopcode/atlantis/pkg/sshauth"
 )
 
 type testKey struct {

@@ -3,7 +3,7 @@ package server
 import (
 	"slices"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/pkg/model"
 )
 
 // Block owners, as Rex has them. When the clients attached to a session

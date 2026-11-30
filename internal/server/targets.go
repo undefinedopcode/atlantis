@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/pkg/model"
 )
 
 // target.resolve and target.complete: sessions, windows, blocks and clients

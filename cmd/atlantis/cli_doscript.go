@@ -1,7 +1,7 @@
 package main
 
 // atlantis do SCRIPT.lua | -e LUA | - [KEY=VALUE...]: run a Lua script
-// here, against the server, as rex do does (internal/config/doscript.go
+// here, against the server, as rex do does (pkg/config/doscript.go
 // has its API). It acts on the session and block it runs in, or -s / -b's;
 // handlers hear that session, or every one with --all.
 
@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
-	"github.com/undefinedopcode/atlantis/internal/config"
+	"github.com/undefinedopcode/atlantis/pkg/client"
+	"github.com/undefinedopcode/atlantis/pkg/config"
 )
 
 type scriptRun struct {

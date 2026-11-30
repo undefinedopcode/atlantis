@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/undefinedopcode/atlantis/internal/sshauth"
+	"github.com/undefinedopcode/atlantis/pkg/sshauth"
 )
 
 // maxKeys is how many of the agent's keys are offered, as ssh limits them.

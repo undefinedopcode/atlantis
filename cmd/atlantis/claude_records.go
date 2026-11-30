@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/proc"
-	"github.com/undefinedopcode/atlantis/internal/resume"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
 )
 
 // Claude Code's resume records, kept by terminal.

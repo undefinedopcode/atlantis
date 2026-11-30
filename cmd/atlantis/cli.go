@@ -1,7 +1,7 @@
 package main
 
 // The command line: rex's commands, as far as atlantis has them, over the
-// control protocol (internal/client). Run on the server's host they reach it
+// control protocol (pkg/client). Run on the server's host they reach it
 // by its Unix socket, as rex does; -S reaches another.
 //
 //	atlantis ls | new | kill                      sessions (session ls|new|kill)
@@ -35,7 +35,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 type object = map[string]any

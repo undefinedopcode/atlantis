@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/config"
-	"github.com/undefinedopcode/atlantis/internal/model"
 	"github.com/undefinedopcode/atlantis/internal/sessname"
+	"github.com/undefinedopcode/atlantis/pkg/config"
+	"github.com/undefinedopcode/atlantis/pkg/model"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // target is what a command acts on: a session, a window in it, a block.

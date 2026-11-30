@@ -15,10 +15,10 @@ import (
 
 	"github.com/undefinedopcode/atlantis/internal/accounts"
 	"github.com/undefinedopcode/atlantis/internal/identity"
-	"github.com/undefinedopcode/atlantis/internal/sshauth"
+	"github.com/undefinedopcode/atlantis/pkg/sshauth"
 )
 
-// Signing in with an SSH key or certificate (internal/sshauth has the
+// Signing in with an SSH key or certificate (pkg/sshauth has the
 // format). The keys in the authorized keys file are the account's own:
 // signed in with one, a caller is the account itself, as its own user on
 // the socket is. Other people's keys are let in by the accounts file

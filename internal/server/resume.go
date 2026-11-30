@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/proc"
-	"github.com/undefinedopcode/atlantis/internal/resume"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // Program resume (OSC 7577; the terminal side is in term/resume.go).

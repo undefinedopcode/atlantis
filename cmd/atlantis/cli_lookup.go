@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // Finding sessions, windows, blocks and clients by what they are called:

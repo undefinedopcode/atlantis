@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // dialStdio relays stdin/stdout to the server's Unix socket: the far end of

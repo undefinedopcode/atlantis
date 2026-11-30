@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/proc"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // A terminal's listening TCP ports (the ports method, API revision 15) and

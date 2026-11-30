@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/undefinedopcode/atlantis/internal/proc"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
 )
 
 // Why a record isn't trusted (Rex's untrusted_reason values).

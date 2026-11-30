@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // client.inspect: one client, as client.list has it plus who it is and

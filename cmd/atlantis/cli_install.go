@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // server install and uninstall, as Rex's: the server starts on its own,

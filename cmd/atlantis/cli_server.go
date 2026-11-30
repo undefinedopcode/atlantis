@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/undefinedopcode/atlantis/internal/accounts"
-	"github.com/undefinedopcode/atlantis/internal/client"
-	"github.com/undefinedopcode/atlantis/internal/config"
-	"github.com/undefinedopcode/atlantis/internal/resume"
 	"github.com/undefinedopcode/atlantis/internal/server"
+	"github.com/undefinedopcode/atlantis/pkg/client"
+	"github.com/undefinedopcode/atlantis/pkg/config"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
 )
 
 // server status

@@ -24,9 +24,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/tailnet"
+	"github.com/undefinedopcode/atlantis/pkg/config"
 )
 
 type rex struct {

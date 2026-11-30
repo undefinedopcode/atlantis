@@ -3,10 +3,10 @@ package server
 import (
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
-	"github.com/undefinedopcode/atlantis/internal/proc"
-	"github.com/undefinedopcode/atlantis/internal/resume"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/model"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // Detected programs (API revision 27): every detectEvery, each terminal's

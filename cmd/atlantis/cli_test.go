@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/client"
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
+	"github.com/undefinedopcode/atlantis/pkg/client"
 )
 
 // testServer runs a server on a Unix socket of its own (a short path: they

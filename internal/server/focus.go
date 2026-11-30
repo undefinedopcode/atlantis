@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/pkg/model"
 )
 
 // Focus history (Rex API revision 19): the blocks focus was on most

@@ -27,12 +27,12 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/undefinedopcode/atlantis/internal/accounts"
-	"github.com/undefinedopcode/atlantis/internal/config"
 	"github.com/undefinedopcode/atlantis/internal/identity"
-	"github.com/undefinedopcode/atlantis/internal/model"
 	"github.com/undefinedopcode/atlantis/internal/proxyauth"
-	"github.com/undefinedopcode/atlantis/internal/resume"
-	"github.com/undefinedopcode/atlantis/internal/sshauth"
+	"github.com/undefinedopcode/atlantis/pkg/config"
+	"github.com/undefinedopcode/atlantis/pkg/model"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
+	"github.com/undefinedopcode/atlantis/pkg/sshauth"
 )
 
 const (

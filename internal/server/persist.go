@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/model"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // Sessions across restarts.

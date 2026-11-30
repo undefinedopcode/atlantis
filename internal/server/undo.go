@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
+	"github.com/undefinedopcode/atlantis/pkg/model"
 )
 
 // Undoing closes (Rex API revision 20). A block.close, session.close_window

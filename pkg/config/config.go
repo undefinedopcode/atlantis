@@ -53,7 +53,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"github.com/undefinedopcode/atlantis/internal/resume"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
 )
 
 // LoadTimeout bounds running the file itself.

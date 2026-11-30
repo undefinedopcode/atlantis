@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/undefinedopcode/atlantis/internal/model"
-	"github.com/undefinedopcode/atlantis/internal/proc"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/model"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 const (
@@ -690,7 +690,7 @@ func processChanged(t *term.Terminal, e term.Event) object {
 	return out
 }
 
-// processInfo describes the PTY's foreground process (internal/proc: Linux
+// processInfo describes the PTY's foreground process (pkg/proc: Linux
 // and macOS; elsewhere just pids).
 func processInfo(t *term.Terminal) object {
 	// last_exit is null while the program runs.

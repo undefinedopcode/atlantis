@@ -22,9 +22,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/undefinedopcode/atlantis/internal/config"
-	"github.com/undefinedopcode/atlantis/internal/resume"
-	"github.com/undefinedopcode/atlantis/internal/tmuximport"
+	"github.com/undefinedopcode/atlantis/pkg/config"
+	"github.com/undefinedopcode/atlantis/pkg/resume"
+	"github.com/undefinedopcode/atlantis/pkg/tmuximport"
 )
 
 // shells: programs a pane runs that are just its shell.

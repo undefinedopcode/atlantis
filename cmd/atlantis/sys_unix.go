@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/undefinedopcode/atlantis/internal/proc"
+	"github.com/undefinedopcode/atlantis/pkg/proc"
 )
 
 func defaultSocket() string {

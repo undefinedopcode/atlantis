@@ -8,8 +8,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/undefinedopcode/atlantis/internal/config"
-	"github.com/undefinedopcode/atlantis/internal/term"
+	"github.com/undefinedopcode/atlantis/pkg/config"
+	"github.com/undefinedopcode/atlantis/pkg/term"
 )
 
 // A client's own Lua scripts (client.set_script; config.Script): key
