@@ -118,7 +118,17 @@ func startOnConsole(cmd *exec.Cmd, console windows.Handle) (*conProcess, error) 
 	var pi windows.ProcessInformation
 	// Suspended until it's in its job, so nothing it starts escapes it.
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
-	if err := windows.CreateProcess(app, line, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi); err != nil {
+	token, err := programToken()
+	if err != nil {
+		windows.CloseHandle(job)
+		return nil, err
+	}
+	if token != 0 { // without the server's administrator rights
+		err = windows.CreateProcessAsUser(token, app, line, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi)
+	} else {
+		err = windows.CreateProcess(app, line, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi)
+	}
+	if err != nil {
 		windows.CloseHandle(job)
 		return nil, err
 	}

@@ -309,7 +309,8 @@ and `REX_CONFIG`, when set, are given to the installed server too.
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` runs `atlantis
   server start [flags]` when you sign in. Only one of the two: the service
   replaces the value, and `--user` refuses while the service exists. The
-  service's log is `<state>/server.log`.
+  service's log is `<state>/server.log`. Programs in its terminals run
+  without administrator rights, even for an administrator's account.
 
 ## The configuration
 

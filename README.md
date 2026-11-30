@@ -102,5 +102,9 @@ choice: pwsh, then Windows PowerShell, else `%ComSpec%`.
 - `server start` from an SSH session leaves the session's job, so the
   server keeps running when it closes. `server install` makes a Windows
   Service (from boot), or with `--user` a sign-in entry (docs/cli.md).
+- Programs run without administrator rights, as after a normal sign-in,
+  even when the server has them (a service run as an administrator, or a
+  server started elevated or over ssh): Administrators for deny only, a
+  standard user's privileges, medium integrity.
 - Not yet: the input mode (ConPTY doesn't show it) and the Claude Code
   resume hook.
