@@ -106,5 +106,6 @@ choice: pwsh, then Windows PowerShell, else `%ComSpec%`.
   even when the server has them (a service run as an administrator, or a
   server started elevated or over ssh): Administrators for deny only, a
   standard user's privileges, medium integrity.
-- Not yet: the input mode (ConPTY doesn't show it) and the Claude Code
-  resume hook.
+- `input_mode` reads the pseudo console's input mode (through a helper
+  attached to it: ConPTY doesn't show it).
+- Not yet: the Claude Code resume hook.

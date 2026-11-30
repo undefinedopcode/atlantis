@@ -64,6 +64,8 @@ func main() {
 			return
 		case "_resume":
 			os.Exit(resumeHelper(args[1:]))
+		case "_console-mode":
+			os.Exit(consoleModeMain(args[1:]))
 		case "__complete":
 			os.Exit(completeMain(args[1:], os.Stdout))
 		}
@@ -202,6 +204,7 @@ func serve(args []string) {
 	// service manager's).
 	sig := make(chan os.Signal, 1)
 	defer asService(*o.stateDir, sig)()
+	setConsoleHelper()
 
 	var traceTo io.Writer
 	switch *o.trace {

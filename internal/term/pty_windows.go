@@ -4,11 +4,14 @@ package term
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -263,8 +266,43 @@ func jobPids(job windows.Handle) (map[int]bool, error) {
 	return out, nil
 }
 
+// ConsoleModeHelper: the command (atlantis _console-mode) that prints the
+// input mode of the console a pid is attached to. ConPTY doesn't show it,
+// but a process attached to the pseudo console can read it, as the
+// program set it (SetConsoleMode); the server can't attach itself without
+// leaving its own console.
+var ConsoleModeHelper []string
+
+// InputMode: the pseudo console's input mode, as a PTY's: LINE_INPUT is
+// canonical, ECHO_INPUT echo (which Windows applies only with LINE_INPUT:
+// PSReadLine's prompt reads keys itself, as readline does), and
+// PROCESSED_INPUT signals (Ctrl+C).
 func (c *conPty) InputMode() (bool, bool, bool, error) {
-	return false, false, false, errNoInputMode
+	if len(ConsoleModeHelper) == 0 || c.proc == nil {
+		return false, false, false, errNoInputMode
+	}
+	// The program on the console, or if it's gone, another still on it.
+	pid := c.proc.pid
+	if !processAlive(pid) {
+		if fg, err := c.Foreground(); err == nil && fg > 0 {
+			pid = fg
+		}
+	}
+	cmd := exec.Command(ConsoleModeHelper[0], append(ConsoleModeHelper[1:], strconv.Itoa(pid))...)
+	// No console of its own: it attaches to the block's.
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return false, false, false, fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	mode, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 32)
+	if err != nil {
+		return false, false, false, err
+	}
+	line := mode&windows.ENABLE_LINE_INPUT != 0
+	return line && mode&windows.ENABLE_ECHO_INPUT != 0, line, mode&windows.ENABLE_PROCESSED_INPUT != 0, nil
 }
 
 func (p *conProcess) Pid() int { return p.pid }

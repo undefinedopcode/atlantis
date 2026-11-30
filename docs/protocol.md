@@ -203,7 +203,10 @@ Blocks: `block.close`, `block.event` (key, paste, mouse, wheel, focus),
   `screen` being `primary` or `alternate`; every mode libghostty tracks,
   named as Ghostty names them, ANSI modes first.
 - `input_mode`: `{echo, canonical, signals}`, the PTY's line discipline as
-  the program has set it (`echo` off while a password is read).
+  the program has set it (`echo` off while a password is read). On
+  Windows, the pseudo console's input mode (`LINE_INPUT`, `ECHO_INPUT`
+  with it, `PROCESSED_INPUT`), read by a helper process that attaches to
+  the block's console (`atlantis _console-mode PID`), so about 0.1-0.4 s.
 
 Server and client: `server.version`, `server.status`, `server.whoami`,
 `server.tailscale.*` (see identity.md), `client.keymap`, `client.action`,
