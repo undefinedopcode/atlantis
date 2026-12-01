@@ -27,6 +27,8 @@ const Protocol = "rex.control.v1"
 const (
 	apiRevision    = 18
 	apiMinRevision = 8
+	// MaxRevision is the newest API revision this package knows of.
+	MaxRevision = 27
 )
 
 type object = map[string]any
@@ -81,11 +83,20 @@ func (e *DialError) Unwrap() error { return e.Err }
 type Endpoint struct {
 	Socket string // a Unix socket path (on Windows, a pipe: \\.\pipe\NAME), or
 	URL    string // a ws:// or wss:// URL of /api/control
+	// Account is the account asked for (https://ACCOUNT@host), sent as a
+	// rex.as.ACCOUNT subprotocol; "": the server's.
+	Account string
 }
 
 func (e Endpoint) String() string {
 	if e.Socket != "" {
 		return localString(e.Socket)
+	}
+	if e.Account != "" {
+		if u, err := url.Parse(e.URL); err == nil {
+			u.User = url.User(e.Account)
+			return u.String()
+		}
 	}
 	return e.URL
 }
@@ -127,8 +138,13 @@ func ParseEndpoint(s, defaultSocket string) (Endpoint, error) {
 	if u.Port() == "" && u.Scheme == "ws" {
 		u.Host = net.JoinHostPort(u.Hostname(), "51433")
 	}
+	account := ""
+	if u.User != nil {
+		account = u.User.Username()
+		u.User = nil
+	}
 	u.Path, u.RawQuery = "/api/control", ""
-	return Endpoint{URL: u.String()}, nil
+	return Endpoint{URL: u.String(), Account: account}, nil
 }
 
 // Conn is a control connection.
@@ -156,6 +172,50 @@ type Options struct {
 	Kind    string        // its kind (default "cli": gone once disconnected)
 	Timeout time.Duration // the connection and each request (0: 10s)
 	Events  int           // events kept for Events(); 0: none
+
+	// Revision is the API revision asked for (0: 18, what the command
+	// line speaks); the server answers with the lower of it and its own.
+	Revision int
+	// Header goes with the WebSocket handshake (a bearer token, an
+	// identity-aware proxy's headers).
+	Header http.Header
+	// HTTPClient makes the handshake to a URL endpoint: for a TLS
+	// configuration of one's own (a certificate trusted by its hash).
+	HTTPClient *http.Client
+	// ReconnectToken is an earlier connection's (ReconnectToken()): the
+	// server gives back the same client, if it still has it.
+	ReconnectToken string
+	// Manual leaves signing in to the caller: $ATLANTIS_AUTH_COMMAND isn't
+	// run and ssh-agent's keys aren't tried, and a refusal comes back as a
+	// *Refused, saying what the server would take.
+	Manual bool
+}
+
+// Refused is a server turning a connection down (with Options.Manual).
+type Refused struct {
+	Endpoint Endpoint
+	Status   int      // the HTTP status (401, 403…)
+	Message  string   // the server's reason, if it gave one
+	Code     string   // its code (account_unavailable…)
+	Methods  []string // the sign-ins it offers: "ssh", "oidc"
+	// Proxy is set when something in front of the server answered
+	// (an identity-aware proxy's sign-in page): what it looked like.
+	Proxy string
+}
+
+func (e *Refused) Error() string {
+	switch {
+	case e.Message != "":
+		return fmt.Sprintf("%s: %s", e.Endpoint, e.Message)
+	case e.Proxy != "":
+		return fmt.Sprintf("%s: %s", e.Endpoint, e.Proxy)
+	}
+	return fmt.Sprintf("%s: refused (%d)", e.Endpoint, e.Status)
+}
+
+// Offers reports whether the server takes a sign-in method ("ssh", "oidc").
+func (e *Refused) Offers(method string) bool {
+	return refusal{Methods: e.Methods}.offers(method)
 }
 
 // Dial connects and says hello.
@@ -169,10 +229,19 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	if o.Kind == "" {
 		o.Kind = "cli"
 	}
-	opts := &websocket.DialOptions{Subprotocols: []string{Protocol}}
+	opts := &websocket.DialOptions{Subprotocols: []string{Protocol}, HTTPHeader: o.Header.Clone()}
+	if ep.Account != "" {
+		opts.Subprotocols = append(opts.Subprotocols, "rex.as."+ep.Account)
+	}
+	if ep.Socket == "" {
+		opts.HTTPClient = o.HTTPClient
+	}
 	// Behind an identity-aware proxy: the sign-in command's headers (before
 	// the timeout starts: it may wait for a browser).
 	authCmd := os.Getenv(AuthCommandEnv)
+	if o.Manual {
+		authCmd = ""
+	}
 	if authCmd != "" && ep.Socket == "" {
 		base, err := httpBase(ep)
 		if err != nil {
@@ -200,6 +269,10 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		if resp.Body != nil {
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 			json.Unmarshal(data, &r)
+		}
+		if o.Manual {
+			return nil, &Refused{Endpoint: ep, Status: resp.StatusCode, Message: r.Error, Code: r.Code,
+				Methods: r.Methods, Proxy: proxyRefusal(resp, target)}
 		}
 		if r.offers("ssh") && ep.Socket == "" {
 			// Signing in might help: with ssh-agent's keys (not under the
@@ -245,8 +318,15 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	if o.Events > 0 {
 		c.events = make(chan object, o.Events)
 	}
-	hello := object{"type": "hello", "api_revision": apiRevision, "api_min_revision": apiMinRevision,
+	rev := o.Revision
+	if rev <= 0 {
+		rev = apiRevision
+	}
+	hello := object{"type": "hello", "api_revision": min(rev, MaxRevision), "api_min_revision": apiMinRevision,
 		"client": object{"name": o.Name, "kind": o.Kind, "platform": "go"}}
+	if o.ReconnectToken != "" {
+		hello["reconnect_token"] = o.ReconnectToken
+	}
 	if err := c.write(dctx, hello); err != nil {
 		ws.CloseNow()
 		return nil, err
@@ -272,6 +352,34 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 func (c *Conn) ClientID() string {
 	cw, _ := c.Welcome["client"].(map[string]any)
 	return str(cw, "id")
+}
+
+// Revision is the API revision the server answered with.
+func (c *Conn) Revision() int {
+	n, _ := c.Welcome["api_revision"].(float64)
+	return int(n)
+}
+
+// ReconnectToken gets this client back on a new connection, for a while
+// after this one drops (Options.ReconnectToken).
+func (c *Conn) ReconnectToken() string {
+	cw, _ := c.Welcome["client"].(map[string]any)
+	return str(cw, "reconnect_token")
+}
+
+// Resumed reports whether the server gave back the client a reconnect
+// token named, attachments and all.
+func (c *Conn) Resumed() bool {
+	cw, _ := c.Welcome["client"].(map[string]any)
+	b, _ := cw["resumed"].(bool)
+	return b
+}
+
+// Server is the welcome's account of the server: name, version, host_id
+// and instance_id (a new one each time it starts).
+func (c *Conn) Server() map[string]any {
+	s, _ := c.Welcome["server"].(map[string]any)
+	return s
 }
 
 // Close ends the connection.
