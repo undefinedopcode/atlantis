@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/http"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/undefinedopcode/atlantis/internal/identity"
 	"github.com/undefinedopcode/atlantis/internal/server"
@@ -109,5 +113,66 @@ func TestDialManual(t *testing.T) {
 	}
 	if !strings.Contains(protos, "rex.as.bob") || !strings.Contains(protos, Protocol) || auth != "Bearer x" {
 		t.Fatalf("protocols %q auth %q", protos, auth)
+	}
+}
+
+// A data stream opened as the connection was, and input sent with Go
+// coming out of it.
+func TestDialStreamAndGo(t *testing.T) {
+	ep := localServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := Dial(ctx, ep, Options{Kind: "app", Revision: MaxRevision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	r, err := c.Call(ctx, "session.create", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := r["session_id"].(string)
+	block := r["initial_windows"].([]any)[0].(map[string]any)["block_ids"].([]any)[0].(string)
+	if _, err := c.Call(ctx, "session.attach", object{"session_id": sid}); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := c.Call(ctx, "data.connect", object{"session_id": sid, "block_id": block, "data_ref_id": "terminal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := base64.RawURLEncoding.DecodeString(tk["ticket"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := c.DialStream(ctx, "rex.data.terminal.v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{1}, ticket...)); err != nil {
+		t.Fatal(err)
+	}
+	_, welcome, err := ws.Read(ctx)
+	if err != nil || len(welcome) != 32 || welcome[0] != 0x81 {
+		t.Fatalf("welcome %x %v", welcome, err)
+	}
+	for _, s := range []string{"echo ", "go", "ne\n"} { // in order
+		c.Go("com.superlogical.terminal.write", object{"session_id": sid, "block_id": block, "args": object{"data": s}}, nil)
+	}
+	var got []byte
+	for !bytes.Contains(got, []byte("gone\r\n")) {
+		_, b, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("%v; so far %q", err, got)
+		}
+		got = append(got, b...)
+	}
+	if !bytes.HasPrefix(got, []byte("GHOSTSNP")) {
+		t.Fatalf("no snapshot first: %q", got[:min(len(got), 16)])
+	}
+	done := make(chan error, 1)
+	c.Go("no.such.method", nil, func(_ object, err error) { done <- err })
+	if err := <-done; err == nil {
+		t.Fatal("Go's reply lost")
 	}
 }

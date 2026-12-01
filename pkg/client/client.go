@@ -153,6 +153,10 @@ type Conn struct {
 	Welcome object
 	timeout time.Duration
 
+	// How it was dialled, for its data streams (DialStream).
+	target string
+	opts   websocket.DialOptions
+
 	mu      sync.Mutex
 	next    int
 	waiting map[string]chan reply
@@ -314,7 +318,8 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		return nil, &DialError{Endpoint: ep, Err: err}
 	}
 	ws.SetReadLimit(256 << 20)
-	c := &Conn{ws: ws, timeout: o.Timeout, waiting: map[string]chan reply{}, done: make(chan struct{})}
+	c := &Conn{ws: ws, timeout: o.Timeout, waiting: map[string]chan reply{}, done: make(chan struct{}),
+		target: target, opts: *opts}
 	if o.Events > 0 {
 		c.events = make(chan object, o.Events)
 	}
@@ -396,6 +401,76 @@ func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.err
+}
+
+// DataPath is where data streams are opened.
+const DataPath = "/api/data"
+
+// DialStream opens a data stream (/api/data) on the connection's server,
+// as the connection was opened (TLS, headers, a sign-in's token, the
+// account), speaking protocol (rex.data.terminal.v1, rex.data.bytes.v1).
+func (c *Conn) DialStream(ctx context.Context, protocol string) (*websocket.Conn, error) {
+	opts := c.opts
+	opts.Subprotocols = []string{protocol}
+	for _, p := range c.opts.Subprotocols {
+		if strings.HasPrefix(p, "rex.as.") {
+			opts.Subprotocols = append(opts.Subprotocols, p)
+		}
+	}
+	opts.HTTPHeader = c.opts.HTTPHeader.Clone()
+	target := strings.TrimSuffix(c.target, "/api/control") + DataPath
+	ws, _, err := websocket.Dial(ctx, target, &opts)
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(16 << 20)
+	return ws, nil
+}
+
+// Go sends a request without waiting for its answer, which goes to done
+// (if not nil) when it comes, from a goroutine of its own. Requests are
+// sent in the order Go and Call are called, and the server handles a
+// connection's in order: a terminal's input, say, a key at a time.
+func (c *Conn) Go(method string, payload object, done func(object, error)) {
+	if payload == nil {
+		payload = object{}
+	}
+	c.mu.Lock()
+	if c.err != nil {
+		err := c.err
+		c.mu.Unlock()
+		if done != nil {
+			go done(nil, err)
+		}
+		return
+	}
+	c.next++
+	id := strconv.Itoa(c.next)
+	ch := make(chan reply, 1)
+	c.waiting[id] = ch
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+	err := c.write(ctx, object{"type": "request", "id": id, "method": method, "payload": payload})
+	cancel()
+	if err != nil {
+		c.forget(id)
+		if done != nil {
+			go done(nil, err)
+		}
+		return
+	}
+	go func() {
+		var r reply
+		select {
+		case r = <-ch:
+		case <-time.After(c.timeout):
+			c.forget(id)
+			r.err = &Error{Code: "timeout", Message: method + ": no answer in time"}
+		}
+		if done != nil {
+			done(r.payload, r.err)
+		}
+	}()
 }
 
 // Call sends a request and waits for its answer.
