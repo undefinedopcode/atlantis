@@ -41,37 +41,86 @@ func (e *noKeyError) Error() string { return e.msg }
 // $ATLANTIS_CERT_LOGIN_COMMAND gets a new one and the keys are tried again;
 // without it, the error says what the certificates on disk show.
 func SignInSSH(ctx context.Context, ep Endpoint, client *http.Client) (token, fingerprint string, err error) {
-	attempt := func() (string, string, [][]byte, error) {
+	in, err := SignInSSHWith(ctx, ep, SSHOptions{HTTPClient: client, CertLoginCommand: os.Getenv(CertLoginCommandEnv),
+		CertLoginSetting: CertLoginCommandEnv, Terminal: true})
+	if err != nil {
+		return "", "", err
+	}
+	return in.Token, in.Fingerprint, nil
+}
+
+// SSHSignIn is a sign-in with one of ssh-agent's keys.
+type SSHSignIn struct {
+	Token       string      // what a connection carries (Authorization: Bearer)
+	Fingerprint string      // the key's (a certificate's key's)
+	Comment     string      // the agent's comment on it
+	Expires     time.Time   // when the token runs out (zero: the server didn't say)
+	Certificate *SignInCert // the certificate signed in with, if one was
+}
+
+// SignInCert is what a certificate signed in with says.
+type SignInCert struct {
+	KeyID       string
+	Principals  []string
+	CA          string    // the CA's fingerprint
+	ValidBefore time.Time // zero: forever
+}
+
+// SSHOptions are how SignInSSHWith signs in.
+type SSHOptions struct {
+	HTTPClient *http.Client
+	// CertLoginCommand gets a new certificate into ssh-agent when no key
+	// may sign in and the server takes certificates (run by the shell,
+	// with ATLANTIS_SERVER set); empty: none, and the error says what the
+	// certificates on disk show, naming CertLoginSetting as the fix.
+	CertLoginCommand string
+	CertLoginSetting string
+	// Terminal runs the command on this process's terminal (it may ask, or
+	// say where to go); without, its output is only kept for the error.
+	Terminal bool
+}
+
+// SignInSSHWith signs in with ssh-agent's keys, certificates first; when
+// none may and the server takes certificates, the certificate login
+// command gets one and they're tried again, once.
+func SignInSSHWith(ctx context.Context, ep Endpoint, o SSHOptions) (*SSHSignIn, error) {
+	attempt := func() (*SSHSignIn, [][]byte, error) {
 		actx, cancel := context.WithTimeout(ctx, keysTimeout)
 		defer cancel()
-		return signInSSH(actx, ep, client)
+		return signInSSH(actx, ep, o.HTTPClient)
 	}
-	token, fingerprint, blobs, err := attempt()
+	in, blobs, err := attempt()
 	var none *noKeyError
 	if err == nil || !errors.As(err, &none) {
-		return token, fingerprint, err
+		return in, err
 	}
 	base, berr := httpBase(ep)
 	tctx, cancel := context.WithTimeout(ctx, keysTimeout)
-	takes := berr == nil && takesCertificates(tctx, client, base)
+	takes := berr == nil && takesCertificates(tctx, o.HTTPClient, base)
 	cancel()
 	if !takes {
-		return "", "", err
+		return nil, err
 	}
-	command := strings.TrimSpace(os.Getenv(CertLoginCommandEnv))
+	command := strings.TrimSpace(o.CertLoginCommand)
 	if command == "" {
 		home, _ := os.UserHomeDir()
-		return "", "", fmt.Errorf("%w; %s", err, CertHint(diskCertificates(home), blobs, time.Now(), CertLoginCommandEnv))
+		setting := o.CertLoginSetting
+		if setting == "" {
+			setting = CertLoginCommandEnv
+		}
+		return nil, fmt.Errorf("%w; %s", err, CertHint(diskCertificates(home), blobs, time.Now(), setting))
 	}
-	fmt.Fprintf(os.Stderr, "atlantis: getting an SSH certificate (%s)\n", CertLoginCommandEnv)
-	if rerr := runCertLogin(ctx, command, base); rerr != nil {
-		return "", "", fmt.Errorf("%w; %v", err, rerr)
+	if o.Terminal {
+		fmt.Fprintf(os.Stderr, "atlantis: getting an SSH certificate (%s)\n", o.CertLoginSetting)
 	}
-	token, fingerprint, _, err = attempt()
+	if rerr := runCertLogin(ctx, command, base, o.Terminal); rerr != nil {
+		return nil, fmt.Errorf("%w; %v", err, rerr)
+	}
+	in, _, err = attempt()
 	if err != nil {
-		return "", "", fmt.Errorf("%w (after %s)", err, CertLoginCommandEnv)
+		return nil, fmt.Errorf("%w (after the certificate login command)", err)
 	}
-	return token, fingerprint, nil
+	return in, nil
 }
 
 // takesCertificates: whether the server trusts a CA (its challenge says).
@@ -85,15 +134,18 @@ func takesCertificates(ctx context.Context, client *http.Client, base string) bo
 	return post(ctx, client, base+"/api/auth/ssh/challenge", nil, &ch) == nil && ch.Certificates
 }
 
-func runCertLogin(ctx context.Context, command, server string) error {
+func runCertLogin(ctx context.Context, command, server string, terminal bool) error {
 	ctx, cancel := context.WithTimeout(ctx, certLoginTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	cmd.Env = append(os.Environ(), "ATLANTIS_SERVER="+server)
 	var errOut bytes.Buffer
 	// On the terminal: a login may ask, or say where to go.
-	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stderr
-	cmd.Stderr = io.MultiWriter(os.Stderr, &errOut)
+	cmd.Stderr = &errOut
+	if terminal {
+		cmd.Stdin, cmd.Stdout = os.Stdin, os.Stderr
+		cmd.Stderr = io.MultiWriter(os.Stderr, &errOut)
+	}
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(errOut.String())
 		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
