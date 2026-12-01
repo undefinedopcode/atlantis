@@ -3,6 +3,8 @@ package server
 import (
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 var catShell = map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"command": []any{"cat"}}}}
@@ -309,4 +311,22 @@ func TestTransferWindow(t *testing.T) {
 	tk = r.must("data.connect", map[string]any{"session_id": to, "block_id": block, "data_ref_id": "terminal"})["ticket"].(string)
 	st, _ = openData(t, url, ticketHello(t, tk))
 	st.until(t, "STILL_HERE")
+}
+
+// A server shutting down ends its streams going away (1001), not as if
+// their blocks had gone: a restart may bring them back.
+func TestStreamShutdown(t *testing.T) {
+	srv, url := start(t)
+	r := connect(t, url, nil)
+	sid := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": catShell}}})["session_id"].(string)
+	r.must("session.attach", map[string]any{"session_id": sid})
+	b := windowsOf(r, sid)[0]["focused_block_id"].(string)
+	tk := r.must("data.connect", map[string]any{"session_id": sid, "block_id": b, "data_ref_id": "terminal"})["ticket"].(string)
+	st, _ := openData(t, url, ticketHello(t, tk))
+	typeText(r, sid, b, "UP\r")
+	st.until(t, "UP")
+	srv.Close()
+	if code, _ := closeCode(t, st.conn); code != websocket.StatusGoingAway {
+		t.Fatalf("the stream closed %d", code)
+	}
 }

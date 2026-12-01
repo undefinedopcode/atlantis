@@ -494,7 +494,10 @@ issued to.
   the nonce, and sends no new snapshot.
 - Rejected: `82 <reason>` (1 unknown or not yours, 2 snapshot failed, 7
   malformed), close 1008.
-- The stream closes with **4000** when its block has gone.
+- The stream closes with **4000** when its block has gone, and with
+  **1001** (going away) when the server shuts down: its blocks may come
+  back with it (restored), so a client reconnects rather than closing the
+  pane.
 
 Metadata is `ESC _ rex1;<nonce>;<json> ESC \`. The 4 bytes at offsets 17–23
 of WELCOME are unread by rexia; atlantis follows tuxosaurus and puts the

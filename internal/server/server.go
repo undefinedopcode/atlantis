@@ -193,6 +193,13 @@ func (s *Server) Handler() http.Handler {
 }
 
 // Close ends every connection and block.
+// isClosed reports whether the server has been closed (is shutting down).
+func (s *Server) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
 func (s *Server) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

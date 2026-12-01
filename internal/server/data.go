@@ -268,7 +268,12 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if !ok {
-			if d.stream.Gone() {
+			switch {
+			case s.isClosed():
+				// Shutting down: the block isn't gone, the server is
+				// (and a restart may bring it back). Not 4000.
+				conn.Close(websocket.StatusGoingAway, "server shutting down")
+			case d.stream.Gone():
 				conn.Close(statusBlockGone, "block closed")
 			}
 			return
