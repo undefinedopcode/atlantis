@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -255,12 +256,8 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 	if b.Creator != terminalCreator || b.Flavor != shellFlavor {
 		return fmt.Errorf("can't restore a %s block", b.Flavor)
 	}
-	opts := term.Options{Shell: s.opts.Shell}
-	if sh, _ := extra["shell"].(string); sh != "" {
-		if fi, err := os.Stat(sh); err == nil && !fi.IsDir() {
-			opts.Shell = sh
-		}
-	}
+	saved, _ := extra["shell"].(string)
+	opts := term.Options{Shell: restoreShell(saved, s.opts.Shell)}
 	opts.Cwd, _ = extra["cwd"].(string)
 	if fi, err := os.Stat(opts.Cwd); opts.Cwd == "" || !filepath.IsAbs(opts.Cwd) || err != nil || !fi.IsDir() {
 		opts.Cwd, _ = os.UserHomeDir()
@@ -317,6 +314,19 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 		s.typeResume(termOf(b), plan)
 	}
 	return nil
+}
+
+// restoreShell: the shell a terminal was created with (a path, or a name
+// found on PATH, such as fish or wsl.exe), as Rex keeps it; if it's gone,
+// the server's.
+func restoreShell(saved, def string) string {
+	if saved == "" {
+		return def
+	}
+	if _, err := exec.LookPath(saved); err != nil {
+		return def
+	}
+	return saved
 }
 
 // stopLocked asks the process to stop (server.stop), after this reply.

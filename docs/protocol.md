@@ -609,7 +609,9 @@ atlantis keeps sessions (`--restore`, on by default), in
   waiting at a prompt it marked (OSC 133), not that prompt: the new shell
   draws its own. Nor, when nothing was typed into a restored shell, what
   it drew (its prompt), marked or not.
-- On start, the sessions come back with new shells in those directories.
+- On start, the sessions come back with new shells in those directories:
+  each terminal's own (a path, or a name such as `fish` or `wsl.exe` found
+  on PATH), or the server's if that one is gone.
   As on Rex, each starts on a clean screen with its prompt on the first
   row; the old scrollback and a dim "restored" line are above it, a
   scroll away. When nothing ran between restarts, the old "restored" line

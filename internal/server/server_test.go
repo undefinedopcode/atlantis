@@ -2980,3 +2980,26 @@ func TestTerminalBrowser(t *testing.T) {
 		}
 	}
 }
+
+// A terminal comes back with the shell it was made with, named by path or
+// found on PATH, as on Rex; one that's gone gives the server's.
+func TestRestoreShell(t *testing.T) {
+	dir := t.TempDir()
+	fish := filepath.Join(dir, "fish")
+	os.WriteFile(fish, []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "plain"), []byte("not a program"), 0o644)
+	t.Setenv("PATH", dir)
+	for _, c := range []struct{ saved, want string }{
+		{"", "/bin/def"},
+		{fish, fish},
+		{"fish", "fish"},
+		{"plain", "/bin/def"},       // not executable
+		{"gone", "/bin/def"},        // not on PATH
+		{dir + "/gone", "/bin/def"}, // removed
+		{dir, "/bin/def"},           // a directory
+	} {
+		if got := restoreShell(c.saved, "/bin/def"); got != c.want {
+			t.Errorf("restoreShell(%q): %q, want %q", c.saved, got, c.want)
+		}
+	}
+}
