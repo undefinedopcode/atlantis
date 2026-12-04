@@ -323,10 +323,15 @@ func (s *Script) install(bindings, removals *[]any) {
 	// What init.lua has, as Rex takes it in a client script: an action is
 	// checked as there and counted, but not offered; a setting is ignored.
 	rex.RawSetString("action", L.NewFunction(func(L *lua.LState) int {
-		t := L.CheckTable(1)
-		if lua.LVAsString(t.RawGetString("title")) == "" {
-			s.fail(L, `rex.action: field "title" is required`)
-		} else if !s.loaded {
+		refused, warnings := checkAction(L.Get(1))
+		if refused != "" {
+			s.fail(L, refused)
+			return 0
+		}
+		for _, w := range warnings {
+			s.warn(L, "%s", w)
+		}
+		if !s.loaded {
 			s.actions++
 		}
 		return 0

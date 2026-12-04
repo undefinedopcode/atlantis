@@ -132,10 +132,10 @@ func (c *cli) doScript(r scriptRun) error {
 		SessionID: sessionID, SessionLabel: sessionLabel, BlockID: blockID, All: r.all,
 		Host:   &scriptHost{c: c, conn: conn, queue: queue, attach: attach},
 		Events: conn.Events(), Invoke: invoke, Queue: queue,
-		Status:   func(line string) { fmt.Fprintln(c.err, line) },
-		Failed:   func(msg string) { fmt.Fprintln(c.err, "Error: "+msg) },
-		Warn:     func(msg string) { fmt.Fprintln(c.err, "warning "+msg) },
-		FailFast: r.failFast, For: r.forTime,
+		Status:     func(line string) { fmt.Fprintln(c.err, line) },
+		Failed:     func(msg string) { fmt.Fprintln(c.err, "Error: "+msg) },
+		Diagnostic: func(severity, msg string) { fmt.Fprintln(c.err, severity+" "+msg) },
+		FailFast:   r.failFast, For: r.forTime,
 	})
 	if err != nil {
 		fmt.Fprintln(c.err, "Error: "+err.Error())

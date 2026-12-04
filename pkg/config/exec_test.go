@@ -19,7 +19,7 @@ func doScript(t *testing.T, src string) (DoResult, []string, error) {
 	defer cancel()
 	var warnings []string
 	res, err := Do(ctx, DoOptions{Name: "-e", Source: src, Host: &host{},
-		Warn: func(msg string) { warnings = append(warnings, msg) }})
+		Diagnostic: func(severity, msg string) { warnings = append(warnings, severity+" "+msg) }})
 	return res, warnings, err
 }
 
@@ -84,7 +84,7 @@ func TestExecStart(t *testing.T) {
 	if rest := strings.TrimPrefix(got, want+"\n"); !strings.HasPrefix(rest, "nil rex.exec: stdout callback: -e:") || !strings.Contains(rest, "boom") {
 		t.Errorf("callback error: %q", rest)
 	}
-	if len(warnings) != 1 || warnings[0] != `-e:29: rex.exec: option "bogus" is not supported by this version of Rex and was ignored` {
+	if len(warnings) != 1 || warnings[0] != `warning -e:29: rex.exec: option "bogus" is not supported by this version of Rex and was ignored` {
 		t.Errorf("warnings %q", warnings)
 	}
 }

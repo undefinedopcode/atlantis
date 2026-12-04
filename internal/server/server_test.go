@@ -887,6 +887,23 @@ rex.bind('ctrl+shift+u', 'no.such.action')
 rex.unbind('ctrl+shift+t')
 `
 
+// client.action's refusals, in Rex's words (Rex 1.0.2, measured).
+func TestActionNotFound(t *testing.T) {
+	_, url := start(t)
+	c := connect(t, url, nil)
+	for name, want := range map[string]string{
+		"nosuch":                          `the configuration file defines no action "nosuch"`,
+		"terminal.nope":                   `the server cannot perform "terminal.nope" because no block type is named "terminal" (client actions are performed by the client)`,
+		"pane.zoom":                       `the server cannot perform "pane.zoom" because no block type is named "pane" (client actions are performed by the client)`,
+		"com.superlogical.terminal.nope":  `block type "com.superlogical.terminal" has no action or method named "nope"`,
+		"com.superlogical.terminal.write": `client action request: session_id is required for block action "com.superlogical.terminal.write"`,
+	} {
+		if _, e := c.call("client.action", map[string]any{"action": name}); e["message"] != want {
+			t.Errorf("%s: %v", name, e)
+		}
+	}
+}
+
 func TestKeymapAndActions(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "init.lua")
@@ -986,7 +1003,7 @@ func TestKeymapAndActions(t *testing.T) {
 	if res["result"].(map[string]any)["reason"] != "cancelled" {
 		t.Fatalf("cancelled: %v", res)
 	}
-	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "action_failed" || !strings.Contains(e["message"].(string), "it broke") {
+	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "internal" || !strings.HasPrefix(e["message"].(string), "init.lua:12: it broke") {
 		t.Fatalf("fails: %v", e)
 	}
 	if _, e := ui.call("client.action", map[string]any{"action": "nope"}); e["code"] != "not_found" {
@@ -1011,7 +1028,7 @@ func TestKeymapAndActions(t *testing.T) {
 
 	// An old client can't be prompted.
 	old := connect(t, url, map[string]any{"api_revision": 14, "api_min_revision": 8})
-	if _, e := old.call("client.action", map[string]any{"action": "greet"}); e["code"] != "action_failed" || !strings.Contains(e["message"].(string), "not_supported") {
+	if _, e := old.call("client.action", map[string]any{"action": "greet"}); e["code"] != "internal" || !strings.Contains(e["message"].(string), "not_supported") {
 		t.Fatalf("old client prompt: %v", e)
 	}
 
@@ -1109,7 +1126,7 @@ func TestKeymapAndActions(t *testing.T) {
 	if d := fmt.Sprint(ui.must("client.keymap", map[string]any{})["diagnostics"]); !strings.Contains(d, "syntax error") {
 		t.Fatalf("the load error isn't reported: %v", d)
 	}
-	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "action_failed" {
+	if _, e := ui.call("client.action", map[string]any{"action": "fails"}); e["code"] != "internal" {
 		t.Fatal("the previous configuration should stay")
 	}
 	os.WriteFile(cfgPath, []byte("rex.bind('ctrl+x', 'client.copy')"), 0o600)
@@ -2211,7 +2228,7 @@ end}
 		t.Fatalf("a failing block call returns its error: %v", out)
 	}
 	// Without a block (no session given): nil and why, not a crash.
-	if _, e := r.call("client.action", map[string]any{"action": "type_it", "args": map[string]any{"what": "X"}}); e["code"] != "action_failed" ||
+	if _, e := r.call("client.action", map[string]any{"action": "type_it", "args": map[string]any{"what": "X"}}); e["code"] != "internal" ||
 		!strings.Contains(fmt.Sprint(e["message"]), "no block") {
 		t.Fatalf("no block: %v", e)
 	}
@@ -2619,10 +2636,10 @@ rex.action{name = 'queuefails', title = 'Queue Fails', run = function() rex.clie
 	if e != nil || asked || p["result"] != "q" || string(got) != `[{"action":"client.tab.new","args":{"n":1}}]` {
 		t.Fatalf("an app's queue: %v %v asked=%v", p, e, asked)
 	}
-	if p, e := app1.call("client.action", map[string]any{"action": "queuefails"}); e["code"] != "action_failed" || p != nil {
+	if p, e := app1.call("client.action", map[string]any{"action": "queuefails"}); e["code"] != "internal" || p != nil {
 		t.Fatalf("a failed action's queue: %v %v", p, e)
 	}
-	if _, e := cli.call("client.action", map[string]any{"action": "now"}); e["code"] != "action_failed" ||
+	if _, e := cli.call("client.action", map[string]any{"action": "now"}); e["code"] != "internal" ||
 		!strings.Contains(e["message"].(string), "rex.perform needs an app") {
 		t.Fatalf("rex.perform from a command line: %v", e)
 	}

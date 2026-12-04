@@ -131,8 +131,9 @@ type Deferrer interface {
 
 // Action is a configured action.
 type Action struct {
-	Record object // name, kind "lua", title, …, args, source
-	run    *lua.LFunction
+	Record  object // name, kind "lua", title, …, args, source
+	run     *lua.LFunction
+	defined string // where: the file's whole path and line
 }
 
 // Config is one load of the file. A failed load gives a Config with
@@ -166,11 +167,12 @@ type Config struct {
 	// rex.exec.start (exec.go): the commands started, the work starting
 	// them now (an action's own number, or scopeTop / scopeScript), what
 	// their output wakes, and the handles' metatable.
-	procs      []*execProc
-	execScope  int
-	execWake   chan struct{}
-	execMeta   *lua.LTable
-	actionRuns int
+	procs       []*execProc
+	execScope   int
+	execWake    chan struct{}
+	execMeta    *lua.LTable
+	actionRuns  int
+	invokeDepth int // rex.invoke calls running
 }
 
 // Setting is one rex.set: tables keep their list part under "1", "2", …
@@ -335,7 +337,8 @@ func (c *Config) Run(ctx context.Context, name string, ctxInfo, args object, hos
 	if err != nil {
 		var le *lua.ApiError
 		if errors.As(err, &le) {
-			return nil, &ActionError{Msg: shortError(err)}
+			// As Rex answers: the file by its name, not its whole path.
+			return nil, &ActionError{Msg: basePosition(shortError(err))}
 		}
 		return nil, err
 	}
@@ -385,8 +388,7 @@ func (c *Config) warn(format string, a ...any) {
 }
 
 var (
-	actionName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:-]*$`)
-	modeName   = regexp.MustCompile(`^[a-z0-9_-]+$`)
+	modeName = regexp.MustCompile(`^[a-z0-9_-]+$`)
 )
 
 func (c *Config) install() {
@@ -396,7 +398,9 @@ func (c *Config) install() {
 	L.SetFuncs(rex, map[string]lua.LGFunction{
 		"action": c.luaAction, "bind": c.luaBind, "unbind": c.luaUnbind, "mode": c.luaMode, "host": c.luaHost,
 		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog, "set": c.luaSet,
+		"invoke": c.luaInvoke,
 	})
+	c.guardYield()
 	match := L.NewTable()
 	// rex.match.uuid, or rex.match.uuid { prefix = "T-" } (also id and
 	// name): a call gives a copy with the options, which the resume rules
@@ -467,40 +471,64 @@ func (c *Config) install() {
 func (c *Config) loading() bool { return c.host == nil || (c.do != nil && c.do.top) }
 
 func (c *Config) luaAction(L *lua.LState) int {
-	t := L.CheckTable(1)
-	name := lua.LVAsString(t.RawGetString("name"))
-	run, _ := t.RawGetString("run").(*lua.LFunction)
-	switch {
-	case !c.loading():
-		L.RaiseError("rex.action works only while the configuration loads")
-	case !actionName.MatchString(name):
-		c.warn("rex.action needs a name (letters, digits, . _ : -)")
-	case run == nil:
-		c.warn("rex.action %s needs a run function", name)
-	case c.Find(name) != nil:
-		c.warn("rex.action %s is declared twice; the first is kept", name)
-	case lua.LVAsString(t.RawGetString("title")) == "":
-		// As Rex: an action needs a title (for a palette); it is left out.
-		c.fail(`rex.action: field "title" is required`)
-	default:
-		rec := object{"name": name, "kind": "lua", "source": c.where()}
-		for _, f := range []string{"title", "category", "description", "keywords"} {
-			if v, ok := t.RawGetString(f).(lua.LString); ok {
-				rec[f] = string(v)
-			}
-		}
-		// Rex's palette group when the configuration names none.
-		if rec["category"] == nil {
-			rec["category"] = "Actions"
-		}
-		if v := t.RawGetString("args"); v != lua.LNil {
-			if schema, err := fromLua(v); err == nil {
-				rec["args"] = schema
-			}
-		}
-		c.Actions = append(c.Actions, Action{Record: rec, run: run})
+	if !c.loading() {
+		L.RaiseError("%s", msgActionLate)
 	}
+	refused, warnings := checkAction(L.Get(1))
+	if refused != "" {
+		c.fail("%s", refused)
+		return 0
+	}
+	for _, w := range warnings {
+		c.warn("%s", w)
+	}
+	t := L.Get(1).(*lua.LTable)
+	name := string(t.RawGetString("name").(lua.LString))
+	rec := object{"name": name, "kind": "lua", "source": c.where()}
+	for _, f := range []string{"title", "category", "description", "keywords"} {
+		if v, ok := t.RawGetString(f).(lua.LString); ok {
+			rec[f] = string(v)
+		}
+	}
+	// Rex's palette group when the configuration names none.
+	if rec["category"] == nil {
+		rec["category"] = "Actions"
+	}
+	if t.RawGetString("repeats") == lua.LTrue {
+		rec["repeats"] = true
+	}
+	if v := t.RawGetString("args"); v != lua.LNil {
+		if schema, err := fromLua(v); err == nil {
+			rec["args"] = schema
+		}
+	}
+	a := Action{Record: rec, run: t.RawGetString("run").(*lua.LFunction), defined: c.whereFull()}
+	if old := c.Find(name); old != nil {
+		// As Rex: the later one wins.
+		c.warn("action %q is already defined at %s, so this definition replaces it", name, old.defined)
+		*old = a
+		return 0
+	}
+	c.Actions = append(c.Actions, a)
 	return 0
+}
+
+// luaInvoke is init.lua's rex.invoke(name, args?): only the file's own
+// actions, with the ctx of the action calling.
+func (c *Config) luaInvoke(L *lua.LState) int {
+	name := L.CheckString(1)
+	args := tableArg(L, 2)
+	a := c.Find(name)
+	if a == nil {
+		L.Push(lua.LNil)
+		L.Push(lua.LString(fmt.Sprintf("unknown action %q", name)))
+		return 2
+	}
+	info := object{}
+	for k, v := range c.runCtx {
+		info[k] = v
+	}
+	return c.invokeOwn(L, a, info, args)
 }
 
 // parseKeys reads 'mode/ctrl+a>b' into a mode and canonical keys.

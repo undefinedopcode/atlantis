@@ -46,6 +46,9 @@ func (e *Error) Error() string {
 	return e.Message + " (" + e.Code + ")"
 }
 
+// ServerMessage is the server's message alone, without its code.
+func (e *Error) ServerMessage() string { return e.Message }
+
 // Is lets errors.Is match a code: errors.Is(err, &Error{Code: "conflict"}).
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)

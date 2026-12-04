@@ -188,8 +188,12 @@ session's and the server's with `--all`. An error in a handler or timer is
 printed and the script goes on (`--fail-fast`: exit 1). `rex.client.queue`
 performs on the app (as for actions, `-C` picks it) straight away;
 `rex.ui` can't ask from a script; `io.popen` and `os.execute` are gone (use
-`rex.exec`). Warnings, such as an option `rex.exec` doesn't know, are printed
-to standard error when the script ends, as `rex do` prints them.
+`rex.exec`). Errors and warnings about the script itself (an action
+`rex.action` refuses, an option `rex.exec` doesn't know) are printed to
+standard error when it ends, as `rex do` prints them; they don't change
+its exit status. `rex.invoke` runs the script's own actions (nested up to
+16 deep), else asks the server, and returns the result and `nil`, or
+`nil` and the reason in the server's words.
 
 ```sh
 atlantis do ./layout.lua -s build

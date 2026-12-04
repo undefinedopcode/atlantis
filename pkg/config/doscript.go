@@ -56,11 +56,11 @@ type DoOptions struct {
 	Status func(line string)
 	// Failed reports an error in a handler or timer (the script goes on).
 	Failed func(msg string)
-	// Warn reports a warning ("a.lua:3: rex.exec: option …"), once the
-	// script has ended, as rex do prints them.
-	Warn     func(msg string)
-	FailFast bool
-	For      time.Duration // 0: no limit
+	// Diagnostic reports a warning or an error ("a.lua:3: rex.action: …")
+	// once the script has ended, as rex do prints them.
+	Diagnostic func(severity, msg string)
+	FailFast   bool
+	For        time.Duration // 0: no limit
 }
 
 // DoResult: what the script returned (Value, when Returned), and the
@@ -115,12 +115,12 @@ func Do(ctx context.Context, o DoOptions) (DoResult, error) {
 	c.state = L
 	defer L.Close()
 	defer func() {
-		if o.Warn == nil {
+		if o.Diagnostic == nil {
 			return
 		}
 		for _, d := range c.Diagnostics {
-			if d, ok := d.(object); ok && d["severity"] == "warning" {
-				o.Warn(fmt.Sprintf("%v: %v", d["source"], d["message"]))
+			if d, ok := d.(object); ok {
+				o.Diagnostic(fmt.Sprint(d["severity"]), fmt.Sprintf("%v: %v", d["source"], d["message"]))
 			}
 		}
 	}()
@@ -569,38 +569,34 @@ func (c *Config) installDo(run *doRun) {
 			for k, v := range c.runCtx {
 				info[k] = v
 			}
-			if err := L.CallByParam(lua.P{Fn: a.run, NRet: 1, Protect: true}, toLua(L, info), toLua(L, args)); err != nil {
-				if run.stopped {
-					L.RaiseError("%s", stopMarker)
-				}
-				L.Push(lua.LNil)
-				L.Push(lua.LString(shortError(err)))
-				return 2
-			}
-			return 1
+			return c.invokeOwn(L, a, info, args)
 		}
 		if run.opts.Invoke == nil {
 			L.Push(lua.LNil)
-			L.Push(lua.LString("no action " + name))
+			L.Push(lua.LString(fmt.Sprintf("the configuration file defines no action %q", name)))
 			return 2
 		}
 		sid, _ := c.runCtx["session_id"].(string)
 		bid, _ := c.runCtx["block_id"].(string)
 		out, err := run.opts.Invoke(L.Context(), name, args, sid, bid)
 		if err != nil {
+			// The server's message, as Rex gives it: no code.
 			L.Push(lua.LNil)
-			L.Push(lua.LString(codedMessage(err)))
+			L.Push(lua.LString(serverMessage(err)))
 			return 2
 		}
 		L.Push(toLua(L, out))
-		return 1
+		L.Push(lua.LNil)
+		return 2
 	}))
 }
 
-func codedMessage(err error) string {
-	var coded interface{ Code() string }
-	if errors.As(err, &coded) {
-		return coded.Code() + ": " + err.Error()
+// serverMessage: a server's error without its code (pkg/client's errors
+// have ServerMessage), else its text.
+func serverMessage(err error) string {
+	var m interface{ ServerMessage() string }
+	if errors.As(err, &m) {
+		return m.ServerMessage()
 	}
 	return err.Error()
 }

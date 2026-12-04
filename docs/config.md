@@ -8,8 +8,21 @@ beside it. Reload with `server.config_reload` (Unix socket only) or
 `SIGHUP`. A file that fails to load leaves the previous one in use, and
 the error appears in `client.keymap`'s diagnostics.
 
-As in Rex, `rex.action` needs a `name`, a non-empty `title` and `run`;
-one without a title is left out with an error (the rest still loads).
+As in Rex, `rex.action` needs a `name` (lowercase letters, digits and
+`_`: a dotted name belongs to a client or a block type), a non-empty
+`title` and `run`; `description`, `category`, `keywords` (strings), `args`
+(a JSON Schema, with a `type`, or `{name = "string"}` shorthand: `string`,
+`number`, `integer`, `boolean`, `object`, `array` or `any`, `?` for
+optional) and `repeats` (a boolean) are checked too. A mistake leaves the
+action out with an error and the rest still loads; a field Rex doesn't
+know is a warning. A second action of the same name replaces the first,
+with a warning. Actions are defined while the file loads: `rex.action` in
+a running action or handler is an error.
+
+`rex.invoke(name, args?)` runs one of the file's own actions with the
+caller's `ctx` and returns its result and `nil`, or `nil` and why
+(`unknown action "x"`, its Lua error); calls nest up to 16 deep. An
+action's own body can't `coroutine.yield` (a coroutine it creates can).
 
 ```lua
 rex.action{
@@ -189,8 +202,10 @@ skill setup`) works with atlantis too.
   (default: the session's focused one): its `args` are checked against the
   method's schema, and a block of another type is a `conflict`. A client's
   actions run in order, apart from its other requests, so it can answer
-  prompts meanwhile. A Lua error is `action_failed`; an unknown action
-  `not_found`. `origin` is key, palette or api (anything else counts as
+  prompts meanwhile. A Lua error is `internal` (its message names the file,
+  `init.lua:3: …`); an unknown action `not_found`, in Rex's words (`the
+  configuration file defines no action "x"`, or for a dotted name which
+  block type it isn't). `origin` is key, palette or api (anything else counts as
   api; `script` is refused). `client_actions`: what it queued with
   `rex.client.queue`, for the caller to perform, as Rex gives it. For a
   command line (client kind `cli`), prompts go to every app connected

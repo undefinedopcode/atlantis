@@ -120,6 +120,21 @@ func (s *Server) blockAction(name string) (creator, method string, ok bool) {
 	return creator, method, true
 }
 
+// noActionMessage: why client.action can't run name, in Rex's words.
+func (s *Server) noActionMessage(name string) string {
+	i := strings.LastIndexByte(name, '.')
+	if i < 0 {
+		return fmt.Sprintf("the configuration file defines no action %q", name)
+	}
+	creator, method := name[:i], name[i+1:]
+	for _, c := range s.creatorEntries() {
+		if c["name"] == creator {
+			return fmt.Sprintf("block type %q has no action or method named %q", creator, method)
+		}
+	}
+	return fmt.Sprintf("the server cannot perform %q because no block type is named %q (client actions are performed by the client)", name, creator)
+}
+
 // serveAsync answers a request from its own goroutine (or the client's
 // action lane), with the seq it had when it arrived.
 func (s *Server) serveAsync(ctx context.Context, c *client, conn *websocket.Conn, lane chan func(), id, method string, args object) {
@@ -223,6 +238,9 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	}
 	if creator, method, ok := s.blockAction(name); ok {
 		defer s.mu.Unlock()
+		if v == nil {
+			return nil, bad(fmt.Sprintf("client action request: session_id is required for block action %q", name))
+		}
 		if b == nil {
 			return nil, bad(name + " needs a block")
 		}
@@ -257,7 +275,7 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	}
 	s.mu.Unlock()
 	if cfg.Find(name) == nil {
-		return nil, &apiError{"not_found", "no action " + name}
+		return nil, &apiError{"not_found", s.noActionMessage(name)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, maxPerformTimeout)
 	defer cancel()
@@ -266,7 +284,7 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	if err != nil {
 		var ae *config.ActionError
 		if errors.As(err, &ae) {
-			return nil, &apiError{"action_failed", ae.Msg}
+			return nil, &apiError{"internal", ae.Msg} // as Rex answers a Lua error
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, &apiError{"cancelled", "the action was cancelled"}
