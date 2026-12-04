@@ -39,7 +39,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 31
+	apiRevision    = 32
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20
@@ -195,6 +195,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/control", s.gate(s.control))
 	mux.HandleFunc("GET /api/data", s.gate(s.data))
+	mux.HandleFunc("GET /api/tailnet/dial", s.tailnetDial)
 	mux.HandleFunc("GET /api/help", serveHelp)
 	s.authHandlers(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

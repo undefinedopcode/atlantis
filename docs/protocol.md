@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–31. It answers
-  `min(client api_revision, 31)`; a client naming none gets 31. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–32. It answers
+  `min(client api_revision, 32)`; a client naming none gets 32. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and

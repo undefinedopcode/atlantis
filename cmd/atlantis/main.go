@@ -168,8 +168,8 @@ type cliFlag = flag.Flag
 type serveOptions struct {
 	listen, oidcPath, proxyPath, tlsCert, tlsKey, socket, shell, configPath, stateDir,
 	accountsPath, keysPath, caPath, revokedPath, tsHost, trace *string
-	allowAnon, restore, noFS, resume, tsOn, tsMembers, version *bool
-	extraListen, proxyListen                                   []string
+	allowAnon, restore, noFS, resume, tsOn, tsMembers, tsOut, version *bool
+	extraListen, proxyListen                                          []string
 }
 
 // newServeFlags: serve's flag set (server install checks flags with it).
@@ -208,6 +208,8 @@ func newServeFlags(h flag.ErrorHandling) (*flag.FlagSet, *serveOptions) {
 	o.tsOn = flag.Bool("tailscale", false, "join the tailnet as a node of its own (kept enabled)")
 	o.tsHost = flag.String("tailscale-hostname", "", "the node's hostname (default atlantis)")
 	o.tsMembers = flag.Bool("tailscale-members", false, "admit every tailnet member, not just the owner")
+	o.tsOut = flag.Bool("tailscale-outbound", false,
+		"let programs on this machine reach their tailnet hosts through the node (as rex -S host.ts.net does)")
 	o.trace = flag.String("trace", "", "write every control message, in and out, to this file (- for stderr)")
 	o.version = flag.Bool("version", false, "print the version")
 	return flag, o
@@ -380,7 +382,7 @@ func serve(args []string) {
 	node.SetAdmitAll(srv.AccountsActive)
 	defer node.Close()
 	if *o.tsOn {
-		if err := node.Enable(tailnet.Config{Hostname: *o.tsHost, AllowTailnetMembers: *o.tsMembers}, os.Getenv("TS_AUTHKEY")); err != nil {
+		if err := node.Enable(tailnet.Config{Hostname: *o.tsHost, AllowTailnetMembers: *o.tsMembers, Outbound: *o.tsOut}, os.Getenv("TS_AUTHKEY")); err != nil {
 			log.Fatalf("tailscale: %v", err)
 		}
 	} else if err := node.Resume(); err != nil {

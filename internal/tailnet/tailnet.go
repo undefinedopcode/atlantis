@@ -37,6 +37,9 @@ type Config struct {
 	AllowTailnetMembers bool     `json:"allow_tailnet_members"`
 	AdvertiseTags       []string `json:"advertise_tags,omitempty"`
 	ControlURL          string   `json:"control_url,omitempty"`
+	// Outbound lets local programs connect to tailnet devices through the
+	// node (Dial; API revision 32).
+	Outbound bool `json:"outbound,omitempty"`
 }
 
 // Status is what clients see (server.status .tailscale, and the
@@ -50,6 +53,7 @@ type Status struct {
 	Account             *Account `json:"account,omitempty"`
 	TailnetName         string   `json:"tailnet_name,omitempty"`
 	AllowTailnetMembers bool     `json:"allow_tailnet_members"`
+	Outbound            bool     `json:"outbound,omitempty"`
 	Tags                []string `json:"tags,omitempty"`
 	HTTPS               *HTTPS   `json:"https,omitempty"`
 }
@@ -131,6 +135,7 @@ func New(dir string, handler http.Handler, changed func(Status), logf func(strin
 				return nil, fmt.Errorf("tailscale.json: %w", err)
 			}
 			n.status.AllowTailnetMembers = n.config.AllowTailnetMembers
+			n.status.Outbound = false // while it's off
 		case !os.IsNotExist(err):
 			return nil, err
 		}
@@ -202,6 +207,7 @@ func (n *Node) Enable(c Config, authKey string) error {
 	if n.active != nil {
 		updated := n.config
 		updated.AllowTailnetMembers = c.AllowTailnetMembers
+		updated.Outbound = c.Outbound
 		n.mu.Unlock()
 		if err := n.save(updated); err != nil {
 			return err
@@ -210,6 +216,7 @@ func (n *Node) Enable(c Config, authKey string) error {
 		n.config = updated
 		s := n.status
 		s.AllowTailnetMembers = updated.AllowTailnetMembers
+		s.Outbound = updated.Outbound
 		n.publishLocked(s)
 		n.mu.Unlock()
 		return nil
@@ -234,13 +241,38 @@ func (n *Node) Enable(c Config, authKey string) error {
 	g := &generation{drive: d, ctx: ctx, cancel: cancel, https: "pending"}
 	n.mu.Lock()
 	n.config, n.active = c, g
-	n.publishLocked(Status{State: "starting", Hostname: c.Hostname, AllowTailnetMembers: c.AllowTailnetMembers,
+	n.publishLocked(Status{State: "starting", Hostname: c.Hostname, AllowTailnetMembers: c.AllowTailnetMembers, Outbound: c.Outbound,
 		HTTPS: &HTTPS{State: "pending"}})
 	n.mu.Unlock()
 	go n.watch(g)
 	go n.serve(g, false)
 	go n.serve(g, true)
 	return nil
+}
+
+// Why Dial can't: the node is off, isn't running yet, or doesn't let
+// local programs out.
+var (
+	ErrOff        = errors.New("turn on Tailscale before connecting to a tailnet device")
+	ErrNotRunning = errors.New("Tailscale isn't running yet; try again once it is")
+	ErrNoOutbound = errors.New("turn on outbound connections for Tailscale before connecting to a tailnet device")
+)
+
+// Dial connects to addr on the tailnet through the node, for a program on
+// the server's machine; only while the node is running with Outbound on.
+func (n *Node) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	n.mu.Lock()
+	g, st, out := n.active, n.status.State, n.config.Outbound
+	n.mu.Unlock()
+	switch {
+	case g == nil:
+		return nil, ErrOff
+	case st != "running":
+		return nil, ErrNotRunning
+	case !out:
+		return nil, ErrNoOutbound
+	}
+	return g.drive.Dial(ctx, network, addr)
 }
 
 // Disable stops the node; logout also forgets its enrolment.
@@ -371,7 +403,7 @@ func (n *Node) refresh(g *generation) {
 }
 
 func publicStatus(st *ipnstate.Status, c Config, https string) Status {
-	s := Status{State: "starting", Hostname: c.Hostname, AllowTailnetMembers: c.AllowTailnetMembers, HTTPS: &HTTPS{State: https},
+	s := Status{State: "starting", Hostname: c.Hostname, AllowTailnetMembers: c.AllowTailnetMembers, Outbound: c.Outbound, HTTPS: &HTTPS{State: https},
 		AuthURL: st.AuthURL}
 	switch st.BackendState {
 	case "Running":

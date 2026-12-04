@@ -598,6 +598,7 @@ func TestProgramStatusOverTheWire(t *testing.T) {
 type fakeTailnet struct {
 	mu      sync.Mutex
 	enabled []tailnet.Config
+	dial    func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (f *fakeTailnet) Status() tailnet.Status {
@@ -612,6 +613,12 @@ func (f *fakeTailnet) Enable(c tailnet.Config, _ string) error {
 func (f *fakeTailnet) Disable(context.Context, bool) error  { return nil }
 func (f *fakeTailnet) Login(context.Context) error          { return nil }
 func (f *fakeTailnet) Rename(context.Context, string) error { return nil }
+func (f *fakeTailnet) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if f.dial == nil {
+		return nil, tailnet.ErrOff
+	}
+	return f.dial(ctx, network, addr)
+}
 
 func TestTailscaleAdminIsLocalOnly(t *testing.T) {
 	srv, url := start(t)

@@ -20,7 +20,7 @@ func (c *cli) connectEvents() (*client.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.Dial(c.ctx, ep, client.Options{Timeout: c.timeout, Events: 4096})
+	return client.Dial(c.ctx, ep, client.Options{Timeout: c.timeout, Events: 4096, TailnetVia: defaultSocket()})
 }
 
 // events: what happens on the server, a line each, until interrupted.

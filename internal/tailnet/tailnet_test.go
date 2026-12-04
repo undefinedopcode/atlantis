@@ -79,6 +79,7 @@ type fake struct {
 	out     bool
 	certs   int
 	tls     bool
+	dialed  []string
 }
 
 type pipeListener struct {
@@ -107,6 +108,13 @@ func (f *fake) Close() error {
 		l.Close()
 	}
 	return nil
+}
+func (f *fake) Dial(_ context.Context, network, addr string) (net.Conn, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dialed = append(f.dialed, network+" "+addr)
+	c, _ := net.Pipe()
+	return c, nil
 }
 func (f *fake) Listen(string, string) (net.Listener, error) {
 	f.mu.Lock()
@@ -301,4 +309,44 @@ func TestNodeAdmitsAndPersists(t *testing.T) {
 	n3, _ := New(dir, handler, nil, t.Logf)
 	n3.newDrive = func(Config, string) backend { t.Fatal("a disabled node doesn't start"); return nil }
 	n3.Resume()
+}
+
+// Dial goes out through the node only while it runs with Outbound on, which
+// a call on a running node changes (API revision 32).
+func TestNodeDial(t *testing.T) {
+	n, err := New(t.TempDir(), http.NotFoundHandler(), nil, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	f := &fake{status: running(42), who: who(42)}
+	n.newDrive = func(Config, string) backend { return f }
+	ctx := context.Background()
+	if _, err := n.Dial(ctx, "tcp", "x:1"); err != ErrOff {
+		t.Fatalf("off: %v", err)
+	}
+	if err := n.Enable(Config{Hostname: "atlantis"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); n.Status().State != "running"; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("status %+v", n.Status())
+		}
+	}
+	if _, err := n.Dial(ctx, "tcp", "x:1"); err != ErrNoOutbound || n.Status().Outbound {
+		t.Fatalf("outbound off: %v %+v", err, n.Status())
+	}
+	n.Enable(Config{Outbound: true}, "")
+	if c, err := n.Dial(ctx, "tcp", "studio.tail1234.ts.net:7297"); err != nil || !n.Status().Outbound {
+		t.Fatalf("outbound on: %v %+v", err, n.Status())
+	} else {
+		c.Close()
+	}
+	if len(f.dialed) != 1 || f.dialed[0] != "tcp studio.tail1234.ts.net:7297" {
+		t.Errorf("dialed %v", f.dialed)
+	}
+	n.Disable(ctx, false)
+	if st := n.Status(); st.Outbound {
+		t.Errorf("off, outbound shown: %+v", st)
+	}
 }

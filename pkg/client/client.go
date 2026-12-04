@@ -28,7 +28,7 @@ const (
 	apiRevision    = 18
 	apiMinRevision = 8
 	// MaxRevision is the newest API revision this package knows of.
-	MaxRevision = 31
+	MaxRevision = 32
 )
 
 type object = map[string]any
@@ -189,6 +189,10 @@ type Options struct {
 	// ReconnectToken is an earlier connection's (ReconnectToken()): the
 	// server gives back the same client, if it still has it.
 	ReconnectToken string
+	// TailnetVia is the socket of a server on this machine: an endpoint on
+	// the tailnet is reached through its Tailscale node first (when it has
+	// one that lets local programs out), then directly.
+	TailnetVia string
 	// Manual leaves signing in to the caller: $ATLANTIS_AUTH_COMMAND isn't
 	// run and ssh-agent's keys aren't tried, and a refusal comes back as a
 	// *Refused, saying what the server would take.
@@ -239,6 +243,9 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	}
 	if ep.Socket == "" {
 		opts.HTTPClient = o.HTTPClient
+		if u, err := url.Parse(ep.URL); err == nil && o.TailnetVia != "" && IsTailnetHost(u.Hostname()) {
+			opts.HTTPClient = viaTailnet(o.HTTPClient, o.TailnetVia)
+		}
 	}
 	// Behind an identity-aware proxy: the sign-in command's headers (before
 	// the timeout starts: it may wait for a browser).

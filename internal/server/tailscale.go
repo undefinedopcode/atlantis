@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net"
 	"strings"
 	"time"
 
@@ -15,6 +16,8 @@ type Tailnet interface {
 	Disable(ctx context.Context, logout bool) error
 	Login(context.Context) error
 	Rename(context.Context, string) error
+	// Dial connects out through the node (tailnet.ErrOff etc. when it can't).
+	Dial(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // SetTailnet gives the server its node (before it serves anyone).
@@ -69,6 +72,7 @@ func (s *Server) tailscaleRequest(c *client, method string, a object) (any, erro
 	switch op {
 	case "enable":
 		cfg = tailnet.Config{Hostname: str(a, "hostname"), AllowTailnetMembers: boolArg(a, "allow_tailnet_members", false),
+			Outbound:   boolArg(a, "outbound", false),
 			ControlURL: str(a, "control_url")}
 		if tags, ok := a["advertise_tags"].([]any); ok {
 			for _, t := range tags {

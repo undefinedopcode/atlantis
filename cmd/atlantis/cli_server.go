@@ -64,6 +64,9 @@ func cmdServerStatus(c *cli, args []string) error {
 		if name := str(ts, "dns_name"); name != "" {
 			line += ", " + name
 		}
+		if out, _ := ts["outbound"].(bool); out {
+			line += ", outbound"
+		}
 		if url := str(ts, "auth_url"); url != "" {
 			line += ", log in at " + url
 		}
@@ -493,7 +496,7 @@ func flagValue(args []string, name, def string) string {
 
 // serveBoolFlags: atlantis serve's flags that take no value.
 var serveBoolFlags = map[string]bool{"allow-anonymous": true, "restore": true, "program-resume": true, "tailscale": true,
-	"tailscale-members": true, "version": true}
+	"tailscale-members": true, "tailscale-outbound": true, "version": true}
 
 // server start [SERVE-FLAGS...]: a server in the background, unless one
 // is running already (its configuration then stands).

@@ -351,13 +351,36 @@ HTTPS certificates enabled on the tailnet), or `http://atlantis` (port 80).
   enrolment).
 - Turning it off drops every Tailscale caller's connections and streams.
 - Methods (Unix socket only): `server.tailscale.enable {hostname?,
-  allow_tailnet_members?, advertise_tags?, control_url?, auth_key?}` (while
-  running, it changes only `allow_tailnet_members`), `disable`, `logout`,
+  allow_tailnet_members?, outbound?, advertise_tags?, control_url?,
+  auth_key?}` (while running, it changes only `allow_tailnet_members` and
+  `outbound`, which every call sets), `disable`, `logout`,
   `login`, `rename {hostname}`, `status`. Each answers `{tailscale:
   <status>}`.
 - Status: `{state: disabled | starting | needs_login |
   needs_machine_approval | running, hostname, dns_name, auth_url, account
-  {login_name}, tailnet_name, allow_tailnet_members, tags, https {state:
+  {login_name}, tailnet_name, allow_tailnet_members, outbound (left out
+  when off, and while the node is off), tags, https {state:
   pending | available | unavailable, url}, error}`. It is `tailscale` in
   `server.status`, and is sent as the `tailscale_status_changed` event
   `{tailscale: <status>, state}`. rexia accepts both shapes.
+- **Outbound** (API revision 32, `outbound: true`, `serve
+  --tailscale-outbound`): programs on the server's machine reach their
+  tailnet hosts through the node, so the machine needs no Tailscale app.
+  It's off unless asked for, since every program on the machine then
+  acts with the node's identity on the tailnet. A client asks, over the
+  Unix socket only, with `GET /api/tailnet/dial?host=H&port=P` (`&tls=1`
+  to have the server do TLS with the device, checking its certificate for
+  H), upgrading to `rex.tailnet.tcp.v1`; the server answers `101` once
+  connected, and every byte after belongs to the device's connection. It
+  dials only addresses of hosts in its own host list (`hosts.put`): an
+  endpoint without a port covers 7297 and 443 (`https://`), or 80
+  (`http://`), and atlantis's 51433. Otherwise, as Rex answers: 400 for a
+  missing host or port or no upgrade; 400 `bad_request` for a host that
+  isn't a tailnet name (`….ts.net`) or address (100.64.0.0/10,
+  fd7a:115c:a1e0::/48); 400 `not_supported` without a node; 403 over
+  anything but the Unix socket; 403 `refused` for an address not in the
+  host list; 409 `conflict`, at once, while the node is off, starting, or
+  has outbound off; 502 when the device can't be reached.
+- The atlantis command line, like rex's, connects to a `.ts.net` name or a
+  Tailscale address through the server on its machine first, and by its
+  own network when that server refuses (`client.Options.TailnetVia`).

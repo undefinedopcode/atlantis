@@ -389,7 +389,7 @@ func (c *cli) connect(start bool) (*client.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := client.Options{Timeout: c.timeout}
+	opts := client.Options{Timeout: c.timeout, TailnetVia: defaultSocket()}
 	if c.wantEvents {
 		opts.Events = 4096
 	}

@@ -18,6 +18,7 @@ type backend interface {
 	Start() error
 	Close() error
 	Listen(network, addr string) (net.Listener, error)
+	Dial(ctx context.Context, network, addr string) (net.Conn, error)
 	ListenTLS(network, addr string) (net.Listener, error)
 	Status(context.Context) (*ipnstate.Status, error)
 	WhoIs(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)

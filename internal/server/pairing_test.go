@@ -54,7 +54,7 @@ func TestPairing(t *testing.T) {
 	}
 	old := unixClient(t, srv, 29)
 	if _, e := old.call("server.pairing.open", map[string]any{}); e["code"] != "revision_too_low" ||
-		e["message"] != `method "server.pairing.open" needs API revision 30, but this connection uses revision 29 (the server supports 8 to 31)` {
+		e["message"] != `method "server.pairing.open" needs API revision 30, but this connection uses revision 29 (the server supports 8 to 32)` {
 		t.Errorf("at revision 29: %v", e)
 	}
 	u := unixClient(t, srv, apiRevision)
@@ -79,7 +79,7 @@ func TestPairing(t *testing.T) {
 			t.Errorf("%s %v: %v", c.method, c.args, e)
 		}
 	}
-	if st := u.must("server.status", map[string]any{}); st["pairing"] != nil || st["api_revision"] != float64(31) {
+	if st := u.must("server.status", map[string]any{}); st["pairing"] != nil || st["api_revision"] != float64(32) {
 		t.Errorf("status: %v", st)
 	}
 }
