@@ -70,6 +70,10 @@ type DialError struct {
 func (e *DialError) Error() string {
 	// The innermost reason: "connection refused", not the HTTP request's.
 	reason := e.Err
+	var se *SSHError
+	if errors.As(e.Err, &se) {
+		return se.Error() // the far end's own words
+	}
 	var op *net.OpError
 	if errors.As(e.Err, &op) {
 		reason = op.Err
@@ -86,9 +90,17 @@ type Endpoint struct {
 	// Account is the account asked for (https://ACCOUNT@host), sent as a
 	// rex.as.ACCOUNT subprotocol; "": the server's.
 	Account string
+	// SSH is an ssh:// endpoint's host (ssh.go); its Host is "" otherwise.
+	SSH SSHTarget
 }
 
+// IsSSH reports whether the endpoint is reached over ssh.
+func (e Endpoint) IsSSH() bool { return e.SSH.Host != "" }
+
 func (e Endpoint) String() string {
+	if e.IsSSH() {
+		return e.SSH.String()
+	}
 	if e.Socket != "" {
 		return localString(e.Socket)
 	}
@@ -102,8 +114,8 @@ func (e Endpoint) String() string {
 }
 
 // ParseEndpoint reads -S: unix:///path, /path, ws(s)://host[:port],
-// http(s)://host[:port], or host:port (ws://). A path on a URL is replaced
-// by /api/control.
+// http(s)://host[:port], ssh://[user@]host[:port][/socket], or host:port
+// (ws://). A path on a URL is replaced by /api/control.
 func ParseEndpoint(s, defaultSocket string) (Endpoint, error) {
 	if ep, ok, err := parseLocal(s); ok {
 		return ep, err
@@ -119,6 +131,8 @@ func ParseEndpoint(s, defaultSocket string) (Endpoint, error) {
 		return Endpoint{Socket: p}, nil
 	case strings.HasPrefix(s, "/"):
 		return Endpoint{Socket: s}, nil
+	case strings.HasPrefix(s, "ssh://"):
+		return parseSSH(s)
 	}
 	if !strings.Contains(s, "://") {
 		s = "ws://" + s
@@ -197,6 +211,11 @@ type Options struct {
 	// run and ssh-agent's keys aren't tried, and a refusal comes back as a
 	// *Refused, saying what the server would take.
 	Manual bool
+	// SSHStderr hears an ssh:// login: its prompts, the host's text (a Duo
+	// push, Tailscale's check URL). nil: standard error, where ssh's own
+	// prompts go to the terminal. A GUI sets SSH_ASKPASS in the environment
+	// for the prompts themselves.
+	SSHStderr io.Writer
 }
 
 // Refused is a server turning a connection down (with Options.Manual).
@@ -241,7 +260,26 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	if ep.Account != "" {
 		opts.Subprotocols = append(opts.Subprotocols, "rex.as."+ep.Account)
 	}
-	if ep.Socket == "" {
+	if ep.IsSSH() {
+		// Logged in first, not under the dial's timeout: a person may be
+		// answering it.
+		stderr := o.SSHStderr
+		if stderr == nil {
+			stderr = os.Stderr
+		}
+		control, err := sshLogin(ctx, ep.SSH, stderr)
+		if err != nil {
+			return nil, err // a login, not a server, failed
+		}
+		if control == "" && o.Timeout < SSHLoginTimeout {
+			o.Timeout = SSHLoginTimeout // each connection logs in itself
+		}
+		t := ep.SSH
+		opts.HTTPClient = &http.Client{Transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return dialSSH(t, control, stderr)
+			}}}
+	} else if ep.Socket == "" {
 		opts.HTTPClient = o.HTTPClient
 		if u, err := url.Parse(ep.URL); err == nil && o.TailnetVia != "" && IsTailnetHost(u.Hostname()) {
 			opts.HTTPClient = viaTailnet(o.HTTPClient, o.TailnetVia)
@@ -253,7 +291,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	if o.Manual {
 		authCmd = ""
 	}
-	if authCmd != "" && ep.Socket == "" {
+	if authCmd != "" && ep.Socket == "" && !ep.IsSSH() {
 		base, err := httpBase(ep)
 		if err != nil {
 			return nil, err
@@ -265,7 +303,9 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 	target := ep.URL
-	if ep.Socket != "" {
+	if ep.IsSSH() {
+		target = "ws://localhost/api/control"
+	} else if ep.Socket != "" {
 		sock := ep.Socket
 		opts.HTTPClient = &http.Client{Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -285,7 +325,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 			return nil, &Refused{Endpoint: ep, Status: resp.StatusCode, Message: r.Error, Code: r.Code,
 				Methods: r.Methods, Proxy: proxyRefusal(resp, target)}
 		}
-		if r.offers("ssh") && ep.Socket == "" {
+		if r.offers("ssh") && ep.Socket == "" && !ep.IsSSH() {
 			// Signing in might help: with ssh-agent's keys (not under the
 			// dial's timeout: a certificate login may wait for a browser),
 			// then a new timeout for the connection.
@@ -314,7 +354,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 			}
 			return nil, fmt.Errorf("%s: %s", ep, r.Error)
 		}
-		if hint := proxyRefusal(resp, target); err != nil && hint != "" && ep.Socket == "" {
+		if hint := proxyRefusal(resp, target); err != nil && hint != "" && ep.Socket == "" && !ep.IsSSH() {
 			if authCmd != "" {
 				return nil, fmt.Errorf("%s: %s, and didn't take the sign-in command's headers (%s)", ep, hint, AuthCommandEnv)
 			}

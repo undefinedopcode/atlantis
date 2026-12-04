@@ -333,6 +333,25 @@ server first (`serve --socket … --listen ""`, detached, logging to
 `<state>/server.log`), unless `--autostart=false`. It never starts one for
 an explicit `-S`.
 
+The other way round, atlantis's own clients (the command line,
+PuddleJumper) reach a host the same way: `-S ssh://[USER@]HOST[:PORT][/SOCKET]`.
+They run the system `ssh` (`$ATLANTIS_SSH` names another), so your keys,
+agent and `~/.ssh/config` apply, and on the host run `rex … __internal
+dial-stdio`, or `atlantis dial-stdio` where there's no `rex`.
+
+- One login serves every connection and data stream: the first runs
+  `ssh -f -N` as a ControlMaster, with its socket in
+  `$XDG_RUNTIME_DIR/atlantis/ssh` (or a private directory in the temporary
+  one), kept for five minutes after the last connection goes. Each
+  connection then rides on it (`BatchMode`: it never asks again).
+  Win32-OpenSSH has no ControlMaster, so there each connection logs in.
+- A login may wait on you for up to five minutes: a passphrase, a Duo push,
+  Tailscale SSH's check. Its prompts are ssh's own (the terminal, or
+  `SSH_ASKPASS`), and what the host says is passed on as it comes
+  (`Options.SSHStderr` in `pkg/client`). It is tried once.
+- A failure says what ssh or the far end said: `ssh HOST: Permission
+  denied (publickey).`, or dial-stdio's own reason.
+
 ## Tailscale
 
 atlantis joins the tailnet as a node of its own (tsnet), named `atlantis`

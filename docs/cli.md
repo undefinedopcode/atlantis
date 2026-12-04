@@ -32,7 +32,7 @@ Anywhere on the line, before or after the command's own arguments:
 
 | | |
 |---|---|
-| `-S`, `--server SERVER` | `unix:///path` or `/path`; `ws://host:port`, `wss://host` (Tailscale's https), `host:port`. Default: this host's socket |
+| `-S`, `--server SERVER` | `unix:///path` or `/path`; `ws://host:port`, `wss://host` (Tailscale's https), `host:port`; `ssh://[user@]host[:port][/socket]` (see [ssh](identity.md#ssh)). Default: this host's socket |
 | `--timeout DURATION` | connecting, and each request (10s) |
 | `--autostart` | start a local server if none is running (true) |
 | `-v` | say more |
