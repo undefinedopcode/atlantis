@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–27. It answers
-  `min(client api_revision, 27)`; a client naming none gets 27. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–29. It answers
+  `min(client api_revision, 29)`; a client naming none gets 29. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -599,6 +599,57 @@ during the call and the stream sends exactly what was counted; a file
 that shrinks or can't be read by then closes 1011 without the empty
 message. The client's empty message may come at once; anything else it
 sends is dropped.
+
+## The tunnel block (`rex forward`, revisions 14, 28, 29)
+
+`com.superlogical.tunnel` forwards connections between the server's
+machine and a client, as Rex 1.0.2 does (measured against one, with the
+real `rex forward` as the client). `block_creator.list` describes it in
+Rex's words. A client makes a tunnel with `session.new_block`; it is
+detached, the client owns it, and its label defaults to its flavor.
+
+- **`dial`** (`-L`): `{host, port}` or `{path}` (a Unix socket, absolute or
+  `~/`, which need not exist yet), and `client_address` (what the owner
+  listens on, for showing; at most 255 bytes). For each connection the
+  owner calls `data.connect {data_ref_id}` with a ref of its own
+  (`conn:<base32>`), subprotocol `rex.data.bytes.v1`; when the stream
+  opens, the server connects to the target. A failed connect closes the
+  stream 1001 `data provider canceled`.
+- **`listen`** (`-R`): `{address (an IP; default 127.0.0.1), port (0:
+  any)}` or `{path}`, and `client_target`. Each connection accepted is
+  announced as `block_event connection_requested {ref, peer, client}`
+  (`peer` empty for a Unix socket); only `client`, the owner, may open
+  that ref's stream. One nobody opens within 30 s is reset, and so is
+  every connection while the tunnel has no owner. A socket is made 0600
+  (directories 0700); a stale one is replaced, a live one or another file
+  refused (`conflict`, `bad_request`), and it is removed at close.
+- **`ssh_agent: true`** (`listen`, revision 29): the tunnel listens on a
+  socket the server picks and is the SSH agent of its session's
+  terminals, those already open too. Each terminal's `SSH_AUTH_SOCK` is a
+  link of its own, `t-<block>`, to `s-<session>`, which leads to the
+  tunnel's socket while it's up and otherwise to the server's own agent
+  (its `SSH_AUTH_SOCK` at start). They live in
+  `$XDG_RUNTIME_DIR/atlantis/agent/<8 hex>/` (else
+  `$TMPDIR/atlantis-<uid>/agent/…`), removed when the server stops. A
+  terminal whose window moves to another session follows that session's
+  agent. One per session (`conflict`); `rex forward ssh-agent` closes the
+  old one first. Not on Windows, nor are Unix sockets.
+- **Streams.** Bytes go as binary messages; an empty message ends that
+  side (a half-close). When both sides have ended, the stream closes
+  1000. A broken connection, a claim that isn't the caller's, and the
+  owner changing (the owner leaving, or another taking the block with
+  `session.own_block`) close it 1001; the block closing closes it 4000
+  `block closed`.
+- **`info`** → `{flavor, target | address, requested_path?, ssh_agent?,
+  client_address | client_target?, last_owner?, connections}`.
+- **Restarts.** Tunnels are kept in `sessions.json` and come back with no
+  owner (`rex forward ls`: orphaned); a listen on port 0 gets a new port.
+  `rex forward new` run again takes its old blocks over.
+
+Option mistakes are refused in Rex's words, prefixed `creating
+"<flavor>": `. Where Rex says `internal` for an unknown option, atlantis
+says `bad_request`, and Rex hands out a ticket for any ref while atlantis
+refuses a subprotocol other than `rex.data.bytes.v1` at `data.connect`.
 
 ## Sessions across restarts
 

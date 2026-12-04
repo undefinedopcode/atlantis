@@ -98,6 +98,7 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 		if !s.opts.NoFS {
 			creators = append(creators, s.fsCreatorEntry())
 		}
+		creators = append(creators, s.tunnelCreatorEntry())
 		creators = append(creators, object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
 			"description": "A terminal that runs a shell or any other command-line program.",
 			"api":         terminalAPI(),
@@ -370,7 +371,7 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 	switch {
 	case method == "session.describe_block", method == "block.close", method == "client.key",
 		method == "block.event", method == "block.method", strings.HasPrefix(method, terminalCreator+"."),
-		strings.HasPrefix(method, fsCreator+"."):
+		strings.HasPrefix(method, fsCreator+"."), strings.HasPrefix(method, tunnelCreator+"."):
 	default:
 		return nil, &apiError{"method_not_found", "method not implemented: " + method}
 	}
@@ -429,6 +430,9 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 func (s *Server) blockMethodLocked(c *client, v *model.Session, b *model.Block, name string, args object) (any, error) {
 	if fsOf(b) != nil {
 		return s.fsMethod(c, v, b, name, args)
+	}
+	if t := tunnelOf(b); t != nil {
+		return s.tunnelMethod(t, name)
 	}
 	return s.terminalMethod(c, v, b, name, args)
 }

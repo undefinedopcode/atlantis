@@ -313,6 +313,9 @@ func (s *Server) setOwnerLocked(v *model.Session, b *model.Block, owner, reason 
 		t.SetOwner(owner)
 	}
 	b.Owner = owner
+	if t := tunnelOf(b); t != nil {
+		t.setOwner(owner)
+	}
 	if previous == owner || reason == "" {
 		return
 	}

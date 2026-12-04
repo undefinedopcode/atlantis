@@ -27,6 +27,9 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 	if spec.Flavor == fsFlavor {
 		return s.newFSBlock(spec)
 	}
+	if spec.Flavor == tunnelDial || spec.Flavor == tunnelListen {
+		return s.newTunnelBlock(sessionID, model.NewID("block"), spec)
+	}
 	if spec.Flavor != shellFlavor {
 		return nil, bad("unknown block flavor " + spec.Flavor)
 	}
@@ -116,6 +119,12 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 	if s.opts.Browser != "" && !setsVar(opts, "BROWSER") {
 		env = append(env, "BROWSER="+s.opts.Browser)
 	}
+	// Its own SSH agent link, leading to the session's agent (agent.go).
+	if !setsVar(opts, "SSH_AUTH_SOCK") {
+		if link := s.terminalAgent(sessionID, b.ID); link != "" {
+			env = append(env, "SSH_AUTH_SOCK="+link)
+		}
+	}
 	opts.Env = append(append(env, opts.Env...), "REX_SESSION="+sessionID, "REX_BLOCK="+b.ID)
 	if s.opts.ProgramResume {
 		opts.ResumeToken = term.NewResumeToken()
@@ -184,6 +193,10 @@ func termOf(b *model.Block) *term.Terminal {
 func closeImpl(b *model.Block) {
 	if t := termOf(b); t != nil {
 		t.Close()
+		terminalAgentGone(b.ID)
+	}
+	if t := tunnelOf(b); t != nil {
+		t.close()
 	}
 }
 

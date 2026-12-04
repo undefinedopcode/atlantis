@@ -206,6 +206,7 @@ func (s *Server) transferWindowLocked(c *client, v *model.Session, a object) (an
 	for id, b := range blocks {
 		to.Blocks[id] = b
 		s.setOwnerLocked(to, b, owner, "") // announced with block_created
+		s.moveTerminalAgent(to.ID, id)
 	}
 	to.Windows = slices.Insert(to.Windows, index, w)
 	if boolArg(a, "focus", false) || to.Active == "" {

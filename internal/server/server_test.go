@@ -57,6 +57,12 @@ func startWith(t *testing.T, o Options) (*Server, string) {
 	}
 	t.Cleanup(func() { mu.Lock(); done = true; mu.Unlock() })
 	o.Shell, o.Logf = "/bin/sh", logf
+	// Terminals' SSH agent links (agent.go) go somewhere of the test's own,
+	// short enough for a socket path.
+	if rt, err := os.MkdirTemp("/tmp", "atl-rt-"); err == nil {
+		t.Cleanup(func() { os.RemoveAll(rt) })
+		t.Setenv("XDG_RUNTIME_DIR", rt)
+	}
 	srv := New(o)
 	srv.LoadConfig()
 	hs := httptest.NewUnstartedServer(srv.Handler())

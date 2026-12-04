@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"slices"
 )
 
 // Saved is a session's structure, for keeping across restarts: its windows,
@@ -28,10 +29,18 @@ type SavedBlock struct {
 	Flavor  string         `json:"flavor"`
 	Creator string         `json:"creator"`
 	Extra   map[string]any `json:"extra,omitempty"`
+	// Detached: in no window (a tunnel), restored as one.
+	Detached bool `json:"detached,omitempty"`
 }
 
 // Save copies the session's structure; extra gives each block's Extra.
 func (s *Session) Save(extra func(*Block) map[string]any) Saved {
+	return s.SaveWith(extra, nil)
+}
+
+// SaveWith is Save, keeping too the blocks in no window that keepDetached
+// chooses.
+func (s *Session) SaveWith(extra func(*Block) map[string]any, keepDetached func(*Block) bool) Saved {
 	out := Saved{ID: s.ID, Label: s.Label, Active: s.Active, Revision: s.Revision}
 	for _, w := range s.Windows {
 		cw := *w
@@ -48,6 +57,27 @@ func (s *Session) Save(extra func(*Block) map[string]any) Saved {
 				continue
 			}
 			sb := SavedBlock{ID: b.ID, Label: b.Label, Flavor: b.Flavor, Creator: b.Creator}
+			if extra != nil {
+				sb.Extra = extra(b)
+			}
+			out.Blocks = append(out.Blocks, sb)
+		}
+	}
+	if keepDetached != nil {
+		placed := map[string]bool{}
+		for _, sb := range out.Blocks {
+			placed[sb.ID] = true
+		}
+		var ids []string
+		for id, b := range s.Blocks {
+			if !placed[id] && keepDetached(b) {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			b := s.Blocks[id]
+			sb := SavedBlock{ID: b.ID, Label: b.Label, Flavor: b.Flavor, Creator: b.Creator, Detached: true}
 			if extra != nil {
 				sb.Extra = extra(b)
 			}
@@ -155,6 +185,11 @@ func (sv Saved) Restore() (*Session, error) {
 		}
 		nw.fixZooms()
 		s.Windows = append(s.Windows, nw)
+	}
+	for _, b := range sv.Blocks {
+		if b.Detached && b.ID != "" && !placed[b.ID] && s.Blocks[b.ID] == nil {
+			s.Blocks[b.ID] = &Block{ID: b.ID, Label: b.Label, Flavor: b.Flavor, Creator: b.Creator}
+		}
 	}
 	// A session with no windows comes back with none: a session lasts until
 	// it is destroyed, emptied or not, as in Rex.

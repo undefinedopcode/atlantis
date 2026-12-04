@@ -100,6 +100,9 @@ func (s *Server) ownNewLocked(c *client, v *model.Session, ids []string) {
 			t.SetOwner(c.id)
 		}
 		b.Owner = c.id
+		if t := tunnelOf(b); t != nil {
+			t.setOwner(c.id)
+		}
 		s.claimLocked(id, c.id, true)
 	}
 }

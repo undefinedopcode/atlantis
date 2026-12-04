@@ -39,7 +39,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 27
+	apiRevision    = 29
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20
@@ -117,11 +117,18 @@ type Server struct {
 	cfgErr      error // the last load's failure, if it failed
 	// resumeRules: which programs may be resumed (built-in ones until the
 	// configuration loads).
-	resumeRules  atomic.Pointer[resume.Rules]
-	cfgHash      string // the file's hash at the last load, even a failed one
-	hostsHash    string
-	shells       map[string]string // each terminal block's shell, for restoring
-	envs         map[string]termEnv // each terminal block's env option, for restoring
+	resumeRules atomic.Pointer[resume.Rules]
+	cfgHash     string // the file's hash at the last load, even a failed one
+	hostsHash   string
+	shells      map[string]string  // each terminal block's shell, for restoring
+	envs        map[string]termEnv // each terminal block's env option, for restoring
+
+	// SSH agents for terminals (agent.go).
+	agentOnce    sync.Once
+	agentPath    string
+	agentErr     error
+	agentTunnels map[string]string // each session's agent tunnel's socket
+	ambientAgent string            // the server's own SSH_AUTH_SOCK
 	lastSaved    []byte
 	stopSaving   chan struct{}
 	streams      map[string]*dataStream  // by resume token
@@ -168,7 +175,8 @@ func New(o Options) *Server {
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
 		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
-		shells: map[string]string{}, envs: map[string]termEnv{}, stopSaving: make(chan struct{}),
+		shells: map[string]string{}, envs: map[string]termEnv{}, agentTunnels: map[string]string{},
+		ambientAgent: os.Getenv("SSH_AUTH_SOCK"), stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}, shapes: map[string]*shape{}, portScan: newPortScanner(),
 		self: self(), live: map[*live]struct{}{}, signIns: map[string]*signIn{}}
 	go s.portWatcher()
@@ -251,6 +259,10 @@ func (s *Server) Close() {
 				}
 			}
 		}
+	}
+	// Its terminals are gone, and their SSH agent links with them.
+	if s.agentPath != "" {
+		os.RemoveAll(s.agentPath)
 	}
 	s.pump.close()
 }

@@ -43,6 +43,11 @@ type ticket struct {
 	// An fs block's transfer (fs.go).
 	fsUp   *fsUpload
 	fsDown *fsDownload
+	// A tunnel's connection (tunnel.go): its ref, and the client the
+	// ticket was issued to.
+	tunnel       *tunnelBlock
+	tunnelRef    string
+	tunnelClient string
 }
 
 // fsBlock: the fs block a ticket holds a waiting place in, if any.
@@ -66,6 +71,9 @@ type dataStream struct {
 }
 
 func (s *Server) issueTicketLocked(c *client, v *model.Session, a object) (any, error) {
+	if b := v.Blocks[str(a, "block_id")]; b != nil && tunnelOf(b) != nil {
+		return s.tunnelTicketLocked(c, v, b, a)
+	}
 	if ref := str(a, "data_ref_id"); ref != "" && ref != "terminal" {
 		return nil, missing("data reference not found")
 	}
@@ -191,6 +199,8 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			switch {
+			case t.tunnel != nil:
+				s.serveTunnel(ctx, conn, t.tunnel, t.tunnelRef, t.tunnelClient)
 			case t.fsUp != nil:
 				s.serveFSUpload(ctx, conn, t.fsUp)
 			case t.fsDown != nil:

@@ -49,7 +49,10 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 	live := map[string]string{}
 	liveEnv := map[string]termEnv{}
 	for _, v := range s.sessions {
-		st.Sessions = append(st.Sessions, v.Save(func(b *model.Block) map[string]any {
+		st.Sessions = append(st.Sessions, v.SaveWith(func(b *model.Block) map[string]any {
+			if tb := tunnelOf(b); tb != nil {
+				return tunnelSaved(tb)
+			}
 			t := termOf(b)
 			if t == nil {
 				return nil
@@ -77,7 +80,7 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 				}
 			}
 			return extra
-		}))
+		}, func(b *model.Block) bool { return tunnelOf(b) != nil }))
 	}
 	s.shells, s.envs = live, liveEnv
 	return st
@@ -257,6 +260,9 @@ var errFSNotRestored = errors.New("fs blocks are not restored")
 func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string]any, when string) error {
 	if b.Creator == fsCreator {
 		return errFSNotRestored
+	}
+	if b.Creator == tunnelCreator {
+		return s.restoreTunnel(sessionID, b, extra)
 	}
 	if b.Creator != terminalCreator || b.Flavor != shellFlavor {
 		return fmt.Errorf("can't restore a %s block", b.Flavor)
