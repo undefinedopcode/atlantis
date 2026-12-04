@@ -2070,6 +2070,96 @@
    "description": "Reload Lua configuration, retaining it if loading fails."
   },
   {
+   "name": "server.pairing.close",
+   "invoke": {
+    "method": "server.pairing.close"
+   },
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Stop new devices from asking to pair (revision 30). atlantis can't pair devices, so it answers not_supported. Over the local Unix socket only."
+  },
+  {
+   "name": "server.pairing.confirm",
+   "invoke": {
+    "method": "server.pairing.confirm"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Pair the device that asked to pair (revision 30). atlantis can't pair devices, so it answers not_supported. Over the local Unix socket only."
+  },
+  {
+   "name": "server.pairing.open",
+   "invoke": {
+    "method": "server.pairing.open"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Let one new device ask to pair (revision 30). atlantis can't pair devices, so it answers not_supported. Over the local Unix socket only."
+  },
+  {
+   "name": "server.pairing.reject",
+   "invoke": {
+    "method": "server.pairing.reject"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Turn away the device that asked to pair (revision 30). atlantis can't pair devices, so it answers not_supported. Over the local Unix socket only."
+  },
+  {
+   "name": "server.pairing.remove",
+   "invoke": {
+    "method": "server.pairing.remove"
+   },
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "description": "Unpair a device (revision 30). atlantis can't pair devices, so it answers not_supported. Over the local Unix socket only."
+  },
+  {
    "name": "server.status",
    "invoke": {
     "method": "server.status"

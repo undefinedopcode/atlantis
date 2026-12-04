@@ -39,7 +39,7 @@ const (
 	controlProtocol  = "rex.control.v1"
 	terminalProtocol = "rex.data.terminal.v1"
 
-	apiRevision    = 29
+	apiRevision    = 31
 	apiMinRevision = 8
 
 	maxMessage = 1 << 20

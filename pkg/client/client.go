@@ -28,7 +28,7 @@ const (
 	apiRevision    = 18
 	apiMinRevision = 8
 	// MaxRevision is the newest API revision this package knows of.
-	MaxRevision = 27
+	MaxRevision = 31
 )
 
 type object = map[string]any

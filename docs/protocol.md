@@ -24,8 +24,8 @@ and browsers always do.
 
 ## Control channel
 
-- **HELLO → WELCOME.** atlantis speaks API revisions 8–29. It answers
-  `min(client api_revision, 29)`; a client naming none gets 29. With no
+- **HELLO → WELCOME.** atlantis speaks API revisions 8–31. It answers
+  `min(client api_revision, 31)`; a client naming none gets 31. With no
   overlap it sends `{"type":"error",…}` and closes. WELCOME carries
   `api_revision`, `api_server_revision`, `api_min_revision`, `server{name,
   version, host_id, instance_id}`, `limits.max_message_bytes` and
@@ -650,6 +650,22 @@ Option mistakes are refused in Rex's words, prefixed `creating
 "<flavor>": `. Where Rex says `internal` for an unknown option, atlantis
 says `bad_request`, and Rex hands out a ticket for any ref while atlantis
 refuses a subprotocol other than `rex.data.bytes.v1` at `data.connect`.
+
+## Device pairing (revision 30)
+
+Rex pairs a phone with a server over Superlogical's relays
+(`server.pairing.open`, `confirm`, `reject`, `close`, `remove`). atlantis
+can't pair devices, and answers as Rex documents for a server that
+can't:
+
+- Below revision 30 each method is `revision_too_low`, as Rex has it.
+- Over anything but the local Unix socket (or named pipe): `forbidden`.
+- `confirm`, `reject` and `remove` check `device_id` in Rex's words
+  (`device_id is required`; `device_id is not a device ID. A device ID is
+  "nodekey:" followed by 64 hex digits, …`).
+- Then `not_supported`.
+- `server.status` has no `pairing` member, which Rex leaves out when a
+  server can't pair, so apps don't offer to pair with atlantis.
 
 ## Sessions across restarts
 

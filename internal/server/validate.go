@@ -72,6 +72,11 @@ var methodRevisions = map[string]int{
 	"com.superlogical.fs.upload_begin":                 23,
 	"com.superlogical.fs.download_begin":               23,
 	"com.superlogical.terminal.program_resume_records": 24,
+	"server.pairing.open":                              30,
+	"server.pairing.confirm":                           30,
+	"server.pairing.reject":                            30,
+	"server.pairing.close":                             30,
+	"server.pairing.remove":                            30,
 }
 
 // checkRevision refuses a method newer than the connection's revision, as
