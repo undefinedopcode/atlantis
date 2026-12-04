@@ -60,7 +60,7 @@ there is.
 | | |
 |---|---|
 | `ls` | `ID LABEL WINDOWS BLOCKS CLIENTS`; `-q` ids only, `--short=false` whole ids, `--json`. CLIENTS counts apps attached, not command lines |
-| `new [LABEL] [-- COMMAND...]` | `-c`, `--cwd DIR` (default: here, when the server is local; else home), `--shell SHELL` (`none`: run COMMAND itself, else the shell runs it), `--keep-open` (keep the block when its program ends), `--window LABEL`, `--json` |
+| `new [LABEL] [-- COMMAND...]` | `-c`, `--cwd DIR` (default: here, when the server is local; else home), `--shell SHELL` (`none`: run COMMAND itself, else the shell runs it), `--keep-open` (keep the block when its program ends), `--env NAME=VALUE` or `--env NAME` (copied from here; not set here: taken out there; repeatable, saved with the terminal, so not for secrets; also for `window new`, `run` and `split`), `--window LABEL`, `--json` |
 | `kill SESSION...` | ends them and their programs |
 | `session inspect [SESSION]` | its windows, blocks and attached clients; `--json` has the whole view |
 | `session rename [SESSION] LABEL` | |

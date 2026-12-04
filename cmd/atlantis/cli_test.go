@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -1263,5 +1264,18 @@ func TestDefaultBrowser(t *testing.T) {
 		if got := defaultBrowser(c.goos, c.getenv, c.look); got != c.want {
 			t.Errorf("%s: %q, want %q", c.what, got, c.want)
 		}
+	}
+}
+
+func TestEnvOption(t *testing.T) {
+	here := map[string]string{"HERE": "h=1", "EMPTY": ""}
+	lookup := func(n string) (string, bool) { v, ok := here[n]; return v, ok }
+	got, err := envOption([]string{"A=1", "B=1=2", "C=", "HERE", "EMPTY", "NOT_HERE"}, lookup)
+	want := object{"A": "1", "B": "1=2", "C": "", "HERE": "h=1", "EMPTY": "", "NOT_HERE": nil}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("envOption: %v, %v; want %v", got, err, want)
+	}
+	if _, err := envOption([]string{"=x"}, lookup); err == nil || err.Error() != `--env: environment variable "=x" has no name` {
+		t.Errorf("=x: %v", err)
 	}
 }

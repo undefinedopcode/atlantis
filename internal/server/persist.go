@@ -47,6 +47,7 @@ func (s *Server) sessionsFile() string {
 func (s *Server) snapshotLocked(scrollback bool) savedState {
 	st := savedState{Version: savedVersion, Sessions: []model.Saved{}}
 	live := map[string]string{}
+	liveEnv := map[string]termEnv{}
 	for _, v := range s.sessions {
 		st.Sessions = append(st.Sessions, v.Save(func(b *model.Block) map[string]any {
 			t := termOf(b)
@@ -58,6 +59,10 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 			extra := map[string]any{"cwd": blockDir(t), "columns": size["columns"], "rows": size["rows"]}
 			if sh := s.shells[b.ID]; sh != "" {
 				extra["shell"] = sh
+			}
+			if te := s.envs[b.ID]; len(te) > 0 {
+				liveEnv[b.ID] = te
+				extra["env"] = te.saved()
 			}
 			if s.opts.ProgramResume {
 				if r := s.resumeOf(t); r != nil {
@@ -74,7 +79,7 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 			return extra
 		}))
 	}
-	s.shells = live
+	s.shells, s.envs = live, liveEnv
 	return st
 }
 
@@ -258,6 +263,11 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 	}
 	saved, _ := extra["shell"].(string)
 	opts := term.Options{Shell: restoreShell(saved, s.opts.Shell)}
+	te, _ := parseTermEnv(extra["env"]) // one that's no good is left out
+	opts.Env, opts.Unset = te.apply(nil)
+	if len(te) > 0 {
+		s.envs[b.ID] = te // a save drops it if the block doesn't start
+	}
 	opts.Cwd, _ = extra["cwd"].(string)
 	if fi, err := os.Stat(opts.Cwd); opts.Cwd == "" || !filepath.IsAbs(opts.Cwd) || err != nil || !fi.IsDir() {
 		opts.Cwd, _ = os.UserHomeDir()

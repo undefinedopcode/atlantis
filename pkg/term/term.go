@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ type Options struct {
 	Command []string // a program to run instead of a shell
 	Cwd     string
 	Env     []string // added to the server's environment
+	Unset   []string // names taken out of the server's environment
 	Cols    int
 	Rows    int
 	// ResumeToken turns on program resume (OSC 7577): the first process
@@ -153,20 +155,33 @@ func inherited(e string) bool {
 	return true
 }
 
+// unsets: name is one of those taken out (Windows's names ignore case).
+func unsets(unset []string, name string) bool {
+	if runtime.GOOS == "windows" {
+		return slices.ContainsFunc(unset, func(n string) bool { return strings.EqualFold(n, name) })
+	}
+	return slices.Contains(unset, name)
+}
+
 func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 	cmd.Dir = o.Cwd
 	env := []string{}
 	for _, e := range os.Environ() {
-		if !inherited(e) {
+		if name, _, _ := strings.Cut(e, "="); !inherited(e) || unsets(o.Unset, name) {
 			continue
 		}
 		env = append(env, e)
 	}
+	// The terminal's own last, as Rex sets them after a block's env.
+	env = append(env, o.Env...)
 	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
+	if runtime.GOOS != "windows" && o.Cwd != "" {
+		env = append(env, "PWD="+o.Cwd)
+	}
 	if o.ResumeToken != "" {
 		env = append(env, resumeEnv+"="+o.ResumeToken)
 	}
-	cmd.Env = append(env, o.Env...)
+	cmd.Env = env
 	t := &Terminal{cols: o.Cols, rows: o.Rows, cellW: 8, cellH: 16, streams: map[*Stream]bool{},
 		outputDone: make(chan struct{}), resumeToken: o.ResumeToken, resume: map[int]*ResumeRecord{},
 		resumeTime: map[int]int64{}}

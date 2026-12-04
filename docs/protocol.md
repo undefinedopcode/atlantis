@@ -232,11 +232,18 @@ Flavor `com.superlogical.terminal.shell`. Options: `cwd` (absolute),
 `shell`, `command` (array, or a string run with `shell -c`), `size{columns,
 rows}`, `exit{on_completion, quick_exit_threshold_ms}`, `initial_input` (text
 typed, exactly as given, once the program is ready for input: a prompt, or
-its output gone quiet). The program gets
-`TERM=xterm-256color`, `REX_SESSION` and `REX_BLOCK`, and, as Rex sets
-`rex-open`, `BROWSER=atlantis-open` (docs/cli.md, open) unless the server's
-environment has a `BROWSER`, has `REX_BROWSER=off`, the server runs on
-macOS or Windows, or `atlantis-open` isn't on the server's PATH.
+its output gone quiet), `env` and `path_prepend` (as Rex's: `env` sets a
+variable from a string, or a number's decimal text, and `null` or `false`
+takes it out of the server's environment; a name can't be empty or hold
+`=`, nor a value a NUL; `path_prepend`'s directories go before `env`'s
+PATH, else the server's). The program gets the server's environment with
+those changes, then `TERM=xterm-256color`, `COLORTERM=truecolor`, `PWD`
+(the directory it starts in), `REX_SESSION` and `REX_BLOCK`, which win;
+and, as Rex sets `rex-open`, `BROWSER=atlantis-open` (docs/cli.md, open)
+unless `env` sets or takes out `BROWSER`, the server's environment has
+one, has `REX_BROWSER=off`, the server runs on macOS or Windows, or
+`atlantis-open` isn't on the server's PATH. A restored terminal gets its
+`env` again; `path_prepend` isn't kept (nor is it on Rex).
 
 When the program ends, its block closes (and an emptied window, and a
 session left with no blocks), unless it failed (non-zero) within the

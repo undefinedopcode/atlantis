@@ -333,6 +333,7 @@ func cmdWindowNew(c *cli, args []string) error {
 type blockFlags struct {
 	cwd, shell *string
 	keepOpen   *bool
+	env        *stringList
 }
 
 func addBlockFlags(fs *flag.FlagSet) blockFlags {
@@ -341,6 +342,8 @@ func addBlockFlags(fs *flag.FlagSet) blockFlags {
 	fs.StringVar(b.cwd, "c", "", "the directory to start in")
 	b.keepOpen = fs.Bool("keep-open", false, "keep the block when its program ends")
 	b.shell = fs.String("shell", "", "the shell (none: run COMMAND itself, not with the shell)")
+	b.env = &stringList{}
+	fs.Var(b.env, "env", "set `NAME=VALUE`, or copy NAME from here (repeatable; saved with the terminal, not for secrets)")
 	return b
 }
 
@@ -372,7 +375,37 @@ func (b blockFlags) block(c *cli, command []string) (object, error) {
 	if *b.keepOpen {
 		opts["exit"] = object{"on_completion": false}
 	}
+	if len(*b.env) > 0 {
+		env, err := envOption(*b.env, os.LookupEnv)
+		if err != nil {
+			return nil, err
+		}
+		opts["env"] = env
+	}
 	return object{"flavor": shellFlavor, "options": opts}, nil
+}
+
+// envOption: --env's, as the terminal's env option: NAME=VALUE sets it,
+// NAME copies it from here, and takes it out where it isn't set here.
+func envOption(specs []string, lookup func(string) (string, bool)) (object, error) {
+	env := object{}
+	for _, spec := range specs {
+		name, val, set := strings.Cut(spec, "=")
+		if name == "" {
+			return nil, fmt.Errorf("--env: environment variable %q has no name", spec)
+		}
+		if !set {
+			if v, ok := lookup(name); ok {
+				val, set = v, true
+			}
+		}
+		if set {
+			env[name] = val
+		} else {
+			env[name] = nil
+		}
+	}
+	return env, nil
 }
 
 func cmdWindowInspect(c *cli, args []string) error {

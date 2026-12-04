@@ -3003,3 +3003,94 @@ func TestRestoreShell(t *testing.T) {
 		}
 	}
 }
+
+// A terminal's env and path_prepend, as Rex has them (measured on Rex
+// 1.0.2): env changes the server's environment, path_prepend goes before
+// its PATH, the terminal's own (TERM, PWD, REX_*) win, and env, not
+// path_prepend, comes back with a restored terminal.
+func TestTerminalEnv(t *testing.T) {
+	t.Setenv("ATL_GONE", "server's")
+	t.Setenv("ATL_KEEP", "server's")
+	dir := realTempDir(t)
+	state := t.TempDir()
+	out := filepath.Join(dir, "env")
+	srv, url := startWith(t, Options{StateDir: state, Persist: true, Browser: "atlantis-open"})
+	r := connect(t, url, nil)
+	dump := `printf '%s|' "$ATL_NEW" "$ATL_NUM" "${ATL_GONE-unset}" "$ATL_KEEP" "$TERM" "$PWD" "$BROWSER" "${PATH%%:*}" "${REX_BLOCK:+set}" > ` + out
+	env := map[string]any{"ATL_NEW": "x y", "ATL_NUM": 42.5, "ATL_GONE": nil, "TERM": "dumb", "PWD": "/nope", "BROWSER": "mine", "REX_BLOCK": "no"}
+	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh",
+			"env": env, "path_prepend": []any{"/p1", "/p2"}}}}}}})
+	sid := created["session_id"].(string)
+	block := asObj(created["initial_windows"].([]any)[0])["block_ids"].([]any)[0].(string)
+	read := func() string {
+		t.Helper()
+		var got []byte
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && len(got) == 0; time.Sleep(50 * time.Millisecond) {
+			got, _ = os.ReadFile(out)
+		}
+		os.Remove(out)
+		return string(got)
+	}
+	r.must("session.attach", map[string]any{"session_id": sid})
+	time.Sleep(300 * time.Millisecond)
+	typeText(r, sid, block, dump+"\r")
+	if got, want := read(), "x y|42.5|unset|server's|xterm-256color|"+dir+"|mine|/p1|set|"; got != want {
+		t.Errorf("env:\n got %q\nwant %q", got, want)
+	}
+	if snap := srv.snapshotForTest(); !strings.Contains(snap, `"ATL_GONE":null`) || !strings.Contains(snap, `"ATL_NUM":"42.5"`) || strings.Contains(snap, "/p1") {
+		t.Errorf("saved: %s", snap)
+	}
+
+	srv.Close()
+	srv2, url2 := startWith(t, Options{StateDir: state, Persist: true})
+	srv2.SetHostID(srv.hostID)
+	if n, err := srv2.RestoreSessions(); err != nil || n != 1 {
+		t.Fatalf("restored %d: %v", n, err)
+	}
+	r2 := connect(t, url2, nil)
+	r2.must("session.attach", map[string]any{"session_id": sid})
+	time.Sleep(300 * time.Millisecond)
+	typeText(r2, sid, block, dump+"\r")
+	if got := read(); !strings.HasPrefix(got, "x y|42.5|unset|server's|xterm-256color|") || strings.Contains(got, "|/p1|") {
+		t.Errorf("restored env (path_prepend not kept): %q", got)
+	}
+
+	for _, c := range []struct {
+		env  any
+		want string
+	}{
+		{map[string]any{"A=B": "x"}, `env variable name "A=B" must not contain =`},
+		{map[string]any{"": "x"}, "env has a variable with an empty name"},
+		{map[string]any{"A": "x\x00y"}, "env A value must not contain a NUL byte"},
+		{map[string]any{"A": true}, "env A must be a string, a number, or null or false to remove it, got true"},
+		{map[string]any{"A": []any{"x"}}, "env A must be a string, a number, or null or false to remove it, got an array"},
+	} {
+		_, err := r2.call("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+			"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"env": c.env}}}}}})
+		if msg, _ := err["message"].(string); !strings.Contains(msg, c.want) {
+			t.Errorf("env %v: %v, want %q", c.env, err, c.want)
+		}
+	}
+}
+
+func TestTermEnvApply(t *testing.T) {
+	t.Setenv("PATH", "/srv/bin")
+	s := func(v string) *string { return &v }
+	for _, c := range []struct {
+		te         termEnv
+		prepend    []string
+		set, unset string
+	}{
+		{termEnv{"A": s("1"), "B": nil}, nil, "A=1", "B"},
+		{nil, []string{"/p1", "/p2"}, "PATH=/p1:/p2:/srv/bin", ""},
+		{termEnv{"PATH": s("/env")}, []string{"/p"}, "PATH=/p:/env", ""},
+		{termEnv{"PATH": nil}, []string{"/p"}, "PATH=/p", ""},
+		{termEnv{"PATH": nil}, nil, "", "PATH"},
+	} {
+		set, unset := c.te.apply(c.prepend)
+		if strings.Join(set, " ") != c.set || strings.Join(unset, " ") != c.unset {
+			t.Errorf("%v + %v: set %q unset %q, want %q %q", c.te, c.prepend, set, unset, c.set, c.unset)
+		}
+	}
+}

@@ -121,6 +121,7 @@ type Server struct {
 	cfgHash      string // the file's hash at the last load, even a failed one
 	hostsHash    string
 	shells       map[string]string // each terminal block's shell, for restoring
+	envs         map[string]termEnv // each terminal block's env option, for restoring
 	lastSaved    []byte
 	stopSaving   chan struct{}
 	streams      map[string]*dataStream  // by resume token
@@ -167,7 +168,7 @@ func New(o Options) *Server {
 		clients: map[string]*client{}, tickets: map[string]*ticket{}, streams: map[string]*dataStream{},
 		batches: map[string]*uploadBatch{}, calls: map[string]*pendingCall{}, cfg: &config.Config{},
 		undo: map[string][]*held{}, history: map[string][]focusEntry{}, lines: map[string][]claim{}, handBacks: map[string]handBack{},
-		shells: map[string]string{}, stopSaving: make(chan struct{}),
+		shells: map[string]string{}, envs: map[string]termEnv{}, stopSaving: make(chan struct{}),
 		pump: newPump(), lastFocus: map[string]string{}, shapes: map[string]*shape{}, portScan: newPortScanner(),
 		self: self(), live: map[*live]struct{}{}, signIns: map[string]*signIn{}}
 	go s.portWatcher()

@@ -62,6 +62,15 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 	} else if str, ok := o["command"].(string); ok && str != "" {
 		opts.Command = []string{opts.Shell, "-c", str}
 	}
+	te, err := parseTermEnv(o["env"])
+	if err != nil {
+		return nil, bad("validating shell options: " + err.Error())
+	}
+	prepend, err := parsePathPrepend(o["path_prepend"])
+	if err != nil {
+		return nil, bad("validating shell options: " + err.Error())
+	}
+	opts.Env, opts.Unset = te.apply(prepend)
 	if size, ok := o["size"].(map[string]any); ok {
 		c, _ := size["columns"].(float64)
 		r, _ := size["rows"].(float64)
@@ -85,6 +94,9 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 	if err := s.startTerminal(sessionID, b, opts, closeOnExit, quick, nil); err != nil {
 		return nil, err
 	}
+	if len(te) > 0 {
+		s.envs[b.ID] = te // path_prepend isn't kept, as on Rex
+	}
 	// initial_input (as Rex has it): typed, exactly as given, once the
 	// program is ready for input (a prompt, or output gone quiet).
 	if in, ok := o["initial_input"].(string); ok && in != "" {
@@ -101,7 +113,7 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 	// BROWSER first, then the caller's variables (a resumed program's kept
 	// ones), then the block's own, which win.
 	var env []string
-	if s.opts.Browser != "" {
+	if s.opts.Browser != "" && !setsVar(opts, "BROWSER") {
 		env = append(env, "BROWSER="+s.opts.Browser)
 	}
 	opts.Env = append(append(env, opts.Env...), "REX_SESSION="+sessionID, "REX_BLOCK="+b.ID)
