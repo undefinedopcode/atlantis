@@ -219,6 +219,9 @@ type Options struct {
 	// prompts go to the terminal. A GUI sets SSH_ASKPASS in the environment
 	// for the prompts themselves.
 	SSHStderr io.Writer
+	// SSHEnv is added to the environment ssh runs with, as NAME=value: a
+	// GUI's SSH_ASKPASS, without its own children having it.
+	SSHEnv []string
 }
 
 // Refused is a server turning a connection down (with Options.Manual).
@@ -270,7 +273,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		if stderr == nil {
 			stderr = os.Stderr
 		}
-		control, err := sshLogin(ctx, ep.SSH, stderr)
+		control, err := sshLogin(ctx, ep.SSH, stderr, o.SSHEnv)
 		if err != nil {
 			return nil, err // a login, not a server, failed
 		}
@@ -280,7 +283,7 @@ func Dial(ctx context.Context, ep Endpoint, o Options) (*Conn, error) {
 		t := ep.SSH
 		opts.HTTPClient = &http.Client{Transport: &http.Transport{
 			DialContext: func(context.Context, string, string) (net.Conn, error) {
-				return dialSSH(t, control, stderr)
+				return dialSSH(t, control, stderr, o.SSHEnv)
 			}}}
 	} else if ep.Socket == "" {
 		opts.HTTPClient = o.HTTPClient

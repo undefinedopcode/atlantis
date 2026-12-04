@@ -166,7 +166,7 @@ var sshLogins sync.Map // SSHTarget → *sync.Mutex
 
 // sshLogin makes sure a shared login to t is up (with ControlMaster), and
 // says where it listens; "" when connections log in each on their own.
-func sshLogin(ctx context.Context, t SSHTarget, stderr io.Writer) (string, error) {
+func sshLogin(ctx context.Context, t SSHTarget, stderr io.Writer, env []string) (string, error) {
 	control := controlPath(t)
 	if control == "" {
 		return "", nil
@@ -185,6 +185,7 @@ func sshLogin(ctx context.Context, t SSHTarget, stderr io.Writer) (string, error
 	args := append([]string{"-f", "-N", "-T", "-o", "ControlMaster=yes",
 		"-o", "ControlPersist=" + fmt.Sprint(int(SSHPersist/time.Second))}, t.args(control)...)
 	login := exec.CommandContext(lctx, sshCommand(), args...)
+	login.Env = sshEnv(env)
 	// The master stays in the background holding stderr, so a pipe would
 	// never end: its messages go to a file of ours, passed on as they come
 	// (its prompts, the host's text: a Duo push, Tailscale's check URL).
@@ -242,6 +243,14 @@ func sshLogin(ctx context.Context, t SSHTarget, stderr io.Writer) (string, error
 	return "", fmt.Errorf("ssh %s: %w", t.Host, err)
 }
 
+// sshEnv: this process's environment and extra (nil: just this one's).
+func sshEnv(extra []string) []string {
+	if len(extra) == 0 {
+		return nil
+	}
+	return append(os.Environ(), extra...)
+}
+
 // lastLine: what ssh said last, without its own "ssh: ".
 func lastLine(s string) string {
 	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
@@ -252,7 +261,7 @@ func lastLine(s string) string {
 
 // dialSSH runs ssh to t's server and gives its stdin and stdout as a
 // connection. control is the shared login's ("": this ssh logs in).
-func dialSSH(t SSHTarget, control string, stderr io.Writer) (net.Conn, error) {
+func dialSSH(t SSHTarget, control string, stderr io.Writer, env []string) (net.Conn, error) {
 	args := []string{"-T", "-e", "none"}
 	if control != "" {
 		// Only ever through the shared login: never a second prompt.
@@ -260,6 +269,7 @@ func dialSSH(t SSHTarget, control string, stderr io.Writer) (net.Conn, error) {
 	}
 	args = append(append(args, t.args(control)...), t.remoteCommand())
 	cmd := exec.Command(sshCommand(), args...)
+	cmd.Env = sshEnv(env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
