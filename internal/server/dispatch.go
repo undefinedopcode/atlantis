@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -97,23 +98,12 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 	case "hosts.remove":
 		return s.hostsRemoveLocked(a)
 	case "block_creator.list":
-		creators := []any{}
-		if !s.opts.NoFS {
-			creators = append(creators, s.fsCreatorEntry())
-		}
-		creators = append(creators, s.tunnelCreatorEntry())
-		creators = append(creators, object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
-			"description": "A terminal that runs a shell or any other command-line program.",
-			"api":         terminalAPI(),
-			"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell",
-				"description": "A terminal that runs the user's shell, or a command you choose."}}})
-		return object{"creators": creators}, nil
+		return object{"creators": s.creatorEntries()}, nil
 	}
 
 	// The rest are about a session (and perhaps a block in it).
 	if !strings.HasPrefix(method, "session.") && !strings.HasPrefix(method, "block.") &&
-		!strings.HasPrefix(method, terminalCreator+".") && !strings.HasPrefix(method, fsCreator+".") &&
-		method != "data.connect" && method != "client.key" {
+		creatorOfMethod(method) == "" && method != "data.connect" && method != "client.key" {
 		return nil, &apiError{"method_not_found", "method not implemented: " + method}
 	}
 	v := s.session(str(a, "session_id"))
@@ -373,8 +363,7 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 	// Block methods.
 	switch {
 	case method == "session.describe_block", method == "block.close", method == "client.key",
-		method == "block.event", method == "block.method", strings.HasPrefix(method, terminalCreator+"."),
-		strings.HasPrefix(method, fsCreator+"."), strings.HasPrefix(method, tunnelCreator+"."):
+		method == "block.event", method == "block.method", creatorOfMethod(method) != "":
 	default:
 		return nil, &apiError{"method_not_found", "method not implemented: " + method}
 	}
@@ -384,11 +373,20 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 	}
 	switch method {
 	case "session.describe_block":
-		return object{"block": s.describeLocked(v, b)}, nil
+		out := object{"block": s.describeLocked(v, b)}
+		for _, e := range s.creatorEntries() {
+			if e["name"] == b.Creator && e["api"] != nil {
+				out["api"] = e["api"]
+			}
+		}
+		return out, nil
 	case "block.close":
 		return s.closeBlockLocked(c, v, b, boolArg(a, "undoable", false)), nil
 	case "client.key":
 		t := termOf(b)
+		if t == nil && onboardingOf(b) != nil {
+			return object{"handled": false}, nil // as Rex: taken, and nothing done
+		}
 		if t == nil {
 			return nil, bad("block takes no keys")
 		}
@@ -404,6 +402,9 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 		return object{"handled": false}, t.Key(k)
 	case "block.event":
 		t := termOf(b)
+		if t == nil && onboardingOf(b) != nil {
+			return object{}, nil
+		}
 		if t == nil {
 			return nil, bad("block takes no input")
 		}
@@ -418,6 +419,10 @@ func (s *Server) dispatchMethod(c *client, method string, a object) (any, error)
 			args = object{}
 		}
 		return s.blockMethodLocked(c, v, b, str(a, "method"), args)
+	}
+	if creator := creatorOfMethod(method); creator != b.Creator {
+		return nil, &apiError{"conflict", fmt.Sprintf("%s is for %s blocks, but block %s is a %s block",
+			method, creator, b.ID, b.Creator)}
 	}
 	if name, ok := strings.CutPrefix(method, b.Creator+"."); ok {
 		args, _ := a["args"].(map[string]any)
@@ -437,7 +442,36 @@ func (s *Server) blockMethodLocked(c *client, v *model.Session, b *model.Block, 
 	if t := tunnelOf(b); t != nil {
 		return s.tunnelMethod(t, name)
 	}
+	if o := onboardingOf(b); o != nil {
+		return s.onboardingMethodLocked(v, b, o, name, args)
+	}
 	return s.terminalMethod(c, v, b, name, args)
+}
+
+// creatorEntries: block_creator.list's creators, by name as Rex lists them.
+func (s *Server) creatorEntries() []object {
+	var creators []object
+	if !s.opts.NoFS {
+		creators = append(creators, s.fsCreatorEntry())
+	}
+	creators = append(creators, s.onboardingCreatorEntry())
+	creators = append(creators, object{"name": terminalCreator, "title": "Terminal", "host_id": s.hostID,
+		"description": "A terminal that runs a shell or any other command-line program.",
+		"api":         terminalAPI(),
+		"flavors": []any{object{"name": "shell", "flavor": shellFlavor, "title": "Shell",
+			"description": "A terminal that runs the user's shell, or a command you choose."}}})
+	return append(creators, s.tunnelCreatorEntry())
+}
+
+// creatorOfMethod: the block creator a method is named for
+// ("com.superlogical.terminal.title": the terminal), else "".
+func creatorOfMethod(method string) string {
+	for _, c := range []string{terminalCreator, fsCreator, tunnelCreator, onboardingCreator} {
+		if strings.HasPrefix(method, c+".") {
+			return c
+		}
+	}
+	return ""
 }
 
 func step(method string) int {

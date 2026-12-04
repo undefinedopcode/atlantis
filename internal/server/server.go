@@ -568,7 +568,7 @@ func (s *Server) respondLocked(c *client, conn *websocket.Conn, id, method strin
 	resp := object{"type": "response", "id": id, "seq": seq}
 	if err != nil {
 		code, msg := errorCode(err)
-		resp["error"] = object{"code": code, "message": msg}
+		resp["error"] = object{"code": code, "message": msg, "status": errorStatus(code)}
 		s.opts.Logf("%s %s: %s: %s", c.id, method, code, msg)
 	} else {
 		if result == nil {
@@ -715,6 +715,35 @@ func errorCode(err error) (string, string) {
 		return me.Code, me.Message
 	}
 	return termErrorCode(err)
+}
+
+// errorStatus: the HTTP status Rex sends with an error's code. Measured on
+// Rex 1.0.2: bad_request and revision_too_low 400, not_found,
+// method_not_found and session_not_found 404, conflict 409, timeout 504
+// (and not_supported 400, on the tailnet dial route). The rest are the
+// usual statuses for what they mean.
+func errorStatus(code string) int {
+	switch code {
+	case "bad_request", "revision_too_low", "not_supported":
+		return 400
+	case "unauthorized":
+		return 401
+	case "forbidden", "refused":
+		return 403
+	case "not_found", "method_not_found", "session_not_found":
+		return 404
+	case "conflict":
+		return 409
+	case "too_large":
+		return 413
+	case "resource_exhausted":
+		return 429
+	case "client_unavailable":
+		return 503
+	case "timeout":
+		return 504
+	}
+	return 500
 }
 
 // connectedLocked: a client with this id has a connection now.

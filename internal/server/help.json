@@ -9525,6 +9525,133 @@
      "description": "Receive files and directories from the client as a tar over a rex.data.bytes.v1 stream, put in place by cp's rules once all of it has arrived."
     }
    ]
+  },
+  {
+   "creator": "com.superlogical.onboarding",
+   "flavors": [
+    "com.superlogical.onboarding.onboarding"
+   ],
+   "methods": [
+    {
+     "name": "set_step",
+     "invoke": {
+      "method": "com.superlogical.onboarding.set_step"
+     },
+     "args_schema": {
+      "type": "object",
+      "properties": {
+       "step": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "step"
+      ],
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "generation": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "step": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "generation"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Move the walkthrough to another step. Emits step_changed when the step changes."
+    },
+    {
+     "name": "state",
+     "invoke": {
+      "method": "com.superlogical.onboarding.state"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "generation": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "step": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "generation"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Return the step the walkthrough is on."
+    }
+   ]
+  },
+  {
+   "creator": "com.superlogical.tunnel",
+   "flavors": [
+    "com.superlogical.tunnel.dial",
+    "com.superlogical.tunnel.listen"
+   ],
+   "methods": [
+    {
+     "name": "info",
+     "invoke": {
+      "method": "com.superlogical.tunnel.info"
+     },
+     "args_schema": {
+      "type": "object",
+      "additionalProperties": false
+     },
+     "output_schema": {
+      "type": "object",
+      "properties": {
+       "flavor": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       },
+       "address": {
+        "type": "string"
+       },
+       "requested_path": {
+        "type": "string"
+       },
+       "ssh_agent": {
+        "type": "boolean"
+       },
+       "client_address": {
+        "type": "string"
+       },
+       "client_target": {
+        "type": "string"
+       },
+       "last_owner": {
+        "type": "string"
+       },
+       "connections": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "flavor",
+       "connections"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Return what the tunnel forwards and how many connections it is relaying."
+    }
+   ]
   }
  ]
 }

@@ -53,6 +53,9 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 			if tb := tunnelOf(b); tb != nil {
 				return tunnelSaved(tb)
 			}
+			if o := onboardingOf(b); o != nil {
+				return onboardingSaved(o)
+			}
 			t := termOf(b)
 			if t == nil {
 				return nil
@@ -80,7 +83,7 @@ func (s *Server) snapshotLocked(scrollback bool) savedState {
 				}
 			}
 			return extra
-		}, func(b *model.Block) bool { return tunnelOf(b) != nil }))
+		}, func(b *model.Block) bool { return tunnelOf(b) != nil || onboardingOf(b) != nil }))
 	}
 	s.shells, s.envs = live, liveEnv
 	return st
@@ -263,6 +266,10 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 	}
 	if b.Creator == tunnelCreator {
 		return s.restoreTunnel(sessionID, b, extra)
+	}
+	if b.Creator == onboardingCreator {
+		restoreOnboarding(b, extra)
+		return nil
 	}
 	if b.Creator != terminalCreator || b.Flavor != shellFlavor {
 		return fmt.Errorf("can't restore a %s block", b.Flavor)

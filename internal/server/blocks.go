@@ -30,6 +30,9 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 	if spec.Flavor == tunnelDial || spec.Flavor == tunnelListen {
 		return s.newTunnelBlock(sessionID, model.NewID("block"), spec)
 	}
+	if spec.Flavor == onboardingFlavor {
+		return newOnboardingBlock(model.NewID("block"), spec)
+	}
 	if spec.Flavor != shellFlavor {
 		return nil, bad("unknown block flavor " + spec.Flavor)
 	}

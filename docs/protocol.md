@@ -50,6 +50,9 @@ and browsers always do.
 - **Reconnect.** The client's identity is kept for 60 s after it drops. A
   HELLO with that `reconnect_token`, from the same principal, gets the same
   client id (`resumed: true`) and its attachments.
+- **Errors** are `{code, message, status}`, `status` being the HTTP
+  status Rex pairs with the code (`bad_request` 400, `not_found` 404,
+  `conflict` 409, …).
 - **Requests** are handled in order per connection. A response's `seq` is
   the last event queued to that client before the request started, so a
   snapshot in a reply (bootstrap, list, view, attach) covers every event up
@@ -650,6 +653,27 @@ Option mistakes are refused in Rex's words, prefixed `creating
 "<flavor>": `. Where Rex says `internal` for an unknown option, atlantis
 says `bad_request`, and Rex hands out a ticket for any ref while atlantis
 refuses a subprotocol other than `rex.data.bytes.v1` at `data.connect`.
+
+## The onboarding block (revision 7)
+
+`com.superlogical.onboarding.onboarding` is where a client's setup
+walkthrough is: the client draws it, and the block only remembers the step,
+so another client, or the same one after a restart, carries on from there.
+Measured against Rex 1.0.2:
+
+- **Option** `step`: where it starts (generation 0). Other options are
+  ignored; a non-string `step` is refused in Rex's words.
+- **`state`** → `{generation, step?}`; `step` is left out while it's the
+  first step (`""`).
+- **`set_step{step}`** moves it. Moving to the step it's on changes
+  nothing; any other move bumps `generation` and sends the block event
+  `step_changed {generation, step?}`.
+- It has no data stream (`data.connect` is `not_found`), takes
+  `block.event` and `client.key` without doing anything, and has no
+  actions. Its step and generation are kept across a restart.
+
+A block method named for another creator (`com.superlogical.terminal.title`
+on this block, say) is `conflict`, in Rex's words, for every block.
 
 ## Device pairing (revision 30)
 

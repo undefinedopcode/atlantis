@@ -74,6 +74,13 @@ func (s *Server) issueTicketLocked(c *client, v *model.Session, a object) (any, 
 	if b := v.Blocks[str(a, "block_id")]; b != nil && tunnelOf(b) != nil {
 		return s.tunnelTicketLocked(c, v, b, a)
 	}
+	if b := v.Blocks[str(a, "block_id")]; b != nil && onboardingOf(b) != nil {
+		// No stream, in Rex's words.
+		if str(a, "data_ref_id") == "" {
+			return nil, bad("invalid data reference: reference is empty")
+		}
+		return nil, missing("block data provider not found: " + b.ID)
+	}
 	if ref := str(a, "data_ref_id"); ref != "" && ref != "terminal" {
 		return nil, missing("data reference not found")
 	}

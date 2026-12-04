@@ -128,6 +128,9 @@ func validateRequest(method string, a object) error {
 		if !present || args == nil {
 			args = map[string]any{}
 		}
+		if err := decodeAsRex(method, s, args); err != nil {
+			return err
+		}
 		// Rex calls the arguments the root, as its message says.
 		return checkValue(s, args, "root")
 	}
@@ -433,6 +436,35 @@ func checkActionArgs(schema map[string]any, v any, path string) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// rexRequestStructs: the Go struct Rex decodes a block method's arguments
+// into, where its name is known, so a field of the wrong type is refused in
+// Rex's words ("decoding input: json: cannot unmarshal number into Go
+// struct field SetStepReq.step of type string").
+var rexRequestStructs = map[string]string{
+	"com.superlogical.onboarding.set_step": "SetStepReq",
+}
+
+func decodeAsRex(method string, schema, args any) error {
+	name := rexRequestStructs[method]
+	a, _ := args.(map[string]any)
+	sc, _ := schema.(map[string]any)
+	props, _ := sc["properties"].(map[string]any)
+	if name == "" || a == nil {
+		return nil
+	}
+	goType := map[string]string{"string": "string", "boolean": "bool"}
+	for k, v := range a {
+		p, _ := props[k].(map[string]any)
+		want, _ := p["type"].(string)
+		if v == nil || goType[want] == "" || jsonType(v) == want {
+			continue
+		}
+		return bad(fmt.Sprintf("decoding input: json: cannot unmarshal %s into Go struct field %s.%s of type %s",
+			jsonKindName(v), name, k, goType[want]))
 	}
 	return nil
 }
