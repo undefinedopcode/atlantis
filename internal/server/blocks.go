@@ -428,7 +428,7 @@ func (s *Server) resumeRecords(t *term.Terminal, revision int, commands bool) []
 				continue
 			}
 			if rule := s.resumeRules.Load().Rule(v.Rule); rule != nil {
-				program = filepath.Base(rule.Program)
+				program = filepath.Base(rule.Program())
 			}
 		}
 		rec := object{"owner": object{"pid": r.Pid, "name": proc.Name(r.Pid)}, "program": program,

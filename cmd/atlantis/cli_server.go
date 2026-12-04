@@ -324,6 +324,9 @@ func resumeRulesReport(rs *resume.Rules) ([]any, []any) {
 		if len(r.Dirs) > 0 {
 			o["dir"] = r.Dirs
 		}
+		if len(r.Except) > 0 {
+			o["except"] = r.Except
+		}
 		if r.HasFlag {
 			flags := object{}
 			for name, f := range r.Flags {
@@ -360,6 +363,9 @@ func printResumeRules(c *cli, rs *resume.Rules) {
 		fmt.Fprintf(c.out, "  %s (%s)\n    command: %s\n", r.Name, where, r.CommandText())
 		if len(r.Dirs) > 0 {
 			fmt.Fprintf(c.out, "    dir: %s\n", strings.Join(r.Dirs, ", "))
+		}
+		if len(r.Except) > 0 {
+			fmt.Fprintf(c.out, "    except: %s\n", strings.Join(r.Except, ", "))
 		}
 		if r.HasFlag {
 			kept, dropped := r.FlagCounts()

@@ -21,6 +21,7 @@ const (
 	LaunchUnreadable = "launch_unreadable"
 	ConfigIncomplete = "config_incomplete"
 	ExtraArgument    = "extra_argument" // a detected command line has an argument the rule doesn't name
+	WordExcepted     = "word_excepted"  // the first plain argument is one of the rule's except words (crush run)
 )
 
 // Verdict is what the rules make of a record.
@@ -83,6 +84,10 @@ func (rs *Rules) Check(argv []string, cwd string, p Process) Verdict {
 		kept, reason := parseFlags(r, args)
 		if reason != "" {
 			v.Reason = reason
+			return v
+		}
+		if r.excepted(args) {
+			v.Reason = WordExcepted
 			return v
 		}
 		command = append(command, kept...)
@@ -156,10 +161,14 @@ func (rs *Rules) find(argv []string) (*Rule, int) {
 var (
 	uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	idRe   = regexp.MustCompile(`^[A-Za-z0-9_]{1,128}$`)
+	// rex.match.name, as Rex 1.0.2 decides it (probed): my-proj,
+	// 1234.tty.host, deploy/web; not starting with ".", "-" or "/", and no
+	// path element starting with "." (so no "." or "..").
+	nameRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@:/-]{0,254}$`)
 )
 
 func (rs *Rules) matches(r *Rule, argv []string) bool {
-	if argv[0] != r.Program {
+	if !slices.Contains(r.Programs, argv[0]) {
 		return false // a name matches only that name, never a path
 	}
 	for i, e := range r.Command {
@@ -172,11 +181,20 @@ func (rs *Rules) matches(r *Rule, argv []string) bool {
 
 // matchElem: one argument against one element of a rule's command.
 func (rs *Rules) matchElem(e Elem, s string) bool {
+	if e.Prefix != "" {
+		rest, ok := strings.CutPrefix(s, e.Prefix)
+		if !ok {
+			return false
+		}
+		s = rest
+	}
 	switch e.Match {
 	case "uuid":
 		return uuidRe.MatchString(s)
 	case "id":
 		return idRe.MatchString(s)
+	case "name":
+		return nameRe.MatchString(s) && !strings.Contains(s, "/.")
 	case "any":
 		return s != "" && !strings.HasPrefix(s, "-")
 	case "under":
@@ -223,28 +241,83 @@ func (rs *Rules) dirAllowed(r *Rule, cwd string, followLinks bool) bool {
 // Claude Code (node /opt/homebrew/bin/claude).
 var interpreters = map[string]bool{"node": true, "bun": true, "deno": true, "python": true, "python3": true}
 
+// pythonValueOpts: Python's options that take the next argument as their
+// value (-W ignore, -X utf8). -c and -m run something other than a script.
+var pythonValueOpts = map[string]bool{"-W": true, "-X": true}
+
+// scriptIndex: where the script is in an interpreter's command line, past
+// the options before it (Python's: "python3 -I launcher.py", as Hermes
+// starts), or -1.
+func scriptIndex(a []string) int {
+	if len(a) < 2 {
+		return -1
+	}
+	base := filepath.Base(a[0])
+	if !strings.HasPrefix(base, "python") {
+		return 1
+	}
+	for i := 1; i < len(a); i++ {
+		x := a[i]
+		switch {
+		case x == "--":
+			if i+1 < len(a) {
+				return i + 1
+			}
+			return -1
+		case x == "-" || !strings.HasPrefix(x, "-"):
+			return i
+		case x == "-c" || x == "-m" || strings.HasPrefix(x, "-c") || strings.HasPrefix(x, "-m") && !strings.HasPrefix(x, "--"):
+			return -1 // a command or a module, not a script
+		case pythonValueOpts[x]:
+			i++ // its value
+		}
+	}
+	return -1
+}
+
+func isPython(name string) bool {
+	b := filepath.Base(name)
+	if !strings.HasPrefix(b, "python") {
+		return false
+	}
+	rest := strings.TrimLeft(b[len("python"):], "0123456789.")
+	return rest == ""
+}
+
 // programArgs: whether the process is the program the rule's command
-// starts, and if so its arguments after the program.
+// starts (under any of its names), and if so its arguments after the
+// program.
 func programArgs(r *Rule, a []string, p Process) ([]string, bool) {
+	for _, prog := range r.Programs {
+		if args, ok := programArgsAs(prog, a, p); ok {
+			return args, true
+		}
+	}
+	return nil, false
+}
+
+func programArgsAs(prog string, a []string, p Process) ([]string, bool) {
 	is := func(arg string) bool {
-		if filepath.IsAbs(r.Program) {
-			if arg == r.Program {
+		if filepath.IsAbs(prog) {
+			if arg == prog {
 				return true
 			}
 			x, err1 := filepath.EvalSymlinks(arg)
-			y, err2 := filepath.EvalSymlinks(r.Program)
+			y, err2 := filepath.EvalSymlinks(prog)
 			return err1 == nil && err2 == nil && x == y
 		}
-		return filepath.Base(strings.TrimPrefix(arg, "-")) == r.Program
+		return filepath.Base(strings.TrimPrefix(arg, "-")) == prog
 	}
-	// A script: its interpreter, then it (a shell script's #! gives
-	// "/bin/sh /path/script …", and the process is named after the
-	// script, so this comes first).
-	if len(a) >= 2 && (interpreters[filepath.Base(a[0])] || IsShell(a[0])) && is(a[1]) {
-		return a[2:], true
+	// A script: its interpreter (and, for Python, its options), then it (a
+	// shell script's #! gives "/bin/sh /path/script …", and the process is
+	// named after the script, so this comes first).
+	if len(a) >= 2 && (interpreters[filepath.Base(a[0])] || isPython(a[0]) || IsShell(a[0])) {
+		if i := scriptIndex(a); i > 0 && is(a[i]) {
+			return a[i+1:], true
+		}
 	}
-	if is(a[0]) || !filepath.IsAbs(r.Program) && p.Name != nil && p.Name(p.Pid) == r.Program ||
-		filepath.IsAbs(r.Program) && p.Exe != nil && p.Exe(p.Pid) == r.Program {
+	if is(a[0]) || !filepath.IsAbs(prog) && p.Name != nil && p.Name(p.Pid) == prog ||
+		filepath.IsAbs(prog) && p.Exe != nil && p.Exe(p.Pid) == prog {
 		return a[1:], true
 	}
 	return nil, false
@@ -275,6 +348,48 @@ func wrapped(p Process) bool {
 		at = up
 	}
 	return true
+}
+
+// excepted: the first plain argument of a command line (after the
+// program) is one of the rule's except words. The first plain argument is
+// the first that isn't a flag the rule lists or one of that flag's values;
+// nothing after a bare "--" counts.
+func (r *Rule) excepted(a []string) bool {
+	if len(r.Except) == 0 {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x := a[i]
+		if x == "--" {
+			return false
+		}
+		if !strings.HasPrefix(x, "-") || x == "-" {
+			return slices.Contains(r.Except, x)
+		}
+		name, hasEq := x, false
+		if strings.HasPrefix(x, "--") {
+			if k, _, ok := strings.Cut(x, "="); ok {
+				name, hasEq = k, true
+			}
+		}
+		f, ok := r.Flags[name]
+		if !ok || hasEq {
+			continue
+		}
+		switch f.Values {
+		case ValuesOne:
+			i++
+		case ValuesOptional:
+			if i+1 < len(a) && !strings.HasPrefix(a[i+1], "-") {
+				i++
+			}
+		case ValuesMany:
+			for i+1 < len(a) && !strings.HasPrefix(a[i+1], "-") {
+				i++
+			}
+		}
+	}
+	return false
 }
 
 // parseFlags reads a command line's arguments by the rule's flags: the

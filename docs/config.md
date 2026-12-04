@@ -68,6 +68,11 @@ rex.set("resume.trust.nvim", {
   command = { "nvim", "-S", rex.match.under("~/.local/state/nvim/sessions") },
 })
 rex.set("resume.trust.lazygit", { command = { "lazygit" }, dir = "~/code" })
+rex.set("resume.trust.claude.flags.--model", "drop")            -- still takes 1 value
+rex.set("resume.trust.amp", {
+  command = { { "amp", "ampcode" }, "threads", "continue", rex.match.uuid { prefix = "T-" } },
+})
+rex.set("resume.trust.crush.except", { "run", "server" })       -- crush run isn't resumed
 rex.set("resume.defaults", false)                               -- no built-in rules
 rex.set("resume.trust.ssh", {                                   -- a program that never reports
   command = { "ssh", rex.match.any },
@@ -76,17 +81,29 @@ rex.set("resume.trust.ssh", {                                   -- a program tha
 })
 ```
 
-- **Built in:** `claude` (`claude --resume <uuid>`, Claude Code's flags from
-  its `--help`: 45 kept, such as `--model` and `--permission-mode`, and 12
-  dropped, such as `--continue`; `--print` and the other flags aren't
-  listed, so such a run isn't resumed), `codex` (`codex resume <uuid>`) and
-  `opencode` (`opencode --session <id>`).
+- **Built in**, as Rex 1.0.2 has them (pkg/resume/builtin.go is generated
+  from its `rex config check --json`): `claude` (`claude --resume <uuid>`:
+  44 flags kept, such as `--model` and `--permission-mode`, 12 dropped,
+  such as `--continue`; `--print` and other flags aren't listed, so such a
+  run isn't resumed; except `mcp`, `ultrareview`, `attach`, `agents`),
+  `codex` (`codex resume <uuid>`), `copilot` (`copilot --resume <uuid>`),
+  `crush` (`crush --session <uuid>`, except `run`, `server`), `gemini`
+  (`gemini --resume <uuid>`), `opencode` (`opencode --session <id>`), `pi`
+  (`pi --session <uuid>`) and `vibe` (`vibe --resume <uuid>`).
 - **A rule** is `command` (the program's name, which matches only that
-  name, or an absolute path; then strings, `{ "a", "b" }` for either,
-  `rex.match.uuid`, `rex.match.id` (1–128 letters, digits, `_`) or
-  `rex.match.under(dir)`), `flags` (`["--x"] = "keep"` or `"drop"`, or
-  `{ "keep", values = 1 | "optional" | "many" }`) and `dir` (one or a
-  list; `~` is the server's home). A rule without `flags` trusts its
+  name, or an absolute path, or a list of them; then strings, `{ "a", "b" }`
+  for either, `rex.match.uuid`, `rex.match.id` (1–128 letters, digits, `_`),
+  `rex.match.name` (such as `my-proj`, `1234.tty.host` or `deploy/web`: up
+  to 255 of letters, digits, `_.@:/-`, not starting with `.`, `-` or `/`,
+  and no path element starting with `.`) or `rex.match.under(dir)`; the
+  first three take `{ prefix = "T-" }`, fixed text before what they match),
+  `flags` (`["--x"] = "keep"`, `"drop"` or `"refuse"`, or
+  `{ "keep", values = "none" | 1 | "optional" | "many" }`; `"refuse"` and
+  `false` leave the flag out, so a program started with it isn't resumed),
+  `dir` (one or a list; `~` is the server's home; `false` for anywhere),
+  `except` (words that, as the first plain argument, mean there is no
+  session to bring back, such as `crush run`; needs `flags`, which say
+  which arguments are a flag's values). A rule without `flags` trusts its
   command with nothing after it. A flag's action may also be named:
   `{ action = "keep", values = 1 }`.
 - **Detect rules** (`detect = true`, Rex's API revision 27) also bring back
@@ -104,17 +121,20 @@ rex.set("resume.trust.ssh", {                                   -- a program tha
   `rex.match.any`, such as `{ "npx", rex.match.any }`, runs anything after
   a restart: write out the words you mean. Only the command line comes
   back, never `env X=1` or a program under `sudo`.
-- **Changes** to a rule (`.dir`, `.command`, `.detect`, `.run`, `.flags.<flag>`) and whole
-  rules apply in order. A mistake leaves the rule out, with a warning at
+- **Changes** to a rule (`.dir`, `.command`, `.detect`, `.run`, `.except`,
+  `.flags.<flag>`) and whole rules apply in order; `"keep"` or `"drop"`
+  alone on a flag changes only whether it comes back, not how many values
+  it takes. A mistake leaves the rule out, with a warning at
   its line; `resume.defaults = false` leaves out every built-in rule,
   changed or not, but not one set in full. Other `rex.set` keys are
   Rex's; atlantis warns and ignores them.
 - **What is checked**, while the program runs: the command matches a rule;
   the process that reported is the program the command starts (`claude`,
   `/path/to/claude`, `node /path/to/claude`, a script under its
-  interpreter); only shells stand between it and the terminal's first
+  interpreter, past Python's options such as `python3 -I script`); only shells stand between it and the terminal's first
   process (not a sandbox); every flag it was started with is listed, with
-  the right values; and its directory is allowed. The command a restart
+  the right values; its first plain argument isn't in `except`; and its
+  directory is allowed. The command a restart
   runs is the reported command part and then **the flags the rule keeps
   from the process's own command line**: nothing else the program said.
   At the restart, the rules then in force must trust the saved command
@@ -122,7 +142,7 @@ rex.set("resume.trust.ssh", {                                   -- a program tha
   rule trusts when the server stops isn't saved.
 - `program_resume_records` gives each record's `trusted` and `rule`, or
   `untrusted_reason` (`no_rule`, `program_differs`, `wrapped`, `extra_argument`,
-  `flag_not_listed`, `flag_value`, `flags_differ`, `dir_not_allowed`,
+  `flag_not_listed`, `flag_value`, `word_excepted`, `flags_differ`, `dir_not_allowed`,
   `launch_unreadable`, `config_incomplete`). A trusted record's `command`
   is what a restart runs, built from the rule (what the report has after
   the part the rule names doesn't count), and `reported_command` the

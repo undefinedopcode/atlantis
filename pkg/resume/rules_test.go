@@ -117,8 +117,8 @@ func TestChanges(t *testing.T) {
 
 	rs := Build(ops("resume.trust.codex", false, "resume.trust.claude.dir", "~/code",
 		"resume.trust.claude.flags.--dangerously-skip-permissions", false), "/home/u")
-	if len(rs.List) != 2 || rs.List[0].Name != "claude" || rs.List[1].Name != "opencode" {
-		t.Fatalf("rules: %v", names(rs))
+	if got := names(rs); !reflect.DeepEqual(got, []string{"claude", "copilot", "crush", "gemini", "opencode", "pi", "vibe"}) {
+		t.Fatalf("rules: %v", got)
 	}
 	if !reflect.DeepEqual(rs.Off, []string{"codex removed at init.lua:1"}) {
 		t.Fatalf("off: %v", rs.Off)
@@ -139,8 +139,8 @@ func TestChanges(t *testing.T) {
 
 	// A mistake in a change leaves out the whole built-in rule.
 	rs = Build(ops("resume.trust.claude.flags.--model", "keeep"), "/h")
-	if len(rs.List) != 2 || len(rs.Diagnostics) != 1 ||
-		!strings.Contains(rs.Diagnostics[0].Message, `unknown action "keeep", want "keep" or "drop", so this rule is ignored`) {
+	if len(rs.List) != 7 || len(rs.Diagnostics) != 1 ||
+		!strings.Contains(rs.Diagnostics[0].Message, `unknown action "keeep" (did you mean "keep"?), so this rule is ignored`) {
 		t.Fatalf("mistake: %v %v", names(rs), rs.Diagnostics)
 	}
 
@@ -151,7 +151,7 @@ func TestChanges(t *testing.T) {
 			"command": []any{"claude", "--resume", map[string]any{"__rexmatch": "uuid"}},
 			"flags":   map[string]any{"--model": map[string]any{"1": "keep", "values": 1.0}, "--continue": "drop"},
 		}), "/h")
-	if len(rs.List) != 1 || rs.List[0].Name != "claude" || len(rs.Off) != 2 || len(rs.Diagnostics) != 1 {
+	if len(rs.List) != 1 || rs.List[0].Name != "claude" || len(rs.Off) != 7 || len(rs.Diagnostics) != 1 {
 		t.Fatalf("defaults off: %v %v %v", names(rs), rs.Off, rs.Diagnostics)
 	}
 	if v := rs.Check(report, "/", tree("claude", "--model", "x", "--continue").process(20, 10)); !v.Trusted ||
@@ -223,4 +223,164 @@ func names(rs *Rules) []string {
 		out = append(out, r.Name)
 	}
 	return out
+}
+
+// What Rex 1.0.2 added to rules, with its documented examples.
+
+func uuidM(prefix string) map[string]any {
+	m := map[string]any{"__rexmatch": "uuid"}
+	if prefix != "" {
+		m["prefix"] = prefix
+	}
+	return m
+}
+
+func TestRefuseAndValues(t *testing.T) {
+	report := []string{"claude", "--resume", sid}
+	rs := Build([]Op{
+		{Key: "resume.trust.claude.flags.--verbose", Value: "refuse", Source: "a:1"},
+		{Key: "resume.trust.claude.flags.--model", Value: "drop", Source: "a:2"},
+	}, "/h")
+	if v := rs.Check(report, "/", tree("claude", "--verbose").process(20, 10)); v.Reason != FlagNotListed {
+		t.Errorf("refused flag: %+v", v)
+	}
+	// "drop" alone keeps how many values --model takes.
+	if f := rs.Rule("claude").Flags["--model"]; f.Keep || f.Values != ValuesOne {
+		t.Errorf("--model after drop: %+v", f)
+	}
+	if v := rs.Check(report, "/", tree("claude", "--model", "opus", "--bare").process(20, 10)); !v.Trusted ||
+		!reflect.DeepEqual(v.Command, append(report, "--bare")) {
+		t.Errorf("dropped --model: %+v", v)
+	}
+	// In a whole rule: "refuse" and false leave the flag out; values "none".
+	rs = Build([]Op{{Key: "resume.trust.x", Source: "a:1", Value: map[string]any{
+		"command": []any{"x"},
+		"flags": map[string]any{"-a": "refuse", "-b": map[string]any{"1": "keep", "values": "none"}, "-c": false,
+			"-d": map[string]any{"action": "refuse", "values": 1.0}},
+	}}}, "/h")
+	r := rs.Rule("x")
+	if r == nil || len(r.Flags) != 1 || r.Flags["-b"] != (Flag{true, ValuesNone}) {
+		t.Fatalf("whole rule: %+v %v", r, rs.Diagnostics)
+	}
+}
+
+func TestDirFalse(t *testing.T) {
+	rs := Build([]Op{
+		{Key: "resume.trust.claude.dir", Value: "~/code", Source: "a:1"},
+		{Key: "resume.trust.claude.dir", Value: false, Source: "a:2"},
+	}, "/h")
+	if v := rs.Check([]string{"claude", "--resume", sid}, "/elsewhere", tree("claude").process(20, 10)); !v.Trusted {
+		t.Errorf("dir = false: %+v", v)
+	}
+}
+
+func TestExcept(t *testing.T) {
+	rs := Builtins()
+	report := []string{"crush", "--session", sid}
+	for _, c := range []struct {
+		argv []string
+		ok   bool
+	}{
+		{[]string{"crush", "run", "fix the tests"}, false},
+		{[]string{"crush", "-y", "run", "fix the tests"}, false},
+		{[]string{"crush", "-c", "run"}, true}, // run is -c's value
+		{[]string{"crush", "run the tests"}, true},
+		{[]string{"crush", "--", "run"}, true},
+		{[]string{"crush", "server"}, false},
+	} {
+		v := rs.Check(report, "/", tree(c.argv...).process(20, 10))
+		if v.Trusted != c.ok || !c.ok && v.Reason != WordExcepted {
+			t.Errorf("%q: %+v", c.argv, v)
+		}
+	}
+	if v := rs.Check([]string{"claude", "--resume", sid}, "/", tree("claude", "mcp", "list").process(20, 10)); v.Reason != WordExcepted {
+		t.Errorf("claude mcp: %+v", v)
+	}
+	// false clears it; one word is a list of one.
+	rs = Build([]Op{{Key: "resume.trust.crush.except", Value: false, Source: "a:1"}}, "/h")
+	if v := rs.Check(report, "/", tree("crush", "run").process(20, 10)); !v.Trusted {
+		t.Errorf("except false: %+v", v)
+	}
+	rs = Build([]Op{{Key: "resume.trust.crush.except", Value: "server", Source: "a:1"}}, "/h")
+	if got := rs.Rule("crush").Except; !reflect.DeepEqual(got, []string{"server"}) {
+		t.Errorf("one word: %v", got)
+	}
+	// Mistakes, in Rex's words.
+	for _, c := range []struct {
+		rule map[string]any
+		want string
+	}{
+		{map[string]any{"command": []any{"x"}, "except": []any{"run"}}, "except needs flags, because Rex finds the first plain argument"},
+		{map[string]any{"command": []any{"x"}, "flags": []any{}, "except": []any{"-r"}}, `except: "-r": a flag is never a plain argument, so it never matches`},
+		{map[string]any{"comand": []any{"x"}}, `unknown member "comand" (did you mean "command"?)`},
+		{map[string]any{"command": []any{"x"}, "flags": map[string]any{"-a": map[string]any{"1": "keep", "values": "nones"}}}, `unknown values "nones" (did you mean "none"?)`},
+		{map[string]any{"command": []any{"x", map[string]any{"__rexmatch": "id", "prefix": ""}}}, "rex.match.id: prefix must be a non-empty string"},
+		{map[string]any{"command": []any{"x", map[string]any{"__rexmatch": "under", "dir": "/t", "prefix": "a"}}}, "only rex.match.uuid, rex.match.id and rex.match.name take a prefix"},
+	} {
+		rs := Build([]Op{{Key: "resume.trust.x", Value: c.rule, Source: "a:1"}}, "/h")
+		if rs.Rule("x") != nil || len(rs.Diagnostics) != 1 || !strings.Contains(rs.Diagnostics[0].Message, c.want) {
+			t.Errorf("%v: %v", c.rule, rs.Diagnostics)
+		}
+	}
+	rs = Build([]Op{{Key: "resume.trust.claude.flgs.--x", Value: "keep", Source: "a:1"}}, "/h")
+	if len(rs.Diagnostics) != 1 || !strings.Contains(rs.Diagnostics[0].Message, `resume.trust.claude: unknown member "flgs" (did you mean "flags"?), so this rule is ignored`) {
+		t.Errorf("part typo: %v", rs.Diagnostics)
+	}
+}
+
+func TestNamesAndPrefixes(t *testing.T) {
+	rs := Build([]Op{
+		{Key: "resume.trust.amp", Source: "a:1", Value: map[string]any{
+			"command": []any{[]any{"amp", "ampcode"}, "threads", "continue", uuidM("T-")}}},
+		{Key: "resume.trust.my", Source: "a:2", Value: map[string]any{
+			"command": []any{"my", "go", map[string]any{"__rexmatch": "name"}}}},
+	}, "/h")
+	for _, prog := range []string{"amp", "ampcode"} {
+		if v := rs.Check([]string{prog, "threads", "continue", "T-" + sid}, "/", tree(prog).process(20, 10)); !v.Trusted || v.Rule != "amp" {
+			t.Errorf("%s: %+v", prog, v)
+		}
+	}
+	if v := rs.Check([]string{"amp", "threads", "continue", sid}, "/", tree("amp").process(20, 10)); v.Reason != NoRule {
+		t.Errorf("no prefix: %+v", v)
+	}
+	if got := rs.Rule("amp").CommandText(); got != "amp|ampcode threads continue T-<uuid>" {
+		t.Errorf("text: %s", got)
+	}
+	// rex.match.name as Rex 1.0.2 decides it (probed on a real server).
+	for name, ok := range map[string]bool{
+		"my-proj": true, "1234.tty.host": true, "deploy/web": true, "a": true, "A_Z": true, "a..b": true,
+		"x/": true, "x//y": true, "a@b": true, "a:b": true, "_x": true, "x-": true, "x/-y": true, "0": true,
+		strings.Repeat("a", 255): true,
+		".hidden":                false, "-x": false, "../x": false, "/abs": false, "a b": false, "a+b": false, "a~b": false,
+		"é": false, "./x": false, "x/.": false, "x/..": false, "x/.y": false, "x/../y": false, "a=b": false,
+		"a,b": false, "x$": false, "@x": false, ":x": false, "": false, strings.Repeat("a", 256): false,
+	} {
+		v := rs.Check([]string{"my", "go", name}, "/", tree("my").process(20, 10))
+		if v.Trusted != ok {
+			t.Errorf("name %q: %+v", name, v)
+		}
+	}
+}
+
+func TestPythonLauncher(t *testing.T) {
+	rs := Build([]Op{{Key: "resume.trust.hermes", Source: "a:1", Value: map[string]any{
+		"command": []any{"hermes", "--resume", uuidM("")}}}}, "/h")
+	report := []string{"hermes", "--resume", sid}
+	for _, argv := range [][]string{
+		{"/usr/bin/python3", "-I", "/opt/hermes/bin/hermes"},
+		{"python3.12", "-u", "-W", "ignore", "-X", "utf8", "/opt/hermes/bin/hermes"},
+		{"python", "/opt/hermes/bin/hermes"},
+	} {
+		if v := rs.Check(report, "/", tree(argv...).process(20, 10)); !v.Trusted {
+			t.Errorf("%q: %+v", argv, v)
+		}
+	}
+	for _, argv := range [][]string{
+		{"python3", "-m", "hermes"},
+		{"python3", "-c", "import hermes", "hermes"},
+	} {
+		if v := rs.Check(report, "/", fake{10: {[]string{"zsh"}, 1}, 20: {argv, 10}}.process(20, 10)); v.Trusted {
+			t.Errorf("%q: %+v", argv, v)
+		}
+	}
 }

@@ -374,9 +374,28 @@ func (c *Config) install() {
 		"call": c.luaCall, "perform": c.luaPerform, "log": c.luaLog, "set": c.luaSet,
 	})
 	match := L.NewTable()
-	for _, kind := range []string{"uuid", "id", "any"} {
+	// rex.match.uuid, or rex.match.uuid { prefix = "T-" } (also id and
+	// name): a call gives a copy with the options, which the resume rules
+	// check.
+	call := L.NewTable()
+	call.RawSetString("__call", L.NewFunction(func(L *lua.LState) int {
+		self := L.CheckTable(1)
+		m := L.NewTable()
+		self.ForEach(func(k, v lua.LValue) { m.RawSet(k, v) })
+		if opts, ok := L.Get(2).(*lua.LTable); ok {
+			opts.ForEach(func(k, v lua.LValue) {
+				if k.String() != "__rexmatch" {
+					m.RawSet(k, v)
+				}
+			})
+		}
+		L.Push(m)
+		return 1
+	}))
+	for _, kind := range []string{"uuid", "id", "name", "any"} {
 		m := L.NewTable()
 		m.RawSetString("__rexmatch", lua.LString(kind))
+		L.SetMetatable(m, call)
 		match.RawSetString(kind, m)
 	}
 	match.RawSetString("under", L.NewFunction(func(L *lua.LState) int {

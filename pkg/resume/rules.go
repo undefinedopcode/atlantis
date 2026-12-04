@@ -47,19 +47,16 @@ type Flag struct {
 
 // Elem is one element of a rule's command after the program.
 type Elem struct {
-	Words []string // any one of these exactly
-	Match string   // or "uuid", "id", "under"
-	Dir   string   // for "under", as written
+	Words  []string // any one of these exactly
+	Match  string   // or "uuid", "id", "name", "any", "under"
+	Dir    string   // for "under", as written
+	Prefix string   // fixed text before a uuid, id or name (amp's T-<uuid>)
 }
 
 func (e Elem) String() string {
 	switch e.Match {
-	case "uuid":
-		return "<uuid>"
-	case "id":
-		return "<id>"
-	case "any":
-		return "<any>"
+	case "uuid", "id", "name", "any":
+		return e.Prefix + "<" + e.Match + ">"
 	case "under":
 		return "<path under " + e.Dir + ">"
 	}
@@ -68,12 +65,17 @@ func (e Elem) String() string {
 
 // Rule is one trust rule.
 type Rule struct {
-	Name    string
-	Program string // a name, or an absolute path
-	Command []Elem // after the program
-	Flags   map[string]Flag
-	HasFlag bool     // a flags table was given (even an empty one)
-	Dirs    []string // as written; none: anywhere
+	Name     string
+	Programs []string // names, or absolute paths: any one of them
+	Command  []Elem   // after the program
+	Flags    map[string]Flag
+	HasFlag  bool     // a flags table was given (even an empty one)
+	Dirs     []string // as written; none: anywhere
+	// Except: words that, as the first plain argument of the program's
+	// command line, mean it has no session to bring back (crush run). Only
+	// with flags, which say which arguments are a flag's values.
+	Except []string
+
 	// Detect: the rule also names a program that never reports, found in a
 	// terminal's foreground (API revision 27, detect.go). Run, with it: the
 	// fixed command to start in its place.
@@ -83,9 +85,18 @@ type Rule struct {
 	Changes []string // what the configuration changed in a built-in rule
 }
 
+// Program is the rule's first name for its program, the one a detected
+// program comes back under.
+func (r *Rule) Program() string {
+	if len(r.Programs) == 0 {
+		return ""
+	}
+	return r.Programs[0]
+}
+
 // CommandText: the command as a person reads it.
 func (r *Rule) CommandText() string {
-	parts := []string{r.Program}
+	parts := []string{strings.Join(r.Programs, "|")}
 	for _, e := range r.Command {
 		parts = append(parts, e.String())
 	}
@@ -110,6 +121,8 @@ func (r *Rule) clone() *Rule {
 	c.Dirs = append([]string(nil), r.Dirs...)
 	c.Changes = append([]string(nil), r.Changes...)
 	c.Run = append([]string(nil), r.Run...)
+	c.Programs = append([]string(nil), r.Programs...)
+	c.Except = append([]string(nil), r.Except...)
 	if r.Flags != nil {
 		c.Flags = make(map[string]Flag, len(r.Flags))
 		for k, v := range r.Flags {
@@ -302,14 +315,18 @@ func parseRule(name string, v any) (*Rule, error) {
 				return nil, fmt.Errorf("flags: want a table keyed by flag")
 			}
 			for flag, spec := range ft {
-				f, ferr := parseFlag(flag, spec)
+				f, ferr := parseFlag(flag, spec, nil)
 				if ferr != nil {
 					return nil, fmt.Errorf("flags: %w", ferr)
 				}
-				r.Flags[flag] = *f
+				if f != nil { // nil: refused, so not listed
+					r.Flags[flag] = *f
+				}
 			}
 		case "dir":
 			r.Dirs, err = parseDirs(val)
+		case "except":
+			r.Except, err = parseExcept(val)
 		case "detect":
 			b, ok := val.(bool)
 			if !ok {
@@ -319,16 +336,109 @@ func parseRule(name string, v any) (*Rule, error) {
 		case "run":
 			r.Run, err = parseRun(val)
 		default:
-			err = fmt.Errorf("unknown field %q, want command, flags, dir, detect or run", k)
+			err = unknownMember(k, ruleMembers)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	if r.Program == "" {
+	if len(r.Programs) == 0 {
 		return nil, fmt.Errorf("no command")
 	}
+	if err := checkExcept(r); err != nil {
+		return nil, err
+	}
 	return r, checkDetect(r)
+}
+
+var ruleMembers = []string{"command", "flags", "dir", "except", "detect", "run"}
+
+// unknownMember: Rex's words for a member it doesn't know, with a guess.
+func unknownMember(k string, known []string) error {
+	if g := didYouMean(k, known); g != "" {
+		return fmt.Errorf("unknown member %q (did you mean %q?)", k, g)
+	}
+	return fmt.Errorf("unknown member %q, want %s", k, orList(known))
+}
+
+func orList(words []string) string {
+	if len(words) == 1 {
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
+}
+
+// didYouMean: the known word a typo is closest to, within two edits, or "".
+func didYouMean(s string, known []string) string {
+	best, bestD := "", 3
+	for _, k := range known {
+		if d := editDistance(s, k); d < bestD {
+			best, bestD = k, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
+
+// checkExcept: except needs flags, as Rex words it.
+func checkExcept(r *Rule) error {
+	if len(r.Except) > 0 && !r.HasFlag {
+		return fmt.Errorf("except needs flags, because Rex finds the first plain argument by skipping the flags that the rule lists and their values. Give the rule flags, or leave except out")
+	}
+	return nil
+}
+
+// parseExcept reads except: a word or a list of them; false clears it.
+func parseExcept(v any) ([]string, error) {
+	var words []any
+	switch x := v.(type) {
+	case bool:
+		if !x {
+			return nil, nil
+		}
+	case string:
+		words = []any{x}
+	case []any:
+		words = x
+	}
+	if words == nil {
+		return nil, fmt.Errorf("except: want a word, a list of words, or false")
+	}
+	out := make([]string, 0, len(words))
+	for _, w := range words {
+		s, ok := w.(string)
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("except: want a word, a list of words, or false")
+		case s == "":
+			return nil, fmt.Errorf("except: a word can't be empty")
+		case strings.HasPrefix(s, "-"):
+			return nil, fmt.Errorf("except: %q: a flag is never a plain argument, so it never matches. To refuse a launch line with this flag, leave the flag out of flags, or set it to \"refuse\"", s)
+		case strings.ContainsAny(s, " \t\n"):
+			return nil, fmt.Errorf("except: %q: a word can't hold a space", s)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // checkDetect: what only a detect rule may have, as Rex words it.
@@ -369,11 +479,25 @@ func parseCommand(r *Rule, v any) error {
 	if !ok || len(l) == 0 {
 		return fmt.Errorf("command: want a list, the program first")
 	}
-	prog, ok := l[0].(string)
-	if !ok || prog == "" || strings.HasPrefix(prog, "-") || strings.Contains(prog, "/") && !filepath.IsAbs(prog) {
-		return fmt.Errorf("command: the first element is the program's name or an absolute path")
+	var progs []string
+	switch x := l[0].(type) {
+	case string:
+		progs = []string{x}
+	case []any:
+		for _, n := range x {
+			s, _ := n.(string)
+			progs = append(progs, s)
+		}
 	}
-	r.Program, r.Command = prog, nil
+	if len(progs) == 0 {
+		return fmt.Errorf("command: the first element is the program's name or an absolute path, or a list of them")
+	}
+	for _, prog := range progs {
+		if prog == "" || strings.HasPrefix(prog, "-") || strings.Contains(prog, "/") && !filepath.IsAbs(prog) {
+			return fmt.Errorf("command: the first element is the program's name or an absolute path, or a list of them")
+		}
+	}
+	r.Programs, r.Command = progs, nil
 	for i, x := range l[1:] {
 		e, err := parseElem(x)
 		if err != nil {
@@ -403,9 +527,19 @@ func parseElem(v any) (Elem, error) {
 		return e, nil
 	case map[string]any:
 		kind, _ := x["__rexmatch"].(string)
+		prefix, hasPrefix := x["prefix"]
+		if hasPrefix {
+			if kind != "uuid" && kind != "id" && kind != "name" {
+				return Elem{}, fmt.Errorf("only rex.match.uuid, rex.match.id and rex.match.name take a prefix")
+			}
+			if p, ok := prefix.(string); !ok || p == "" {
+				return Elem{}, fmt.Errorf("rex.match.%s: prefix must be a non-empty string", kind)
+			}
+		}
 		switch kind {
-		case "uuid", "id", "any":
-			return Elem{Match: kind}, nil
+		case "uuid", "id", "name", "any":
+			p, _ := prefix.(string)
+			return Elem{Match: kind, Prefix: p}, nil
 		case "under":
 			dir, _ := x["dir"].(string)
 			if dir == "" || !(filepath.IsAbs(dir) || dir == "~" || strings.HasPrefix(dir, "~/")) {
@@ -414,29 +548,47 @@ func parseElem(v any) (Elem, error) {
 			return Elem{Match: "under", Dir: dir}, nil
 		}
 	}
-	return Elem{}, fmt.Errorf("want a string, a list of strings, or rex.match.uuid, rex.match.id, rex.match.any or rex.match.under(dir)")
+	return Elem{}, fmt.Errorf("want a string, a list of strings, or rex.match.uuid, rex.match.id, rex.match.name, rex.match.any or rex.match.under(dir)")
 }
 
-func parseFlag(name string, v any) (*Flag, error) {
+// parseFlag reads one flag's setting. A nil Flag means refused ("refuse"
+// or false): the flag isn't listed, so a program started with it isn't
+// resumed. old, when the flag is already in the rule: a bare word changes
+// only whether it comes back, keeping how many values it takes.
+func parseFlag(name string, v any, old *Flag) (*Flag, error) {
 	if !strings.HasPrefix(name, "-") || name == "-" || name == "--" || strings.Contains(name, "=") {
 		return nil, fmt.Errorf("%q isn't a flag", name)
 	}
-	action := func(s string) (bool, error) {
+	actions := []string{"keep", "drop", "refuse"}
+	action := func(s string) (keep, refuse bool, err error) {
 		switch s {
 		case "keep":
-			return true, nil
+			return true, false, nil
 		case "drop":
-			return false, nil
+			return false, false, nil
+		case "refuse":
+			return false, true, nil
 		}
-		return false, fmt.Errorf("%q: unknown action %q, want \"keep\" or \"drop\"", name, s)
+		if g := didYouMean(s, actions); g != "" {
+			return false, false, fmt.Errorf("%q: unknown action %q (did you mean %q?)", name, s, g)
+		}
+		return false, false, fmt.Errorf("%q: unknown action %q, want \"keep\", \"drop\" or \"refuse\"", name, s)
 	}
 	switch x := v.(type) {
+	case bool:
+		if !x {
+			return nil, nil
+		}
 	case string:
-		keep, err := action(x)
-		if err != nil {
+		keep, refuse, err := action(x)
+		if err != nil || refuse {
 			return nil, err
 		}
-		return &Flag{Keep: keep}, nil
+		f := &Flag{Keep: keep}
+		if old != nil {
+			f.Values = old.Values
+		}
+		return f, nil
 	case map[string]any, []any:
 		var first, values any
 		if m, ok := x.(map[string]any); ok {
@@ -450,7 +602,7 @@ func parseFlag(name string, v any) (*Flag, error) {
 			}
 			for k := range m {
 				if k != "1" && k != "values" && k != "action" {
-					return nil, fmt.Errorf("%q: unknown field %q, want an action and values", name, k)
+					return nil, fmt.Errorf("%q: %w", name, unknownMember(k, []string{"action", "values"}))
 				}
 			}
 		} else if l := x.([]any); len(l) == 1 {
@@ -458,9 +610,9 @@ func parseFlag(name string, v any) (*Flag, error) {
 		}
 		s, ok := first.(string)
 		if !ok {
-			return nil, fmt.Errorf("%q: want \"keep\" or \"drop\" first", name)
+			return nil, fmt.Errorf("%q: want \"keep\", \"drop\" or \"refuse\" first", name)
 		}
-		keep, err := action(s)
+		keep, refuse, err := action(s)
 		if err != nil {
 			return nil, err
 		}
@@ -469,23 +621,36 @@ func parseFlag(name string, v any) (*Flag, error) {
 		case nil:
 		case float64:
 			if val != 1 {
-				return nil, fmt.Errorf("%q: values is 1, \"optional\" or \"many\"", name)
+				return nil, fmt.Errorf("%q: values is \"none\", 1, \"optional\" or \"many\"", name)
 			}
 			f.Values = ValuesOne
 		case string:
-			if val != ValuesOptional && val != ValuesMany {
-				return nil, fmt.Errorf("%q: values is 1, \"optional\" or \"many\"", name)
+			switch val {
+			case "none":
+			case ValuesOptional, ValuesMany:
+				f.Values = val
+			default:
+				if g := didYouMean(val, []string{"none", "optional", "many"}); g != "" {
+					return nil, fmt.Errorf("%q: unknown values %q (did you mean %q?)", name, val, g)
+				}
+				return nil, fmt.Errorf("%q: values is \"none\", 1, \"optional\" or \"many\"", name)
 			}
-			f.Values = val
 		default:
-			return nil, fmt.Errorf("%q: values is 1, \"optional\" or \"many\"", name)
+			return nil, fmt.Errorf("%q: values is \"none\", 1, \"optional\" or \"many\"", name)
+		}
+		if refuse {
+			return nil, nil
 		}
 		return f, nil
 	}
-	return nil, fmt.Errorf("%q: want \"keep\", \"drop\", false or a table", name)
+	return nil, fmt.Errorf("%q: want \"keep\", \"drop\", \"refuse\", false or a table", name)
 }
 
+// parseDirs reads dir: a directory or a list; false clears it (anywhere).
 func parseDirs(v any) ([]string, error) {
+	if b, ok := v.(bool); ok && !b {
+		return nil, nil
+	}
 	var out []string
 	add := func(x any) error {
 		s, ok := x.(string)
@@ -526,6 +691,13 @@ func applyPart(r *Rule, part string, v any) error {
 			return err
 		}
 		return checkDetect(r)
+	case part == "except":
+		e, err := parseExcept(v)
+		if err != nil {
+			return err
+		}
+		r.Except = e
+		return checkExcept(r)
 	case part == "detect":
 		b, ok := v.(bool)
 		if !ok {
@@ -545,20 +717,22 @@ func applyPart(r *Rule, part string, v any) error {
 		if r.Flags == nil {
 			r.Flags, r.HasFlag = map[string]Flag{}, true
 		}
-		if b, ok := v.(bool); ok && !b {
-			if !strings.HasPrefix(flag, "-") {
-				return fmt.Errorf("%q isn't a flag", flag)
-			}
-			delete(r.Flags, flag)
-			return nil
+		var old *Flag
+		if f, ok := r.Flags[flag]; ok {
+			old = &f
 		}
-		f, err := parseFlag(flag, v)
+		f, err := parseFlag(flag, v, old)
 		if err != nil {
 			return fmt.Errorf("flags: %w", err)
 		}
-		r.Flags[flag] = *f
+		if f == nil {
+			delete(r.Flags, flag) // refused: a program started with it isn't resumed
+		} else {
+			r.Flags[flag] = *f
+		}
 	default:
-		return fmt.Errorf("unknown part %q, want dir, command, detect, run or flags.<flag>", part)
+		name, _, _ := strings.Cut(part, ".")
+		return unknownMember(name, ruleMembers)
 	}
 	return nil
 }
@@ -567,13 +741,23 @@ func describePart(part string, v any) string {
 	switch {
 	case part == "dir":
 		d, _ := parseDirs(v)
+		if len(d) == 0 {
+			return "dir: anywhere"
+		}
 		return "dir: " + strings.Join(d, ", ")
+	case part == "except":
+		e, _ := parseExcept(v)
+		if len(e) == 0 {
+			return "except: none"
+		}
+		return "except: " + strings.Join(e, ", ")
 	case strings.HasPrefix(part, "flags."):
 		flag := part[len("flags."):]
-		if b, ok := v.(bool); ok && !b {
-			return flag + " removed"
+		f, err := parseFlag(flag, v, nil)
+		if err == nil && f == nil {
+			return flag + " removed" // refused: no longer listed
 		}
-		if f, err := parseFlag(flag, v); err == nil {
+		if err == nil {
 			return flag + " " + map[bool]string{true: "kept", false: "dropped"}[f.Keep]
 		}
 	}

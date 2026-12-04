@@ -206,6 +206,8 @@ rex.set("resume.trust.nvim", {
 rex.set("resume.trust.lazygit", { command = { "lazygit" }, dir = "~/code" })
 rex.set("resume.trust.bad", { command = { "x", rex.match.uuid }, flags = { ["--y"] = "keeep" } })
 rex.set("font.size", 13)
+rex.set("resume.trust.amp", { command = { { "amp", "ampcode" }, "threads", "continue", rex.match.uuid { prefix = "T-" } } })
+rex.set("resume.trust.my", { command = { "my", rex.match.name }, flags = {}, except = "run" })
 `), 0o644)
 	c := Load(path, nil)
 	if c.Err != nil {
@@ -215,14 +217,20 @@ rex.set("font.size", 13)
 	for _, r := range c.Resume.List {
 		names = append(names, r.Name)
 	}
-	if !reflect.DeepEqual(names, []string{"claude", "lazygit", "nvim", "opencode"}) {
+	if !reflect.DeepEqual(names, []string{"amp", "claude", "copilot", "crush", "gemini", "lazygit", "my", "nvim", "opencode", "pi", "vibe"}) {
 		t.Fatalf("rules: %v", names)
 	}
-	claude := c.Resume.List[0]
+	if got := c.Resume.Rule("amp").CommandText(); got != "amp|ampcode threads continue T-<uuid>" {
+		t.Fatalf("amp: %s", got)
+	}
+	if my := c.Resume.Rule("my"); my.CommandText() != "my <name>" || len(my.Except) != 1 {
+		t.Fatalf("my: %+v", my)
+	}
+	claude := c.Resume.Rule("claude")
 	if len(claude.Dirs) != 2 || claude.Changes[1] != "--model kept (init.lua:4)" {
 		t.Fatalf("claude: %v %v", claude.Dirs, claude.Changes)
 	}
-	if got := c.Resume.List[2].CommandText(); got != "nvim -S <path under ~/.local/state/nvim/sessions>" {
+	if got := c.Resume.Rule("nvim").CommandText(); got != "nvim -S <path under ~/.local/state/nvim/sessions>" {
 		t.Fatalf("nvim: %s", got)
 	}
 	var msgs []string
@@ -234,7 +242,7 @@ rex.set("font.size", 13)
 		t.Fatalf("diagnostics: %q", msgs)
 	}
 	// No file: the built-in rules.
-	if c := Load(filepath.Join(t.TempDir(), "none.lua"), nil); len(c.Resume.List) != 3 {
+	if c := Load(filepath.Join(t.TempDir(), "none.lua"), nil); len(c.Resume.List) != 8 {
 		t.Fatalf("no file: %v", c.Resume.List)
 	}
 }

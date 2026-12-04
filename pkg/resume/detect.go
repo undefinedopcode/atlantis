@@ -83,7 +83,7 @@ func (rs *Rules) Detect(argv []string, cwd string, p Process) (v Verdict, named 
 			if len(r.Run) > 0 {
 				v.Command = append([]string(nil), r.Run...)
 			} else {
-				v.Command = append([]string{r.Program}, built...)
+				v.Command = append([]string{r.Program()}, built...)
 			}
 		}
 		return v, true
@@ -202,7 +202,7 @@ func (rs *Rules) CheckSavedDetected(command []string, cwd, rule string) Verdict 
 			if !slices.Equal(command, r.Run) {
 				v.Reason = NoRule
 			}
-		case len(command) == 0 || command[0] != r.Program:
+		case len(command) == 0 || command[0] != r.Program():
 			v.Reason = NoRule
 		default:
 			built, reason, ok := rs.detectArgs(r, command[1:], cwd)
@@ -210,7 +210,7 @@ func (rs *Rules) CheckSavedDetected(command []string, cwd, rule string) Verdict 
 				v.Reason = NoRule
 			} else if reason != "" {
 				v.Reason = reason
-			} else if !slices.Equal(append([]string{r.Program}, built...), command) {
+			} else if !slices.Equal(append([]string{r.Program()}, built...), command) {
 				v.Reason = FlagsDiffer
 			}
 		}
