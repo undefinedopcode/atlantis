@@ -14,6 +14,7 @@ func builtinRules() []*Rule {
 		{
 			Name: "claude", Programs: []string{"claude"}, Source: "built in",
 			Command: []Elem{{Words: []string{"--resume"}}, {Match: "uuid"}},
+			Env:     map[string]string{"CLAUDE_CONFIG_DIR": "keep"},
 			Except:  []string{"mcp", "ultrareview", "attach", "agents"},
 			HasFlag: true, Flags: map[string]Flag{
 				// Kept.
@@ -79,6 +80,7 @@ func builtinRules() []*Rule {
 		{
 			Name: "codex", Programs: []string{"codex"}, Source: "built in",
 			Command: []Elem{{Words: []string{"resume"}}, {Match: "uuid"}},
+			Env:     map[string]string{"CODEX_HOME": "keep"},
 		},
 		{
 			Name: "copilot", Programs: []string{"copilot"}, Source: "built in",
@@ -159,6 +161,7 @@ func builtinRules() []*Rule {
 		{
 			Name: "crush", Programs: []string{"crush"}, Source: "built in",
 			Command: []Elem{{Words: []string{"--session"}}, {Match: "uuid"}},
+			Env:     map[string]string{"CRUSH_DATA_DIR": "keep"},
 			Except:  []string{"run", "server"},
 			HasFlag: true, Flags: map[string]Flag{
 				// Kept.
@@ -182,6 +185,7 @@ func builtinRules() []*Rule {
 		{
 			Name: "gemini", Programs: []string{"gemini"}, Source: "built in",
 			Command: []Elem{{Words: []string{"--resume"}}, {Match: "uuid"}},
+			Env:     map[string]string{"GEMINI_CLI_HOME": "keep"},
 			HasFlag: true, Flags: map[string]Flag{
 				// Kept.
 				"--accept-raw-output-risk":   {true, ValuesNone},
@@ -218,10 +222,12 @@ func builtinRules() []*Rule {
 		{
 			Name: "opencode", Programs: []string{"opencode"}, Source: "built in",
 			Command: []Elem{{Words: []string{"--session"}}, {Match: "id"}},
+			Env:     map[string]string{"OPENCODE_DB": "keep"},
 		},
 		{
 			Name: "pi", Programs: []string{"pi"}, Source: "built in",
 			Command: []Elem{{Words: []string{"--session"}}, {Match: "uuid"}},
+			Env:     map[string]string{"PI_CODING_AGENT_DIR": "keep"},
 		},
 		{
 			Name: "vibe", Programs: []string{"vibe"}, Source: "built in",

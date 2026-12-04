@@ -23,6 +23,9 @@ func Env(pid int, key string) string {
 	return ""
 }
 
+// Environ is the process's environment as it was started, NAME=value.
+func Environ(pid int) []string { return environ(pid) }
+
 // Exe is the path of the process's executable.
 func Exe(pid int) string { return exe(pid) }
 

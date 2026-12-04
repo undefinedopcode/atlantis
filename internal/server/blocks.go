@@ -98,7 +98,9 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 // startTerminal runs a block's terminal. prelude is shown before the
 // program's first output (a restored block's scrollback).
 func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Options, closeOnExit bool, quick time.Duration, prelude []byte) error {
-	opts.Env = []string{"REX_SESSION=" + sessionID, "REX_BLOCK=" + b.ID}
+	// The caller's variables (a resumed program's kept ones), then the
+	// block's own, which win.
+	opts.Env = append(append([]string(nil), opts.Env...), "REX_SESSION="+sessionID, "REX_BLOCK="+b.ID)
 	if s.opts.ProgramResume {
 		opts.ResumeToken = term.NewResumeToken()
 	}
@@ -463,6 +465,13 @@ func (s *Server) resumeRecords(t *term.Terminal, revision int, commands bool) []
 				command = []string{program} // the rest can hold a secret
 			}
 			rec["command"] = strs(command)
+			// From revision 31, the variables a restart would set (a
+			// value can hold a secret, so events leave them out too).
+			if revision >= 31 {
+				if env := s.resumeEnv(v, r.Pid); len(env) > 0 {
+					rec["env"] = strs(env)
+				}
+			}
 		}
 		out = append(out, rec)
 	}

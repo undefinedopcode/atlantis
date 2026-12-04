@@ -299,6 +299,7 @@ func (s *Server) restoreBlock(sessionID string, b *model.Block, extra map[string
 		// The program was the terminal's first process: it is again.
 		ro := opts
 		ro.Command = plan.argv
+		ro.Env = append(append([]string(nil), ro.Env...), plan.env...)
 		if plan.cwd != "" {
 			ro.Cwd = plan.cwd
 		}

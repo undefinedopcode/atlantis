@@ -1389,13 +1389,18 @@ b() { printf '%s' "$1" | base64 | tr -d '\n'; }
 body="pid=$$:time=$(date +%s):argv=$(b "$0"),$(b "$1"):cwd=$(b "$PWD")"
 mac=$(printf '%s' "$body:$OSC7577_TOKEN" | sha256sum | cut -c1-64)
 printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
-echo "resumer $1 running"
+echo "resumer $1 running KEPT=$KEPT GONE=$GONE"
 sleep 60
 `), 0o755)
 	// A rule that trusts it (a script that went on to exec another program
-	// wouldn't be: the process that reported has to be the program).
+	// wouldn't be: the process that reported has to be the program), and
+	// keeps KEPT from its environment (API revision 31).
 	cfg := filepath.Join(state, "init.lua")
-	os.WriteFile(cfg, []byte(fmt.Sprintf(`rex.set("resume.trust.resumer", { command = { %q, { "first", "prompt" } } })`, script)), 0o644)
+	os.WriteFile(cfg, []byte(fmt.Sprintf(`rex.set("resume.trust.resumer", { command = { %q, { "first", "prompt" } }, env = { KEPT = "keep", GONE = "drop" } })`, script)), 0o644)
+	envBin, err := exec.LookPath("env")
+	if err != nil {
+		t.Skip("no env")
+	}
 	// A stand-in for atlantis _resume: says what it was given.
 	helper := []string{"/bin/sh", "-c", `echo "helper: $(cat "$0")"`}
 	opts := Options{StateDir: state, Persist: true, ProgramResume: true, ResumeHelper: helper, ConfigPath: cfg}
@@ -1403,7 +1408,7 @@ sleep 60
 	r := connect(t, url, nil)
 	shell := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh"}}}
 	first := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": "/tmp",
-		"command": []any{script, "first"}}}}
+		"command": []any{envBin, "KEPT=k2", "GONE=g2", script, "first"}}}}
 	other := map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": "/tmp",
 		"command": []any{script, "other"}}}}
 	sid := r.must("session.create", map[string]any{"label": "resume", "initial_windows": []any{
@@ -1413,7 +1418,7 @@ sleep 60
 	shellBlock := windows[0].(map[string]any)["focused_block_id"].(string)
 	firstBlock := windows[1].(map[string]any)["focused_block_id"].(string)
 	otherBlock := windows[2].(map[string]any)["focused_block_id"].(string)
-	typeText(r, sid, shellBlock, script+" prompt\r")
+	typeText(r, sid, shellBlock, "KEPT=k1 GONE=g1 "+script+" prompt\r")
 	screen := func(r *rex, block string) string {
 		return r.must("com.superlogical.terminal.format", map[string]any{"session_id": sid, "block_id": block,
 			"args": map[string]any{"format": "plain", "trim": true, "unwrap": true}})["content"].(string)
@@ -1458,6 +1463,11 @@ sleep 60
 	if len(recs) != 1 || recs[0].(map[string]any)["trusted"] != nil || recs[0].(map[string]any)["untrusted_reason"] != "no_rule" {
 		t.Fatalf("untrusted record: %v", recs)
 	}
+	// Saved with the variables the rule keeps, and only those.
+	if snap := srv.snapshotForTest(); !strings.Contains(snap, `"env":["KEPT=k2"]`) || !strings.Contains(snap, `"env":["KEPT=k1"]`) ||
+		strings.Contains(snap, "GONE=g") {
+		t.Fatalf("saved: %s", snap)
+	}
 	srv.Close()
 
 	srv2, url2 := startWith(t, opts)
@@ -1478,6 +1488,10 @@ sleep 60
 	}
 	// The first process: the program again, its output after the old.
 	got := waitFor(firstBlock, "resumer first running", 2)
+	// With the variable the rule keeps, not the one it drops.
+	if strings.Count(got, "KEPT=k2 GONE=") != 2 || strings.Count(got, "GONE=g2") != 1 {
+		t.Fatalf("environment after the restart:\n%s", got)
+	}
 	// The banner, cut to the screen's width (a long temporary path is).
 	if i := strings.Index(got, "resuming "); i < 0 {
 		t.Fatalf("no banner:\n%s", got)
@@ -1489,7 +1503,7 @@ sleep 60
 		t.Fatalf("resumed what no rule trusts:\n%s", got)
 	}
 	// The shell: the helper typed, with the argv and directory in a file.
-	want, _ := json.Marshal(map[string]any{"argv": []string{script, "prompt"}, "cwd": dir})
+	want, _ := json.Marshal(map[string]any{"argv": []string{script, "prompt"}, "cwd": dir, "env": []string{"KEPT=k1"}})
 	waitFor(shellBlock, "helper: "+string(want), 1)
 	files, _ := os.ReadDir(filepath.Join(state, "resume"))
 	if len(files) != 0 {

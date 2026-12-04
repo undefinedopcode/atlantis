@@ -53,6 +53,9 @@ func (s *Server) resumeOf(t *term.Terminal) map[string]any {
 		argv[i] = a
 	}
 	out := map[string]any{"argv": argv, "first": r.First, "rule": v.Rule}
+	if env := s.resumeEnv(v, r.Pid); len(env) > 0 {
+		out["env"] = strs(env) // the rule's again at the restore
+	}
 	if r.Source == "detected" {
 		out["detected"] = true // checked again at the restore by the detect rule (CheckSavedDetected)
 	}
@@ -62,6 +65,19 @@ func (s *Server) resumeOf(t *term.Terminal) map[string]any {
 		out["cwd"] = cwd
 	}
 	return out
+}
+
+// resumeEnv: the variables a trusted record's rule keeps, from its owner's
+// environment as the owner started (API revision 31).
+func (s *Server) resumeEnv(v resume.Verdict, pid int) []string {
+	if !v.Trusted {
+		return nil
+	}
+	r := s.resumeRules.Load().Rule(v.Rule)
+	if r == nil || len(r.Env) == 0 {
+		return nil
+	}
+	return r.EnvFrom(proc.Environ(pid))
 }
 
 // resumeVerdict: what the rules in force make of a live record, and the
@@ -82,6 +98,7 @@ func (s *Server) resumeVerdict(t *term.Terminal, r term.ResumeRecord) (resume.Ve
 type resumePlan struct {
 	argv  []string
 	cwd   string
+	env   []string // NAME=value, as the rule in force keeps them
 	first bool
 }
 
@@ -120,6 +137,16 @@ func (s *Server) planResume(extra map[string]any) (*resumePlan, string) {
 			name, reason, v.Reason, v.Rule)
 		return nil, fmt.Sprintf("not resuming %s: no rule trusts it (%s)", name, v.Reason)
 	}
+	// The variables saved with it, as far as the rule in force now keeps
+	// them.
+	saved, _ := r["env"].([]any)
+	var env []string
+	for _, e := range saved {
+		if str, ok := e.(string); ok {
+			env = append(env, str)
+		}
+	}
+	p.env = s.resumeRules.Load().Rule(v.Rule).EnvFrom(env)
 	s.opts.Logf("terminal: resuming saved program program=%s rule=%s", name, v.Rule)
 	if p.cwd != "" {
 		if fi, err := os.Stat(p.cwd); err != nil || !fi.IsDir() {
@@ -145,7 +172,11 @@ func (s *Server) typeResume(t *term.Terminal, p *resumePlan) {
 	b := make([]byte, 12)
 	rand.Read(b)
 	file := filepath.Join(dir, hex.EncodeToString(b)+".json")
-	data, _ := json.Marshal(map[string]any{"argv": p.argv, "cwd": p.cwd})
+	f := map[string]any{"argv": p.argv, "cwd": p.cwd}
+	if len(p.env) > 0 {
+		f["env"] = p.env
+	}
+	data, _ := json.Marshal(f)
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		s.opts.Logf("resume: %v", err)
 		return

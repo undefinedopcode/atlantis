@@ -69,6 +69,7 @@ rex.set("resume.trust.nvim", {
 })
 rex.set("resume.trust.lazygit", { command = { "lazygit" }, dir = "~/code" })
 rex.set("resume.trust.claude.flags.--model", "drop")            -- still takes 1 value
+rex.set("resume.trust.claude.env.MY_HOME", "keep")              -- comes back with it
 rex.set("resume.trust.amp", {
   command = { { "amp", "ampcode" }, "threads", "continue", rex.match.uuid { prefix = "T-" } },
 })
@@ -89,7 +90,9 @@ rex.set("resume.trust.ssh", {                                   -- a program tha
   `codex` (`codex resume <uuid>`), `copilot` (`copilot --resume <uuid>`),
   `crush` (`crush --session <uuid>`, except `run`, `server`), `gemini`
   (`gemini --resume <uuid>`), `opencode` (`opencode --session <id>`), `pi`
-  (`pi --session <uuid>`) and `vibe` (`vibe --resume <uuid>`).
+  (`pi --session <uuid>`) and `vibe` (`vibe --resume <uuid>`). Most keep
+  their agent's home directory variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+  `CRUSH_DATA_DIR`, `GEMINI_CLI_HOME`, `OPENCODE_DB`, `PI_CODING_AGENT_DIR`).
 - **A rule** is `command` (the program's name, which matches only that
   name, or an absolute path, or a list of them; then strings, `{ "a", "b" }`
   for either, `rex.match.uuid`, `rex.match.id` (1–128 letters, digits, `_`),
@@ -103,9 +106,17 @@ rex.set("resume.trust.ssh", {                                   -- a program tha
   `dir` (one or a list; `~` is the server's home; `false` for anywhere),
   `except` (words that, as the first plain argument, mean there is no
   session to bring back, such as `crush run`; needs `flags`, which say
-  which arguments are a flag's values). A rule without `flags` trusts its
-  command with nothing after it. A flag's action may also be named:
-  `{ action = "keep", values = 1 }`.
+  which arguments are a flag's values) and `env` (`{ NAME = "keep" | "drop" }`,
+  see below). A rule without `flags` trusts its command with nothing after
+  it. A flag's action may also be named: `{ action = "keep", values = 1 }`.
+- **env** (Rex's API revision 31): the variables a rule keeps come back
+  with the program, from the environment it was started with (an empty one
+  too), and are saved with the record; at the restart the rule then in
+  force must still keep each one. `program_resume_records` lists a trusted
+  record's as `env` (`NAME=value`, sorted; never in events, as a value can
+  hold a secret). `OSC7577_TOKEN`, `TERM`, `TERM_PROGRAM`,
+  `TERM_PROGRAM_VERSION`, `COLORTERM`, `PWD` and every name starting with
+  `REX_` are the server's own and can't be kept.
 - **Detect rules** (`detect = true`, Rex's API revision 27) also bring back
   a program that never reports, found as the terminal's foreground
   program. Its command line must be the rule's command word for word, with
@@ -122,9 +133,9 @@ rex.set("resume.trust.ssh", {                                   -- a program tha
   a restart: write out the words you mean. Only the command line comes
   back, never `env X=1` or a program under `sudo`.
 - **Changes** to a rule (`.dir`, `.command`, `.detect`, `.run`, `.except`,
-  `.flags.<flag>`) and whole rules apply in order; `"keep"` or `"drop"`
-  alone on a flag changes only whether it comes back, not how many values
-  it takes. A mistake leaves the rule out, with a warning at
+  `.env`, `.env.<NAME>`, `.flags.<flag>`) and whole rules apply in order;
+  `"keep"` or `"drop"` alone on a flag changes only whether it comes back,
+  not how many values it takes. A mistake leaves the rule out, with a warning at
   its line; `resume.defaults = false` leaves out every built-in rule,
   changed or not, but not one set in full. Other `rex.set` keys are
   Rex's; atlantis warns and ignores them.

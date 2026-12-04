@@ -384,3 +384,67 @@ func TestPythonLauncher(t *testing.T) {
 		}
 	}
 }
+
+// API revision 31: env, as Rex 1.0.2 reads it (probed with rex config check).
+func TestEnv(t *testing.T) {
+	if got := Builtins().Rule("claude").KeptEnv(); !reflect.DeepEqual(got, []string{"CLAUDE_CONFIG_DIR"}) {
+		t.Fatalf("built in: %v", got)
+	}
+	rs := Build([]Op{
+		{Key: "resume.trust.e1", Source: "a:1", Value: map[string]any{"command": []any{"e1"},
+			"env": map[string]any{"FOO": "keep", "BAR": "drop", "GONE": false}}},
+		{Key: "resume.trust.claude.env.MY_HOME", Value: "keep", Source: "a:2"},
+		{Key: "resume.trust.claude.env.CLAUDE_CONFIG_DIR", Value: "drop", Source: "a:3"},
+		{Key: "resume.trust.codex.env.CODEX_HOME", Value: false, Source: "a:4"},
+		{Key: "resume.trust.e2", Source: "a:5", Value: map[string]any{"command": []any{"e2"}, "env": []any{}}},
+	}, "/h")
+	if len(rs.Diagnostics) != 0 {
+		t.Fatal(rs.Diagnostics)
+	}
+	e1 := rs.Rule("e1")
+	if !reflect.DeepEqual(e1.Env, map[string]string{"FOO": "keep", "BAR": "drop"}) || !reflect.DeepEqual(e1.KeptEnv(), []string{"FOO"}) {
+		t.Errorf("e1: %v", e1.Env)
+	}
+	if got := rs.Rule("claude").KeptEnv(); !reflect.DeepEqual(got, []string{"MY_HOME"}) {
+		t.Errorf("claude: %v", got)
+	}
+	if got := rs.Rule("codex").KeptEnv(); len(got) != 0 {
+		t.Errorf("codex: %v", got)
+	}
+	// From an environment: kept ones present (empty too), sorted, the last
+	// of a name.
+	got := e1.EnvFrom([]string{"FOO=1", "BAR=2", "PATH=/bin", "FOO=", "X"})
+	if !reflect.DeepEqual(got, []string{"FOO="}) {
+		t.Errorf("EnvFrom: %v", got)
+	}
+	if got := (*Rule)(nil).EnvFrom([]string{"FOO=1"}); got != nil {
+		t.Errorf("no rule: %v", got)
+	}
+	for _, c := range []struct {
+		env  any
+		want string
+	}{
+		{map[string]any{"1BAD": "keep"}, `env: "1BAD": a variable name may contain only ASCII letters, digits and underscores, and may not start with a digit`},
+		{map[string]any{"A-B": "keep"}, `env: "A-B": a variable name may contain only ASCII letters`},
+		{map[string]any{"FOO": "kep"}, `env: "FOO": unknown action "kep" (did you mean "keep"?)`},
+		{"FOO", "env: must be a table keyed by variable name, or false for none"},
+		{[]any{"FOO", "BAR"}, "env: must be a table keyed by variable name, or false for none"},
+		{map[string]any{"OSC7577_TOKEN": "keep"}, `env: "OSC7577_TOKEN": Rex sets this variable for each terminal, and reserves every name that starts with REX_, so a rule can't keep it`},
+		{map[string]any{"rex_block": "keep"}, `env: "rex_block": Rex sets this variable`},
+		{map[string]any{"TERM_PROGRAM_VERSION": "keep"}, `env: "TERM_PROGRAM_VERSION": Rex sets this variable`},
+		{map[string]any{"PWD": "keep"}, `env: "PWD": Rex sets this variable`},
+	} {
+		rs := Build([]Op{{Key: "resume.trust.x", Source: "a:1", Value: map[string]any{"command": []any{"x"}, "env": c.env}}}, "/h")
+		if rs.Rule("x") != nil || len(rs.Diagnostics) != 1 || !strings.Contains(rs.Diagnostics[0].Message, c.want) {
+			t.Errorf("%v: %v", c.env, rs.Diagnostics)
+		}
+	}
+	// What Rex lets a rule keep.
+	for _, name := range []string{"PATH", "HOME", "SSH_AUTH_SOCK", "LD_PRELOAD", "TERMINFO", "LC_TERMINAL", "_"} {
+		rs := Build([]Op{{Key: "resume.trust.x", Source: "a:1", Value: map[string]any{"command": []any{"x"},
+			"env": map[string]any{name: "keep"}}}}, "/h")
+		if rs.Rule("x") == nil {
+			t.Errorf("%s: %v", name, rs.Diagnostics)
+		}
+	}
+}

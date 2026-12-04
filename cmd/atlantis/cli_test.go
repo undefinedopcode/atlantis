@@ -901,6 +901,16 @@ func TestResumeHelper(t *testing.T) {
 	if code, _ := helper([]string{"no-such-program-here"}, ""); code != 127 {
 		t.Fatalf("a program not found: %d", code)
 	}
+	// The variables the trust rule kept, over the shell's own.
+	t.Setenv("KEPT", "shell's")
+	data, _ := json.Marshal(map[string]any{"argv": []string{"sh", "-c", `printf '%s|' "$KEPT" "${EMPTY-unset}"`}, "cwd": dir,
+		"env": []string{"KEPT=kept", "EMPTY="}})
+	os.WriteFile(file, data, 0o600)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestResumeHelper$")
+	cmd.Env = append(os.Environ(), "ATLANTIS_TEST_RESUME="+file)
+	if out, _ := cmd.CombinedOutput(); string(out) != "kept||" {
+		t.Fatalf("env: %q", out)
+	}
 }
 
 // Names go by the server's rules (target.resolve), with the command line's

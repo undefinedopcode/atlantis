@@ -372,8 +372,10 @@ a restart resumes if a trust rule trusts it (`trusted`, `rule`; else
 `command` is the command a restart runs, which the server builds from the
 rule: the report's command part, then the flags the rule keeps from the
 process's command line. `reported_command` (revision 25 and later) is the
-report's, when it differs. The rules are Rex's `resume.trust` settings,
-in init.lua: docs/config.md.
+report's, when it differs. From revision 31 a trusted record also has
+`env`: the variables its rule keeps from the program's environment, as
+`NAME=value` sorted by name, which a restart sets (events leave them out).
+The rules are Rex's `resume.trust` settings, in init.lua: docs/config.md.
 
 **Detected programs** (revision 27, as Rex). A program that never reports
 can still come back, if a rule with `detect = true` names it

@@ -75,7 +75,9 @@ type Rule struct {
 	// command line, mean it has no session to bring back (crush run). Only
 	// with flags, which say which arguments are a flag's values.
 	Except []string
-
+	// Env: environment variables of the program that come back with it
+	// ("keep"), by name (API revision 31).
+	Env map[string]string
 	// Detect: the rule also names a program that never reports, found in a
 	// terminal's foreground (API revision 27, detect.go). Run, with it: the
 	// fixed command to start in its place.
@@ -123,6 +125,12 @@ func (r *Rule) clone() *Rule {
 	c.Run = append([]string(nil), r.Run...)
 	c.Programs = append([]string(nil), r.Programs...)
 	c.Except = append([]string(nil), r.Except...)
+	if r.Env != nil {
+		c.Env = make(map[string]string, len(r.Env))
+		for k, v := range r.Env {
+			c.Env[k] = v
+		}
+	}
 	if r.Flags != nil {
 		c.Flags = make(map[string]Flag, len(r.Flags))
 		for k, v := range r.Flags {
@@ -327,6 +335,8 @@ func parseRule(name string, v any) (*Rule, error) {
 			r.Dirs, err = parseDirs(val)
 		case "except":
 			r.Except, err = parseExcept(val)
+		case "env":
+			r.Env, err = parseEnv(val)
 		case "detect":
 			b, ok := val.(bool)
 			if !ok {
@@ -351,7 +361,100 @@ func parseRule(name string, v any) (*Rule, error) {
 	return r, checkDetect(r)
 }
 
-var ruleMembers = []string{"command", "flags", "dir", "except", "detect", "run"}
+var ruleMembers = []string{"command", "flags", "dir", "except", "env", "detect", "run"}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// envReserved: variables the server sets for each terminal, which a rule
+// can't keep (as Rex 1.0.2 has them; also every name starting with REX_,
+// in any case).
+var envReserved = map[string]bool{"OSC7577_TOKEN": true, "TERM": true, "TERM_PROGRAM": true,
+	"TERM_PROGRAM_VERSION": true, "COLORTERM": true, "PWD": true}
+
+// parseEnvAction reads one variable's setting: "keep" or "drop"; false (ok
+// false) takes it out of the rule.
+func parseEnvAction(name string, v any) (action string, ok bool, err error) {
+	if !envName.MatchString(name) {
+		return "", false, fmt.Errorf("env: %q: a variable name may contain only ASCII letters, digits and underscores, and may not start with a digit", name)
+	}
+	if envReserved[name] || strings.HasPrefix(strings.ToUpper(name), "REX_") {
+		return "", false, fmt.Errorf("env: %q: Rex sets this variable for each terminal, and reserves every name that starts with REX_, so a rule can't keep it", name)
+	}
+	switch x := v.(type) {
+	case bool:
+		if !x {
+			return "", false, nil
+		}
+	case string:
+		if x == "keep" || x == "drop" {
+			return x, true, nil
+		}
+		if g := didYouMean(x, []string{"keep", "drop"}); g != "" {
+			return "", false, fmt.Errorf("env: %q: unknown action %q (did you mean %q?)", name, x, g)
+		}
+	}
+	return "", false, fmt.Errorf("env: %q: the action must be \"keep\" or \"drop\"", name)
+}
+
+// parseEnv reads env: a table keyed by variable name; false for none.
+func parseEnv(v any) (map[string]string, error) {
+	out := map[string]string{}
+	switch x := v.(type) {
+	case bool:
+		if !x {
+			return out, nil
+		}
+	case []any:
+		if len(x) == 0 {
+			return out, nil // an empty table
+		}
+	case map[string]any:
+		for name, a := range x {
+			action, ok, err := parseEnvAction(name, a)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out[name] = action
+			}
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("env: must be a table keyed by variable name, or false for none")
+}
+
+// KeptEnv: the names of the variables the rule keeps, sorted.
+func (r *Rule) KeptEnv() []string {
+	var out []string
+	for name, action := range r.Env {
+		if action == "keep" {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// EnvFrom: the variables the rule keeps from an environment (a program's
+// own, as it started), as NAME=value sorted by name (API revision 31). A
+// variable the environment doesn't set is left out; an empty one comes
+// back empty.
+func (r *Rule) EnvFrom(environ []string) []string {
+	if r == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for i := len(environ) - 1; i >= 0; i-- { // the last of a name counts, as for exec
+		name, _, ok := strings.Cut(environ[i], "=")
+		if ok && !seen[name] && r.Env[name] == "keep" {
+			seen[name] = true
+			out = append(out, environ[i])
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
 // unknownMember: Rex's words for a member it doesn't know, with a guess.
 func unknownMember(k string, known []string) error {
@@ -698,6 +801,26 @@ func applyPart(r *Rule, part string, v any) error {
 		}
 		r.Except = e
 		return checkExcept(r)
+	case part == "env":
+		e, err := parseEnv(v)
+		if err != nil {
+			return err
+		}
+		r.Env = e
+	case strings.HasPrefix(part, "env."):
+		name := part[len("env."):]
+		action, ok, err := parseEnvAction(name, v)
+		if err != nil {
+			return err
+		}
+		if r.Env == nil {
+			r.Env = map[string]string{}
+		}
+		if ok {
+			r.Env[name] = action
+		} else {
+			delete(r.Env, name)
+		}
 	case part == "detect":
 		b, ok := v.(bool)
 		if !ok {
@@ -751,6 +874,14 @@ func describePart(part string, v any) string {
 			return "except: none"
 		}
 		return "except: " + strings.Join(e, ", ")
+	case strings.HasPrefix(part, "env."):
+		name := part[len("env."):]
+		if action, ok, err := parseEnvAction(name, v); err == nil {
+			if !ok {
+				return name + " removed"
+			}
+			return name + " " + map[string]string{"keep": "kept", "drop": "dropped"}[action]
+		}
 	case strings.HasPrefix(part, "flags."):
 		flag := part[len("flags."):]
 		f, err := parseFlag(flag, v, nil)
