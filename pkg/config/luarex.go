@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -59,9 +60,18 @@ func (c *Config) installRex(rex *lua.LTable) {
 
 	js := L.NewTable()
 	js.RawSetString("encode", L.NewFunction(func(L *lua.LState) int {
+		// What can't be encoded is nil and why, in Rex's words.
+		fail := func(msg string) int {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("rex.json.encode: " + msg))
+			return 2
+		}
+		if msg := jsonUnencodable(L.Get(1), map[*lua.LTable]bool{}); msg != "" {
+			return fail(msg)
+		}
 		v, err := fromLua(L.Get(1))
 		if err != nil {
-			L.ArgError(1, err.Error())
+			return fail(err.Error())
 		}
 		var data []byte
 		if o, ok := L.Get(2).(*lua.LTable); ok && lua.LVAsBool(o.RawGetString("indent")) {
@@ -70,7 +80,7 @@ func (c *Config) installRex(rex *lua.LTable) {
 			data, err = json.Marshal(v)
 		}
 		if err != nil {
-			L.ArgError(1, err.Error())
+			return fail(err.Error())
 		}
 		L.Push(lua.LString(data))
 		return 1
@@ -208,8 +218,8 @@ func (c *Config) luaExec(L *lua.LState) int {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var timeout <-chan time.Time
-	if n, ok := opt("timeout").(lua.LNumber); ok && n > 0 {
-		t := time.NewTimer(time.Duration(float64(n) * float64(time.Second)))
+	if n, ok := opt("timeout").(lua.LNumber); ok && n > 0 && luaSeconds(n) != forever {
+		t := time.NewTimer(luaSeconds(n))
 		defer t.Stop()
 		timeout = t.C
 	}
@@ -268,4 +278,36 @@ func signalName(s syscall.Signal) string {
 		return "SIGABRT"
 	}
 	return s.String()
+}
+
+// jsonUnencodable: why rex.json.encode can't encode v, as Rex says it, or
+// "". inside holds the tables v is in.
+func jsonUnencodable(v lua.LValue, inside map[*lua.LTable]bool) string {
+	switch x := v.(type) {
+	case lua.LNumber:
+		if math.IsInf(float64(x), 0) || math.IsNaN(float64(x)) {
+			return "cannot encode infinity or NaN as JSON"
+		}
+	case *lua.LFunction:
+		return "cannot encode Lua function as JSON"
+	case *lua.LUserData, *lua.LState:
+		return "cannot encode Lua " + x.Type().String() + " as JSON"
+	case *lua.LTable:
+		if inside[x] {
+			return "cannot encode a table that contains itself"
+		}
+		inside[x] = true
+		defer delete(inside, x)
+		msg := ""
+		x.ForEach(func(k, val lua.LValue) {
+			if msg == "" {
+				msg = jsonUnencodable(k, inside)
+			}
+			if msg == "" {
+				msg = jsonUnencodable(val, inside)
+			}
+		})
+		return msg
+	}
+	return ""
 }

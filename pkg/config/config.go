@@ -194,6 +194,7 @@ func Load(path string, logf func(string, ...any)) *Config {
 	c.Hash = hashDir(path, data)
 	L := lua.NewState()
 	c.state = L
+	installConfigGuards(L)
 	if pkg, ok := L.GetGlobal("package").(*lua.LTable); ok {
 		dir := filepath.Dir(path)
 		pkg.RawSetString("path", lua.LString(filepath.Join(dir, "?.lua")+";"+filepath.Join(dir, "?", "init.lua")+";"+

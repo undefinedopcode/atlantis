@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -408,8 +409,24 @@ func (c *Config) fire(id int) {
 }
 
 func (r *doRun) schedule(t *doTimer, d time.Duration) {
+	if d == forever {
+		return // math.huge: it never comes
+	}
 	id := t.id
 	t.t = time.AfterFunc(d, func() { r.due <- id })
+}
+
+// forever: a wait of math.huge seconds, or any too long for a Duration,
+// which Rex takes for no limit.
+const forever = time.Duration(math.MaxInt64)
+
+// luaSeconds: n seconds as a Duration; forever if it's too many to count.
+func luaSeconds(n lua.LNumber) time.Duration {
+	f := float64(n) * float64(time.Second)
+	if math.IsNaN(f) || f >= float64(math.MaxInt64) {
+		return forever
+	}
+	return time.Duration(f)
 }
 
 func (c *Config) installDo(run *doRun) {
@@ -445,13 +462,35 @@ func (c *Config) installDo(run *doRun) {
 		L.RaiseError("%s", stopMarker)
 		return 0
 	}))
+	// os.exit ends the script as rex.stop does (as in rex do), rather than
+	// the program: true or nothing is 0, false 1.
+	if os, ok := L.GetGlobal("os").(*lua.LTable); ok {
+		os.RawSetString("exit", L.NewFunction(func(L *lua.LState) int {
+			code := 0
+			switch v := L.Get(1).(type) {
+			case lua.LBool:
+				if !v {
+					code = 1
+				}
+			case lua.LNumber:
+				code = int(v)
+			}
+			run.stopped, run.code = true, code
+			L.RaiseError("%s", stopMarker)
+			return 0
+		}))
+	}
 	rex.RawSetString("sleep", L.NewFunction(func(L *lua.LState) int {
-		d := time.Duration(float64(L.CheckNumber(1)) * float64(time.Second))
+		d := luaSeconds(L.CheckNumber(1))
 		ctx := L.Context()
-		t := time.NewTimer(d)
-		defer t.Stop()
+		var due <-chan time.Time
+		if d != forever {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			due = t.C
+		}
 		select {
-		case <-t.C:
+		case <-due:
 		case <-ctx.Done():
 			L.RaiseError("interrupted")
 		}
@@ -471,7 +510,7 @@ func (c *Config) installDo(run *doRun) {
 				L.RaiseError("%s", stopMarker)
 			}
 			run.nextID++
-			d := time.Duration(secs * float64(time.Second))
+			d := luaSeconds(lua.LNumber(secs))
 			t := &doTimer{id: run.nextID, fn: fn, next: time.Now().Add(d)}
 			if every {
 				t.every = d
@@ -479,6 +518,10 @@ func (c *Config) installDo(run *doRun) {
 			run.timers[t.id] = t
 			run.schedule(t, d)
 			h := L.NewTable()
+			h.RawSetString("active", L.NewFunction(func(L *lua.LState) int {
+				L.Push(lua.LBool(!t.canceled))
+				return 1
+			}))
 			h.RawSetString("cancel", L.NewFunction(func(L *lua.LState) int {
 				t.canceled = true
 				if t.t != nil {
@@ -544,8 +587,8 @@ func (c *Config) luaWait(L *lua.LState) int {
 	name := L.CheckString(1)
 	filter := L.Get(2)
 	var timeout <-chan time.Time
-	if n, ok := L.Get(3).(lua.LNumber); ok {
-		t := time.NewTimer(time.Duration(float64(n) * float64(time.Second)))
+	if n, ok := L.Get(3).(lua.LNumber); ok && luaSeconds(n) != forever {
+		t := time.NewTimer(luaSeconds(n))
 		defer t.Stop()
 		timeout = t.C
 	}

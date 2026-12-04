@@ -61,3 +61,5 @@ require (
 	gvisor.dev/gvisor v0.0.0-20260224225140-573d5e7127a8 // indirect
 	tailscale.com v1.102.3
 )
+
+replace github.com/yuin/gopher-lua => ./third_party/gopher-lua

@@ -64,7 +64,11 @@ func cmdDo(c *cli, args []string) error {
 			r.name = "stdin"
 		} else {
 			data, err = os.ReadFile(name)
-			r.dir = filepath.Dir(name)
+			// Named by its absolute path in errors, as rex do names it.
+			if abs, aerr := filepath.Abs(name); aerr == nil {
+				r.name = abs
+			}
+			r.dir = filepath.Dir(r.name)
 		}
 		if err != nil {
 			return err
