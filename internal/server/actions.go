@@ -137,12 +137,15 @@ func (s *Server) noActionMessage(name string) string {
 
 // serveAsync answers a request from its own goroutine (or the client's
 // action lane), with the seq it had when it arrived.
-func (s *Server) serveAsync(ctx context.Context, c *client, conn *websocket.Conn, lane chan func(), id, method string, args object) {
+func (s *Server) serveAsync(ctx context.Context, c *client, conn *websocket.Conn, lane chan func(), id, method string, args object, orderedAfter string) {
 	s.mu.Lock()
 	seq := c.seq
 	s.mu.Unlock()
 	run := func() {
 		result, err := s.asyncMethod(ctx, c, method, args)
+		if r, ok := result.(object); ok && err == nil && method == "client.action" && orderedAfter != "" {
+			r["ordered_after"] = orderedAfter
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if c.conn == conn && !s.closed {
@@ -209,7 +212,7 @@ func (s *Server) targetLocked(a object) (*model.Session, *model.Block, error) {
 func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error) {
 	name := str(a, "action")
 	if name == "" {
-		return nil, bad("action is required")
+		return nil, bad("client action request: action is required")
 	}
 	// As Rex: key, palette or api; script only from rex.invoke; anything
 	// else counts as api.
@@ -217,7 +220,7 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	switch origin {
 	case "key", "palette", "menu", "mouse":
 	case "script":
-		return nil, bad("origin script is only for rex.invoke")
+		return nil, bad(`client action request: origin "script" is reserved for actions called with rex.invoke`)
 	default:
 		origin = "api"
 	}
@@ -225,7 +228,7 @@ func (s *Server) runAction(ctx context.Context, c *client, a object) (any, error
 	if v, ok := a["args"]; ok && v != nil {
 		o, isObj := v.(map[string]any)
 		if !isObj {
-			return nil, bad("args must be an object")
+			return nil, bad("client action request: args must be a JSON object")
 		}
 		args = o
 	}

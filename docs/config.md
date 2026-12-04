@@ -198,7 +198,9 @@ skill setup`) works with atlantis too.
   description and `args` schema and no title. A client that declares its
   `actions` is warned of configuration bindings to actions nobody has.
 - `client.action {action, origin?, args?, session_id?, block_id?}` →
-  `{result?, client_actions}`. Runs a configured action, or a block action on the block
+  `{result?, client_actions, ordered_after?}`. `ordered_after` is the id of
+  the same client's previous `client.action` or `client.key` request,
+  whatever became of it (as Rex 1.0.2 answers; absent for its first). Runs a configured action, or a block action on the block
   (default: the session's focused one): its `args` are checked against the
   method's schema, and a block of another type is a `conflict`. A client's
   actions run in order, apart from its other requests, so it can answer

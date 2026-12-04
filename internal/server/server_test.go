@@ -887,6 +887,48 @@ rex.bind('ctrl+shift+u', 'no.such.action')
 rex.unbind('ctrl+shift+t')
 `
 
+// A client.action's reply names the client's client.action or client.key
+// before it (ordered_after), whatever became of that one; other methods
+// and other clients don't count. Refusals are in Rex's words.
+func TestActionOrderedAfter(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "init.lua")
+	os.WriteFile(cfg, []byte("rex.action{name = 'ok', title = 'OK', run = function() return 1 end}"), 0o600)
+	_, url := startWith(t, Options{ConfigPath: cfg, StateDir: dir})
+	a, b := connect(t, url, nil), connect(t, url, nil)
+	steps := []struct {
+		c       *rex
+		method  string
+		payload map[string]any
+		after   any    // ordered_after, if it succeeds
+		refusal string // the error's message otherwise
+	}{
+		{a, "client.action", map[string]any{"action": "ok"}, nil, ""},                            // 1
+		{a, "server.status", map[string]any{}, nil, ""},                                          // 2
+		{a, "client.action", map[string]any{"action": "ok"}, "1", ""},                            // 3
+		{a, "client.action", map[string]any{}, nil, "client action request: action is required"}, // 4
+		{a, "client.action", map[string]any{"action": "ok"}, "4", ""},                            // 5
+		{a, "client.action", map[string]any{"action": 5}, nil, "client action request: decoding client.action input: json: cannot unmarshal number into Go struct field ClientActionInput.action of type string"}, // 6
+		{a, "client.action", map[string]any{"action": "ok", "origin": "script"}, nil, `client action request: origin "script" is reserved for actions called with rex.invoke`},                                    // 7
+		{a, "client.action", map[string]any{"action": "ok", "args": 5}, nil, "client action request: args must be a JSON object"},                                                                                 // 8
+		{b, "client.action", map[string]any{"action": "ok", "bogus": 1}, nil, ""},                                                                                                                                 // b's first
+		{a, "client.action", map[string]any{"action": "ok"}, "8", ""},
+	}
+	for i, st := range steps {
+		p, e := st.c.call(st.method, st.payload)
+		switch {
+		case st.refusal != "":
+			if e["message"] != st.refusal {
+				t.Errorf("%d: %v", i+1, e)
+			}
+		case e != nil:
+			t.Errorf("%d: %v", i+1, e)
+		case st.method == "client.action" && p["ordered_after"] != st.after:
+			t.Errorf("%d: ordered_after %v, want %v", i+1, p["ordered_after"], st.after)
+		}
+	}
+}
+
 // client.action's refusals, in Rex's words (Rex 1.0.2, measured).
 func TestActionNotFound(t *testing.T) {
 	_, url := start(t)

@@ -281,6 +281,7 @@ type client struct {
 	principal   identity.Principal
 	conn        *websocket.Conn
 	out         *queue
+	lastOrdered string // the id of its last client.action or client.key
 	seq         uint64
 	attached    map[string]bool
 	all         bool // event_scope "all": every session's events
@@ -519,6 +520,14 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// client.action and client.key are ordered: an action's reply says
+		// which of them came before it (ordered_after), refused or not.
+		orderedAfter := ""
+		if req.Method == "client.action" || req.Method == "client.key" {
+			s.mu.Lock()
+			orderedAfter, c.lastOrdered = c.lastOrdered, id
+			s.mu.Unlock()
+		}
 		// Refused before anything runs, as Rex refuses it (validate.go).
 		err = checkRevision(req.Method, c.revision)
 		if err == nil {
@@ -533,7 +542,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if asyncMethods[req.Method] {
-			s.serveAsync(ctx, c, conn, lane, id, req.Method, args)
+			s.serveAsync(ctx, c, conn, lane, id, req.Method, args, orderedAfter)
 			continue
 		}
 		if s.scriptMethod(ctx, c, conn, id, req.Method, args) {

@@ -95,6 +95,9 @@ func checkRevision(method string, rev int) error {
 // A method the catalogue doesn't describe isn't checked.
 func validateRequest(method string, a object) error {
 	schemasOnce.Do(loadSchemas)
+	if method == "client.action" {
+		return checkClientAction(a)
+	}
 	if s, ok := inputSchemas[method]; ok {
 		if _, has := a["idempotency_key"]; has && idempotentMethods[method] {
 			// Checked when it's used (idempotency.go): Rex ignores it below
@@ -436,6 +439,34 @@ func checkActionArgs(schema map[string]any, v any, path string) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// checkClientAction refuses a client.action request as Rex 1.0.2 does
+// (measured): its fields decoded into ClientActionInput, then the action
+// required. Fields it doesn't know are ignored; args is checked by
+// runAction.
+func checkClientAction(a object) error {
+	goJSON := map[string]string{"float64": "number", "bool": "bool", "[]interface {}": "array",
+		"map[string]interface {}": "object", "string": "string"}
+	for _, f := range []struct{ name, into string }{
+		{"action", "Go struct field ClientActionInput.action of type string"},
+		{"origin", "Go struct field ClientActionInput.origin of type apitypes.ActionOrigin"},
+		{"session_id", "Go value of type string"},
+		{"block_id", "Go value of type string"},
+	} {
+		v, ok := a[f.name]
+		if !ok || v == nil {
+			continue
+		}
+		if _, isStr := v.(string); !isStr {
+			return bad(fmt.Sprintf("client action request: decoding client.action input: json: cannot unmarshal %s into %s",
+				goJSON[fmt.Sprintf("%T", v)], f.into))
+		}
+	}
+	if s, _ := a["action"].(string); s == "" {
+		return bad("client action request: action is required")
 	}
 	return nil
 }
