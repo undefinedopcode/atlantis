@@ -33,15 +33,72 @@ type conPty struct {
 
 // conProcess is a program on a pseudo console, in a job of its own: what
 // it starts is ended with it (Hangup), and is known to be its (sameSession).
+// Where security software refuses job objects (BeyondTrust Privilege
+// Management: "AssignProcessToJobObject: Access is denied"), the program
+// runs without one, as Rex's do since 1.0: job is 0, and its processes are
+// the ones it started, found by their parents (processTree).
 type conProcess struct {
 	pid     int
 	process windows.Handle
-	job     windows.Handle
+	job     windows.Handle // 0: none
 	conn    *conPty
 }
 
-// jobs: each running program's job, by its pid (sameSession).
+// jobs: each running program's job (0 for none), by its pid (sameSession).
 var jobs sync.Map
+
+// noJobs makes every program run without a job, as where they're refused
+// (for tests).
+var noJobs bool
+
+// newJob: a job whose processes end when it's closed.
+func newJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		windows.CloseHandle(job)
+		return 0, err
+	}
+	return job, nil
+}
+
+// processTree: the program and what it started, and what they started, now:
+// each a child of one already in, started no earlier than it (a pid reused
+// since isn't its child).
+func processTree(root int) map[int]bool {
+	out := map[int]bool{}
+	if !processAlive(root) {
+		return out
+	}
+	out[root] = true
+	queue := []int{root}
+	for len(queue) > 0 && len(out) < 4096 {
+		cur := queue[0]
+		queue = queue[1:]
+		created := proc.Created(cur)
+		for _, child := range proc.Children(cur) {
+			if !out[child] && proc.Created(child) >= created {
+				out[child] = true
+				queue = append(queue, child)
+			}
+		}
+	}
+	return out
+}
+
+// members: the program's processes now, by its job or, without one, its
+// tree.
+func (p *conProcess) members() (map[int]bool, error) {
+	if p.job == 0 {
+		return processTree(p.pid), nil
+	}
+	return jobPids(p.job)
+}
 
 func startPty(cmd *exec.Cmd, cols, rows int) (ptyConn, ptyProcess, error) {
 	var inR, inW, outR, outW windows.Handle
@@ -107,23 +164,24 @@ func startOnConsole(cmd *exec.Cmd, console windows.Handle) (*conProcess, error) 
 		return nil, err
 	}
 
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		return nil, err
+	job, err := newJob()
+	if err != nil || noJobs {
+		if job != 0 {
+			windows.CloseHandle(job)
+		}
+		job = 0 // refused: the program runs without one
 	}
-	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
-		windows.CloseHandle(job)
-		return nil, err
+	closeJob := func() {
+		if job != 0 {
+			windows.CloseHandle(job)
+		}
 	}
 	var pi windows.ProcessInformation
 	// Suspended until it's in its job, so nothing it starts escapes it.
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
 	token, err := programToken()
 	if err != nil {
-		windows.CloseHandle(job)
+		closeJob()
 		return nil, err
 	}
 	if token != 0 { // without the server's administrator rights
@@ -132,15 +190,17 @@ func startOnConsole(cmd *exec.Cmd, console windows.Handle) (*conProcess, error) 
 		err = windows.CreateProcess(app, line, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi)
 	}
 	if err != nil {
-		windows.CloseHandle(job)
+		closeJob()
 		return nil, err
 	}
 	windows.CloseHandle(pi.Thread)
-	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
-		windows.TerminateProcess(pi.Process, 1)
-		windows.CloseHandle(pi.Process)
-		windows.CloseHandle(job)
-		return nil, err
+	if job != 0 {
+		if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
+			// Security software can refuse this even when making the job
+			// worked: the program runs without one.
+			closeJob()
+			job = 0
+		}
 	}
 	thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, pi.ThreadId)
 	if err == nil {
@@ -223,7 +283,7 @@ func (c *conPty) Foreground() (int, error) {
 	if p == nil {
 		return 0, errors.New("no program")
 	}
-	members, err := jobPids(p.job)
+	members, err := p.members()
 	if err != nil {
 		return 0, err
 	}
@@ -319,16 +379,36 @@ func (p *conProcess) Wait() int {
 }
 
 func (p *conProcess) Hangup() {
-	windows.TerminateJobObject(p.job, 1)
+	if p.job != 0 {
+		windows.TerminateJobObject(p.job, 1)
+		return
+	}
+	// No job: what it started first, then it (each found now; one that
+	// can't be opened or ended stays, as it would under Rex).
+	tree := processTree(p.pid)
+	for pid := range tree {
+		if pid == p.pid {
+			continue
+		}
+		if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid)); err == nil {
+			windows.TerminateProcess(h, 1)
+			windows.CloseHandle(h)
+		}
+	}
+	windows.TerminateProcess(p.process, 1)
 }
 
 var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
 
-// sameSession: pid is alive and in the job of the program leader started.
+// sameSession: pid is alive and in the job of the program leader started
+// (without a job, in its tree).
 func sameSession(leader, pid int) bool {
 	job, ok := jobs.Load(leader)
 	if !ok {
 		return false
+	}
+	if job.(windows.Handle) == 0 {
+		return processTree(leader)[pid]
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
