@@ -134,6 +134,7 @@ func (c *cli) doScript(r scriptRun) error {
 		Events: conn.Events(), Invoke: invoke, Queue: queue,
 		Status:   func(line string) { fmt.Fprintln(c.err, line) },
 		Failed:   func(msg string) { fmt.Fprintln(c.err, "Error: "+msg) },
+		Warn:     func(msg string) { fmt.Fprintln(c.err, "warning "+msg) },
 		FailFast: r.failFast, For: r.forTime,
 	})
 	if err != nil {

@@ -162,6 +162,15 @@ type Config struct {
 	runCtx object // and its ctx (session_id, block_id, …)
 	queued []queuedAction
 	do     *doRun // a script run with do; nil for init.lua
+
+	// rex.exec.start (exec.go): the commands started, the work starting
+	// them now (an action's own number, or scopeTop / scopeScript), what
+	// their output wakes, and the handles' metatable.
+	procs      []*execProc
+	execScope  int
+	execWake   chan struct{}
+	execMeta   *lua.LTable
+	actionRuns int
 }
 
 // Setting is one rex.set: tables keep their list part under "1", "2", …
@@ -207,7 +216,10 @@ func Load(path string, logf func(string, ...any)) *Config {
 	fn, err := L.Load(strings.NewReader(string(data)), "@"+path)
 	if err == nil {
 		L.Push(fn)
+		c.execScope = scopeTop
 		err = L.PCall(0, 0, nil)
+		c.stopExec(scopeTop) // what the top level started ends with it
+		c.execScope = 0
 	}
 	L.RemoveContext()
 	if err != nil {
@@ -265,6 +277,7 @@ func (c *Config) Close() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.stopExec(0)
 	c.state.Close()
 	c.state = nil
 }
@@ -304,7 +317,11 @@ func (c *Config) Run(ctx context.Context, name string, ctxInfo, args object, hos
 	if args == nil {
 		args = object{}
 	}
+	c.actionRuns++
+	c.execScope = scopeTop + c.actionRuns // its commands end when it returns
 	err := L.CallByParam(lua.P{Fn: a.run, NRet: 1, Protect: true}, toLua(L, ctxInfo), toLua(L, args))
+	c.stopExec(c.execScope)
+	c.execScope = 0
 	var result any
 	if err == nil {
 		v := L.Get(-1)
@@ -343,12 +360,18 @@ func shortError(err error) string {
 	return strings.TrimSpace(msg)
 }
 
+// where: the Lua line calling in, past any Go functions between (pcall).
 func (c *Config) where() string {
-	w := strings.TrimSuffix(strings.TrimSpace(c.state.Where(1)), ":")
-	if w == "" {
-		return filepath.Base(c.Path)
+	for level := 1; level < 16; level++ {
+		w := strings.TrimSuffix(strings.TrimSpace(c.state.Where(level)), ":")
+		if w == "" {
+			break
+		}
+		if !strings.HasPrefix(w, "[G]") {
+			return filepath.Base(w)
+		}
 	}
-	return filepath.Base(w)
+	return filepath.Base(c.Path)
 }
 
 // fail reports a mistake that leaves something out, as Rex reports one

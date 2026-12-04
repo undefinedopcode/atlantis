@@ -55,7 +55,10 @@ type DoOptions struct {
 	// Status says the script carries on: "listening: 2 handlers, …".
 	Status func(line string)
 	// Failed reports an error in a handler or timer (the script goes on).
-	Failed   func(msg string)
+	Failed func(msg string)
+	// Warn reports a warning ("a.lua:3: rex.exec: option …"), once the
+	// script has ended, as rex do prints them.
+	Warn     func(msg string)
 	FailFast bool
 	For      time.Duration // 0: no limit
 }
@@ -111,6 +114,16 @@ func Do(ctx context.Context, o DoOptions) (DoResult, error) {
 	L := lua.NewState()
 	c.state = L
 	defer L.Close()
+	defer func() {
+		if o.Warn == nil {
+			return
+		}
+		for _, d := range c.Diagnostics {
+			if d, ok := d.(object); ok && d["severity"] == "warning" {
+				o.Warn(fmt.Sprintf("%v: %v", d["source"], d["message"]))
+			}
+		}
+	}()
 	if pkg, ok := L.GetGlobal("package").(*lua.LTable); ok && o.Dir != "" {
 		pkg.RawSetString("path", lua.LString(filepath.Join(o.Dir, "?.lua")+";"+filepath.Join(o.Dir, "?", "init.lua")+";"+
 			lua.LVAsString(pkg.RawGetString("path"))))
@@ -135,7 +148,11 @@ func Do(ctx context.Context, o DoOptions) (DoResult, error) {
 	run.top = true
 	c.runCtx = home
 	L.Push(fn)
+	defer c.stopExec(0) // the rest end with the script
+	c.execScope = scopeTop
 	err = L.PCall(0, 1, nil)
+	c.stopExec(scopeTop) // what the top level started ends with it
+	c.execScope = scopeScript
 	run.top = false
 	if run.fatal != "" {
 		return DoResult{}, &DoError{Msg: run.fatal}
@@ -183,6 +200,15 @@ func Do(ctx context.Context, o DoOptions) (DoResult, error) {
 				c.dispatch(m)
 			case id := <-run.due:
 				c.fire(id)
+			case <-c.execWake:
+				// Output for rex.exec.start's callbacks, as handlers run.
+				if err := c.deliverAll(); err != nil && !run.stopped && run.fatal == "" {
+					if run.opts.FailFast {
+						run.fatal = shortError(err)
+					} else if run.opts.Failed != nil {
+						run.opts.Failed(shortError(err))
+					}
+				}
 			}
 		}
 		if run.fatal != "" {

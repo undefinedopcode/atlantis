@@ -5,16 +5,9 @@ package config
 // rex.layout.horizontal / vertical, and rex.json.
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"math"
-	"os"
-	"os/exec"
-	"strings"
-	"syscall"
-	"time"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -97,7 +90,7 @@ func (c *Config) installRex(rex *lua.LTable) {
 	}))
 	rex.RawSetString("json", js)
 
-	rex.RawSetString("exec", L.NewFunction(c.luaExec))
+	rex.RawSetString("exec", c.execTable())
 }
 
 // tableArg: argument n as a table of named values ({} when left out).
@@ -141,143 +134,6 @@ func (c *Config) callResult(L *lua.LState, what, method string, payload object) 
 	}
 	L.Push(toLua(L, out))
 	return 1
-}
-
-// luaExec is rex.exec(argv, opts?): runs a program (no shell) and waits:
-// {code, signal?, stdout, stderr, timed_out, ok}, or nil and why when it
-// never ran. opts: cwd, env ({NAME = value | false}), clear_env, stdin,
-// timeout (seconds: SIGTERM, then SIGKILL 2 s on), stdout / stderr = false.
-func (c *Config) luaExec(L *lua.LState) int {
-	argvT := L.CheckTable(1)
-	var argv []string
-	for i := 1; i <= argvT.Len(); i++ {
-		argv = append(argv, lua.LVAsString(argvT.RawGetInt(i)))
-	}
-	if len(argv) == 0 || argv[0] == "" {
-		L.ArgError(1, "argv needs a program")
-	}
-	opts, _ := L.Get(2).(*lua.LTable)
-	opt := func(name string) lua.LValue {
-		if opts == nil {
-			return lua.LNil
-		}
-		return opts.RawGetString(name)
-	}
-	if opts != nil {
-		opts.ForEach(func(k, _ lua.LValue) {
-			switch k.String() {
-			case "cwd", "env", "clear_env", "stdin", "timeout", "stdout", "stderr", "text":
-			default:
-				c.warn("rex.exec: unknown option %s", k.String())
-			}
-		})
-	}
-	ctx := L.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	if s, ok := opt("cwd").(lua.LString); ok {
-		cmd.Dir = string(s)
-	}
-	env := os.Environ()
-	if lua.LVAsBool(opt("clear_env")) {
-		env = nil
-	}
-	if t, ok := opt("env").(*lua.LTable); ok {
-		t.ForEach(func(k, v lua.LValue) {
-			name := k.String()
-			kept := env[:0]
-			for _, e := range env {
-				if !strings.HasPrefix(e, name+"=") {
-					kept = append(kept, e)
-				}
-			}
-			env = kept
-			if v != lua.LFalse && v != lua.LNil {
-				env = append(env, name+"="+v.String())
-			}
-		})
-	}
-	cmd.Env = env
-	if s, ok := opt("stdin").(lua.LString); ok {
-		cmd.Stdin = strings.NewReader(string(s))
-	}
-	var stdout, stderr bytes.Buffer
-	if opt("stdout") != lua.LFalse {
-		cmd.Stdout = &stdout
-	}
-	if opt("stderr") != lua.LFalse {
-		cmd.Stderr = &stderr
-	}
-	if err := cmd.Start(); err != nil {
-		L.Push(lua.LNil)
-		L.Push(lua.LString(err.Error()))
-		return 2
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var timeout <-chan time.Time
-	if n, ok := opt("timeout").(lua.LNumber); ok && n > 0 && luaSeconds(n) != forever {
-		t := time.NewTimer(luaSeconds(n))
-		defer t.Stop()
-		timeout = t.C
-	}
-	timedOut := false
-	var err error
-wait:
-	for {
-		select {
-		case err = <-done:
-			break wait
-		case <-timeout:
-			timedOut, timeout = true, nil
-			cmd.Process.Signal(syscall.SIGTERM)
-			go func() {
-				time.Sleep(2 * time.Second)
-				cmd.Process.Kill()
-			}()
-		case <-ctx.Done():
-			cmd.Process.Kill()
-			err = <-done
-			break wait
-		}
-	}
-	_ = err
-	r := L.NewTable()
-	code := cmd.ProcessState.ExitCode()
-	r.RawSetString("code", lua.LNumber(code))
-	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		r.RawSetString("signal", lua.LString(signalName(ws.Signal())))
-	}
-	r.RawSetString("stdout", lua.LString(stdout.String()))
-	r.RawSetString("stderr", lua.LString(stderr.String()))
-	r.RawSetString("timed_out", lua.LBool(timedOut))
-	r.RawSetString("ok", lua.LBool(code == 0 && !timedOut))
-	L.Push(r)
-	return 1
-}
-
-func signalName(s syscall.Signal) string {
-	switch s {
-	case syscall.SIGTERM:
-		return "SIGTERM"
-	case syscall.SIGKILL:
-		return "SIGKILL"
-	case syscall.SIGINT:
-		return "SIGINT"
-	case syscall.SIGHUP:
-		return "SIGHUP"
-	case syscall.SIGQUIT:
-		return "SIGQUIT"
-	case syscall.SIGPIPE:
-		return "SIGPIPE"
-	case syscall.SIGSEGV:
-		return "SIGSEGV"
-	case syscall.SIGABRT:
-		return "SIGABRT"
-	}
-	return s.String()
 }
 
 // jsonUnencodable: why rex.json.encode can't encode v, as Rex says it, or
