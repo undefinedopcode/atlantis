@@ -233,7 +233,10 @@ Flavor `com.superlogical.terminal.shell`. Options: `cwd` (absolute),
 rows}`, `exit{on_completion, quick_exit_threshold_ms}`, `initial_input` (text
 typed, exactly as given, once the program is ready for input: a prompt, or
 its output gone quiet). The program gets
-`TERM=xterm-256color`, `REX_SESSION` and `REX_BLOCK`.
+`TERM=xterm-256color`, `REX_SESSION` and `REX_BLOCK`, and, as Rex sets
+`rex-open`, `BROWSER=atlantis-open` (docs/cli.md, open) unless the server's
+environment has a `BROWSER`, has `REX_BROWSER=off`, the server runs on
+macOS or Windows, or `atlantis-open` isn't on the server's PATH.
 
 When the program ends, its block closes (and an emptied window, and a
 session left with no blocks), unless it failed (non-zero) within the

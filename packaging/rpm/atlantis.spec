@@ -24,7 +24,9 @@ the clients that show them.
 
 %install
 install -Dm755 %{atl_binary} %{buildroot}%{_bindir}/atlantis
+%{_bindir}/atlantis-open
 strip %{buildroot}%{_bindir}/atlantis
+ln -s atlantis %{buildroot}%{_bindir}/atlantis-open
 install -Dm644 %{atl_root}/LICENSE %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
 
 %files

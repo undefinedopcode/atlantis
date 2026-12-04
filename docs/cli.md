@@ -160,9 +160,17 @@ server on another computer.
 
 ```sh
 atlantis open https://example.com/login
-export BROWSER="atlantis open"    # programs that open a browser open it there
 atlantis open report.pdf
 ```
+
+`atlantis-open` (a link to atlantis the packages install, as Rex's
+`rex-open`) is `atlantis open`, for programs that take one program name in
+`$BROWSER`; `rex-open` is too, where `rex` is a link to atlantis. New
+terminals get `BROWSER=atlantis-open`, so sign-in pages and other links
+open on the computer you're using, unless the server's environment sets
+`BROWSER` or `REX_BROWSER=off`, the server runs on macOS or Windows, or
+`atlantis-open` isn't on the server's PATH (link it there for a build
+that isn't installed).
 
 A name ending `.lua` or holding a slash is a script, as is `-` (standard
 input) or `-e LUA`. It runs here (not on the server), as `rex do` runs one:

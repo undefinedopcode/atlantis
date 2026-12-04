@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -1228,5 +1229,39 @@ func TestOpen(t *testing.T) {
 	}
 	if code, _, _ := ts.run(t, "open"); code != 2 {
 		t.Error("open with nothing")
+	}
+}
+
+func TestDefaultBrowser(t *testing.T) {
+	found := func(string) (string, error) { return "/usr/bin/atlantis-open", nil }
+	missing := func(string) (string, error) { return "", errors.New("not found") }
+	env := func(kv ...string) func(string) string {
+		return func(k string) string {
+			for i := 0; i+1 < len(kv); i += 2 {
+				if kv[i] == k {
+					return kv[i+1]
+				}
+			}
+			return ""
+		}
+	}
+	for _, c := range []struct {
+		what, goos string
+		getenv     func(string) string
+		look       func(string) (string, error)
+		want       string
+	}{
+		{"linux", "linux", env(), found, "atlantis-open"},
+		{"BROWSER set", "linux", env("BROWSER", "firefox"), found, ""},
+		{"REX_BROWSER=off", "linux", env("REX_BROWSER", "off"), found, ""},
+		{"REX_BROWSER=OFF", "freebsd", env("REX_BROWSER", "OFF"), found, ""},
+		{"REX_BROWSER other", "linux", env("REX_BROWSER", "on"), found, "atlantis-open"},
+		{"macOS", "darwin", env(), found, ""},
+		{"Windows", "windows", env(), found, ""},
+		{"not installed", "linux", env(), missing, ""},
+	} {
+		if got := defaultBrowser(c.goos, c.getenv, c.look); got != c.want {
+			t.Errorf("%s: %q, want %q", c.what, got, c.want)
+		}
 	}
 }

@@ -19,7 +19,9 @@
 //
 //	atlantis ls | new | kill | session … | server … | config … | version | help
 //
-// is the command line, as rex's (see cli.go).
+// is the command line, as rex's (see cli.go). Run as atlantis-open (a link
+// the packages install), it is atlantis open: new terminals get
+// BROWSER=atlantis-open, so links open on the app's computer.
 package main
 
 import (
@@ -34,8 +36,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -49,6 +53,11 @@ import (
 
 func main() {
 	args := os.Args[1:]
+	// atlantis-open URL|FILE... is atlantis open, for $BROWSER, which takes
+	// one program name (rex-open too, where rex is a link to atlantis).
+	if name := filepath.Base(os.Args[0]); name == "atlantis-open" || name == "rex-open" {
+		os.Exit(runCLI(append([]string{"open"}, args...), 0))
+	}
 	// Rex's form: rex [-S unix://SOCKET] __internal dial-stdio.
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "__internal" && args[i+1] == "dial-stdio" {
@@ -77,6 +86,21 @@ func main() {
 		unknownCommand(w)
 	}
 	serve(args)
+}
+
+// defaultBrowser is BROWSER for new terminals, as Rex sets rex-open:
+// atlantis-open, unless the server's own environment has a BROWSER
+// (terminals inherit it), REX_BROWSER=off, the server is macOS's or
+// Windows's (Rex doesn't there), or atlantis-open isn't on the server's
+// PATH (a build that isn't installed).
+func defaultBrowser(goos string, getenv func(string) string, lookPath func(string) (string, error)) string {
+	if goos == "darwin" || goos == "windows" || getenv("BROWSER") != "" || strings.EqualFold(getenv("REX_BROWSER"), "off") {
+		return ""
+	}
+	if _, err := lookPath("atlantis-open"); err != nil {
+		return ""
+	}
+	return "atlantis-open"
 }
 
 // unknownCommand: as Rex says it, and nothing is started.
@@ -287,7 +311,7 @@ func serve(args []string) {
 	flag.Visit(func(f *cliFlag) { accountsGiven = accountsGiven || f.Name == "accounts" })
 	srv := server.New(server.Options{Shell: *o.shell, NoFS: *o.noFS, Identity: identity.Policy{AllowAnonymous: *o.allowAnon}, Trace: traceTo,
 		ConfigPath: *o.configPath, StateDir: *o.stateDir, Persist: *o.restore,
-		ProgramResume: *o.resume, ResumeHelper: resumeHelperArgv(),
+		ProgramResume: *o.resume, ResumeHelper: resumeHelperArgv(), Browser: defaultBrowser(runtime.GOOS, os.Getenv, exec.LookPath),
 		Stop: func() {
 			select {
 			case sig <- syscall.SIGTERM:

@@ -98,9 +98,13 @@ func (s *Server) factory(sessionID string, spec model.BlockSpec) (*model.Block, 
 // startTerminal runs a block's terminal. prelude is shown before the
 // program's first output (a restored block's scrollback).
 func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Options, closeOnExit bool, quick time.Duration, prelude []byte) error {
-	// The caller's variables (a resumed program's kept ones), then the
-	// block's own, which win.
-	opts.Env = append(append([]string(nil), opts.Env...), "REX_SESSION="+sessionID, "REX_BLOCK="+b.ID)
+	// BROWSER first, then the caller's variables (a resumed program's kept
+	// ones), then the block's own, which win.
+	var env []string
+	if s.opts.Browser != "" {
+		env = append(env, "BROWSER="+s.opts.Browser)
+	}
+	opts.Env = append(append(env, opts.Env...), "REX_SESSION="+sessionID, "REX_BLOCK="+b.ID)
 	if s.opts.ProgramResume {
 		opts.ResumeToken = term.NewResumeToken()
 	}

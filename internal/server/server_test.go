@@ -2950,3 +2950,33 @@ func waitScreen(t *testing.T, r *rex, sid, block, end string) string {
 	t.Fatalf("waiting for the screen to end with %q:\n%s", end, text)
 	return ""
 }
+
+// BROWSER in new terminals, as Rex sets rex-open: the server's choice
+// (cmd/atlantis's defaultBrowser), before the block's own variables.
+func TestTerminalBrowser(t *testing.T) {
+	dir := realTempDir(t)
+	out := filepath.Join(dir, "env")
+	for _, browser := range []string{"atlantis-open", ""} {
+		_, url := startWith(t, Options{Browser: browser})
+		r := connect(t, url, nil)
+		os.Remove(out)
+		r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
+			"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir,
+				"command": []any{"/bin/sh", "-c", `printf '%s|%s' "${BROWSER-unset}" "${REX_BLOCK:+set}" > ` + out}}}}}}})
+		var got []byte
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && len(got) == 0; time.Sleep(50 * time.Millisecond) {
+			got, _ = os.ReadFile(out)
+		}
+		want := "atlantis-open|set"
+		if browser == "" {
+			want = os.Getenv("BROWSER")
+			if want == "" {
+				want = "unset"
+			}
+			want += "|set"
+		}
+		if string(got) != want {
+			t.Errorf("Browser %q: %q, want %q", browser, got, want)
+		}
+	}
+}

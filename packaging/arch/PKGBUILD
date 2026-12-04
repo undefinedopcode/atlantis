@@ -47,5 +47,6 @@ build() {
 
 package() {
   install -Dm755 "$srcdir/atlantis" "$pkgdir/usr/bin/atlantis"
+  ln -s atlantis "$pkgdir/usr/bin/atlantis-open"   # $BROWSER in atlantis's terminals
   install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

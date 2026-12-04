@@ -19,6 +19,7 @@ pkg=$work/debian/atlantis   # where dpkg-shlibdeps expects it
 
 install -Dm755 "$bin" "$pkg/usr/bin/atlantis"
 strip "$pkg/usr/bin/atlantis"
+ln -s atlantis "$pkg/usr/bin/atlantis-open"   # $BROWSER in atlantis's terminals
 install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/atlantis/copyright"
 
 mkdir -p "$work/debian" "$pkg/DEBIAN"   # shlibdeps finds the root by DEBIAN

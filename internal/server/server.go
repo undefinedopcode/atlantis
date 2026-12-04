@@ -68,6 +68,9 @@ type Options struct {
 	// ProgramResume takes programs' resume reports (OSC 7577) and, on
 	// restore, starts them again (resume.go).
 	ProgramResume bool
+	// Browser, if set, is BROWSER in new terminals (atlantis-open, which
+	// opens links on the app's computer, as Rex's rex-open).
+	Browser string
 	// ResumeHelper runs a resumed command in a restored shell: it is
 	// typed, with a file holding {argv, cwd}, at the shell's prompt.
 	ResumeHelper []string
