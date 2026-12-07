@@ -102,20 +102,20 @@ func TestThemeWhenOwnerLeaves(t *testing.T) {
 	collect(t, s, "rgb:1010/2020/3030")
 }
 
-// A program that asked (mode 2031) is told when the theme turns light or
-// dark, and not when it stays as it was.
+// A program that asked (mode 2031) is told when the theme's colours change,
+// with whether they're light or dark now, and not when they stay the same.
 func TestSchemeReport(t *testing.T) {
 	tm := run(t, "sh", "-c", "stty raw -echo; printf '\\033[?2031h'; cat -v")
 	tm.Run()
 	s, _ := tm.OpenStream()
 	time.Sleep(300 * time.Millisecond)
-	for _, bg := range []string{"#fbf3db", "#fdf6e3", "#103c48"} { // light, light, dark
+	for _, bg := range []string{"#fbf3db", "#fbf3db", "#fdf6e3", "#103c48"} { // light, the same, another light, dark
 		if err := tm.SetTheme("client:a", map[string]any{"background": bg}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := string(collect(t, s, "^[[?997;1n"))
-	if strings.Count(got, "997") != 2 || !strings.Contains(got, "^[[?997;2n^[[?997;1n") {
+	if strings.Count(got, "997") != 3 || !strings.Contains(got, "^[[?997;2n^[[?997;2n^[[?997;1n") {
 		t.Fatalf("reports: %q", got)
 	}
 }

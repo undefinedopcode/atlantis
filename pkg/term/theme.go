@@ -1,8 +1,10 @@
 package term
 
 import (
+	"cmp"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,20 +127,32 @@ func (t *Terminal) applyThemeLocked(spec *themeSpec) error {
 			return err
 		}
 	}
-	was, _ := t.colorScheme()
+	was := t.theme
 	th := spec.th
 	t.theme = &th
 	for s := range t.streams {
 		s.append(t.themeMarker(s.Nonce))
 	}
-	if now, _ := t.colorScheme(); now != was {
+	if !sameColours(was, &th) {
+		now, _ := t.colorScheme()
 		t.reportSchemeLocked(now)
 	}
 	return nil
 }
 
+// sameColours reports whether two themes (nil: none) look the same.
+func sameColours(a, b *Theme) bool {
+	if a == nil || b == nil {
+		a, b = cmp.Or(a, &Theme{}), cmp.Or(b, &Theme{})
+	}
+	return a.Foreground == b.Foreground && a.Background == b.Background && a.Cursor == b.Cursor &&
+		a.Scheme == b.Scheme && slices.Equal(a.Palette, b.Palette)
+}
+
 // reportSchemeLocked tells a program that asked (mode 2031) that the
-// colour scheme turned light or dark: CSI ? 997 ; 1 n is dark, 2 light.
+// colours changed: CSI ? 997 ; 1 n if they're dark now, 2 if light. Where
+// Ghostty and kitty report only a turn between light and dark, any change
+// is reported, so that a program following the colours can ask again.
 func (t *Terminal) reportSchemeLocked(cs ghostty.ColorScheme) {
 	if on, err := t.vt.Mode(ghostty.NewMode(2031, false)); err != nil || !on {
 		return
