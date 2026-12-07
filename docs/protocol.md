@@ -355,6 +355,28 @@ on their own clipboards, as tuxosaurus has it:
 
 Programs reading the clipboard (OSC 52 `?`) get no answer.
 
+## Kitty graphics
+
+The server's terminal keeps Kitty images (10 MB a screen, libghostty's
+default), so snapshots carry them and a client attaching later sees them.
+As Rex's server does (Linux server 0.1.0-preview.5), images reach
+clients inline whatever way the program sent them (`pkg/term/kitty.go`):
+
+- PNGs (`f=100`) are decoded on the server.
+- A command naming a file (`t=f`), a temporary file (`t=t`) or shared
+  memory (`t=s`, Linux) is read on the server, honouring `O=` and `S=`,
+  and goes on, to the terminal and every stream, as `t=d` chunks of 4096
+  bytes with the same keys. Raw pixels not already compressed get `o=z`.
+- Files: absolute paths to regular files, nothing under `/proc`, `/sys`
+  or `/dev` but `/dev/shm`, at most 32 MiB. A temporary file must be in
+  a temporary directory with `tty-graphics-protocol` in its name, and is
+  deleted once read; shared memory is unlinked once read.
+- One that can't be read never reaches the terminal or clients. The
+  program gets kitty's error (`EBADF:Failed to read image data`, the same
+  for every failure; `EFBIG`, `EPERM`, or `EINVAL` for an unsupported
+  medium), unless `q=2` or it has no image id or number.
+- Clients don't answer Kitty commands; the server's terminal does.
+
 ## Program resume (OSC 7577)
 
 Following Superlogical's Program Resume Protocol (version 0.5): a program

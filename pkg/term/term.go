@@ -70,6 +70,7 @@ type Terminal struct {
 
 	resumeToken string
 	resumeScan  resumeScanner
+	kitty       kittyScanner // only readOutput uses it
 	resume      map[int]*ResumeRecord
 	resumeTime  map[int]int64 // the latest report taken, per pid
 	resumeOrder uint64
@@ -250,6 +251,10 @@ func (t *Terminal) readOutput() {
 	for {
 		n, err := t.pty.Read(buf)
 		if n > 0 {
+			// Kitty images named by file or shared memory are read now,
+			// outside the lock (kitty.go).
+			out, reply := t.kitty.scan(buf[:n])
+			t.in.write(reply)
 			t.mu.Lock()
 			if t.closed {
 				t.mu.Unlock()
@@ -259,9 +264,9 @@ func (t *Terminal) readOutput() {
 			if t.resumeToken != "" {
 				t.resumeScan.scan(buf[:n], t.onResume)
 			}
-			t.vt.VTWrite(buf[:n])
+			t.vt.VTWrite(out)
 			for s := range t.streams {
-				s.append(buf[:n])
+				s.append(out)
 			}
 			t.pokeForeground()
 			t.flushLocked()
