@@ -35,6 +35,11 @@ const (
 	kittyChunk = 4096
 	// kittyMaxPixels bounds a PNG's decoded size.
 	kittyMaxPixels = 64 << 20
+	// kittyStorage is the most image data a screen keeps, as Rex's server
+	// keeps (128 MiB, measured against Rex 1.0.2), where libghostty's own
+	// default is 10 MB: past it, the oldest images go, and a bigger one is
+	// refused.
+	kittyStorage = 128 << 20
 )
 
 func init() {

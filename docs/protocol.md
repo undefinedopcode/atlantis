@@ -357,8 +357,10 @@ Programs reading the clipboard (OSC 52 `?`) get no answer.
 
 ## Kitty graphics
 
-The server's terminal keeps Kitty images (10 MB a screen, libghostty's
-default), so snapshots carry them and a client attaching later sees them.
+The server's terminal keeps Kitty images (128 MiB a screen, as Rex's
+server keeps, where libghostty's default is 10 MB; past it the oldest
+go, and a bigger image is refused with ENOMEM), so snapshots carry them
+and a client attaching later sees them.
 As Rex's server does (Linux server 0.1.0-preview.5), images reach
 clients inline whatever way the program sent them (`pkg/term/kitty.go`):
 

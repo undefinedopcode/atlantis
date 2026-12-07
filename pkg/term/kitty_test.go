@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -227,5 +228,41 @@ func TestKittyImagesInSnapshot(t *testing.T) {
 		if err != nil || len(px) < 4*4*4 || px[(1*4+1)*4] != 255 || px[(1*4+1)*4+1] != 0 {
 			t.Errorf("image %d: pixels %v, %v", id, px, err)
 		}
+	}
+}
+
+// A screen keeps images past libghostty's 10 MB, as Rex's server does,
+// the alternate screen too.
+func TestKittyStorageLimit(t *testing.T) {
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(make([]byte, 2000*2500*4)) // 20 MB of pixels
+	zw.Close()
+	data := base64.StdEncoding.EncodeToString(z.Bytes())
+	send := func(id int) string {
+		var b strings.Builder
+		for i := 0; i < len(data); i += 4096 {
+			more := 0
+			if i+4096 < len(data) {
+				more = 1
+			}
+			if i == 0 {
+				fmt.Fprintf(&b, "\x1b_Ga=t,f=32,o=z,s=2000,v=2500,i=%d,m=%d;", id, more)
+			} else {
+				fmt.Fprintf(&b, "\x1b_Gm=%d;", more)
+			}
+			b.WriteString(data[i:min(i+4096, len(data))])
+			b.WriteString("\x1b\\")
+		}
+		return b.String()
+	}
+	file := filepath.Join(t.TempDir(), "out")
+	os.WriteFile(file, []byte(send(4)+"\x1b[?1049h"+send(5)), 0o644)
+	tm := run(t, "sh", "-c", "stty raw -echo; cat "+file+"; cat -v")
+	tm.Run()
+	s, _ := tm.OpenStream()
+	got := string(collect(t, s, "i=5;OK"))
+	if !strings.Contains(got, "i=4;OK") {
+		t.Fatalf("the primary screen's image: %q", got[max(0, len(got)-200):])
 	}
 }

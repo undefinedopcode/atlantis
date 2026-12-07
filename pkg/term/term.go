@@ -215,6 +215,11 @@ func start(cmd *exec.Cmd, o Options) (*Terminal, error) {
 		return nil, err
 	}
 	t.vt = vt
+	limit := uint64(kittyStorage)
+	if err := vt.SetKittyImageStorageLimit(&limit); err != nil {
+		vt.Close()
+		return nil, err
+	}
 	conn, proc, err := startPty(cmd, o.Cols, o.Rows)
 	if err != nil {
 		vt.Close()
