@@ -465,6 +465,12 @@ when it changes).
   and otherwise when the client becomes the owner. Neither changes the
   owner. A client whose connection drops is forgotten (it leaves `size`'s
   `desired`).
+- Programs that ask for colours are answered from the theme in force:
+  OSC 10, 11 and 12 (foreground, background, cursor) and OSC 4 (the
+  palette). A colour no theme set is still answered: the palette from the
+  default (Tomorrow Night), and foreground, background and cursor with
+  that palette's own (`#c5c8c6` on `#1d1f21`), so a program that asks
+  never waits for an answer that won't come.
 - A block a client creates while attached (`new_window`, `new_split`,
   `new_layer`, `new_block`) is its. A new session's first blocks are no
   one's.

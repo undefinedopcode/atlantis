@@ -60,6 +60,7 @@ type Terminal struct {
 	title      string
 	pwd        string
 	theme      *Theme
+	colors     colorQueryScanner // OSC 10/11/12 queries (colorquery.go)
 	exit       *int
 
 	status      map[string]statusRecord
@@ -264,7 +265,7 @@ func (t *Terminal) readOutput() {
 			if t.resumeToken != "" {
 				t.resumeScan.scan(buf[:n], t.onResume)
 			}
-			t.vt.VTWrite(out)
+			t.vtWriteLocked(out)
 			for s := range t.streams {
 				s.append(out)
 			}
