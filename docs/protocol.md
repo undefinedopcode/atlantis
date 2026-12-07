@@ -241,7 +241,11 @@ takes it out of the server's environment; a name can't be empty or hold
 `=`, nor a value a NUL; `path_prepend`'s directories go before `env`'s
 PATH, else the server's). The program gets the server's environment with
 those changes, then `TERM=xterm-256color`, `COLORTERM=truecolor`, `PWD`
-(the directory it starts in), `REX_SESSION` and `REX_BLOCK`, which win;
+(the directory it starts in), `REX_SESSION`, `REX_BLOCK` and, as Rex
+sets them, `REX_SERVER` (the server's local endpoint, `unix:///path`;
+not set without `--socket`) and `REX_BIN_DIR` (the directory the
+atlantis command is in), so a program reaches the server it runs in
+with that server's command, which win;
 and, as Rex sets `rex-open`, `BROWSER=atlantis-open` (docs/cli.md, open)
 unless `env` sets or takes out `BROWSER`, the server's environment has
 one, has `REX_BROWSER=off`, the server runs on macOS or Windows, or

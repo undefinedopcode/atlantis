@@ -290,12 +290,14 @@ func serve(args []string) {
 	if pair == nil && (*o.tlsCert != "" || *o.tlsKey != "") {
 		log.Fatal("--tls-cert and --tls-key are for https:// endpoints, and there are none")
 	}
+	localEndpoint := "" // REX_SERVER in terminals
 	if *o.socket != "" {
 		// The Unix socket (on Windows, the named pipe).
 		l, endpoint, transport, cleanup, err := listenLocal(*o.socket)
 		if err != nil {
 			log.Fatal(err)
 		}
+		localEndpoint = endpoint
 		defer cleanup()
 		listeners, proxied = append(listeners, l), append(proxied, false)
 		names = append(names, endpoint)
@@ -314,6 +316,7 @@ func serve(args []string) {
 	srv := server.New(server.Options{Shell: *o.shell, NoFS: *o.noFS, Identity: identity.Policy{AllowAnonymous: *o.allowAnon}, Trace: traceTo,
 		ConfigPath: *o.configPath, StateDir: *o.stateDir, Persist: *o.restore,
 		ProgramResume: *o.resume, ResumeHelper: resumeHelperArgv(), Browser: defaultBrowser(runtime.GOOS, os.Getenv, exec.LookPath),
+		Endpoint: localEndpoint,
 		Stop: func() {
 			select {
 			case sig <- syscall.SIGTERM:

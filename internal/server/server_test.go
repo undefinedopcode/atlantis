@@ -3086,10 +3086,11 @@ func TestTerminalEnv(t *testing.T) {
 	dir := realTempDir(t)
 	state := t.TempDir()
 	out := filepath.Join(dir, "env")
-	srv, url := startWith(t, Options{StateDir: state, Persist: true, Browser: "atlantis-open"})
+	srv, url := startWith(t, Options{StateDir: state, Persist: true, Browser: "atlantis-open", Endpoint: "unix:///run/test.sock"})
 	r := connect(t, url, nil)
-	dump := `printf '%s|' "$ATL_NEW" "$ATL_NUM" "${ATL_GONE-unset}" "$ATL_KEEP" "$TERM" "$PWD" "$BROWSER" "${PATH%%:*}" "${REX_BLOCK:+set}" > ` + out
-	env := map[string]any{"ATL_NEW": "x y", "ATL_NUM": 42.5, "ATL_GONE": nil, "TERM": "dumb", "PWD": "/nope", "BROWSER": "mine", "REX_BLOCK": "no"}
+	dump := `printf '%s|' "$ATL_NEW" "$ATL_NUM" "${ATL_GONE-unset}" "$ATL_KEEP" "$TERM" "$PWD" "$BROWSER" "${PATH%%:*}" "${REX_BLOCK:+set}" "$REX_BIN_DIR" "$REX_SERVER" > ` + out
+	env := map[string]any{"ATL_NEW": "x y", "ATL_NUM": 42.5, "ATL_GONE": nil, "TERM": "dumb", "PWD": "/nope", "BROWSER": "mine", "REX_BLOCK": "no",
+		"REX_BIN_DIR": "/nope", "REX_SERVER": "unix:///nope"}
 	created := r.must("session.create", map[string]any{"initial_windows": []any{map[string]any{"layout": map[string]any{
 		"block": map[string]any{"flavor": shellFlavor, "options": map[string]any{"cwd": dir, "shell": "/bin/sh",
 			"env": env, "path_prepend": []any{"/p1", "/p2"}}}}}}})
@@ -3107,7 +3108,7 @@ func TestTerminalEnv(t *testing.T) {
 	r.must("session.attach", map[string]any{"session_id": sid})
 	time.Sleep(300 * time.Millisecond)
 	typeText(r, sid, block, dump+"\r")
-	if got, want := read(), "x y|42.5|unset|server's|xterm-256color|"+dir+"|mine|/p1|set|"; got != want {
+	if got, want := read(), "x y|42.5|unset|server's|xterm-256color|"+dir+"|mine|/p1|set|"+binDir+"|unix:///run/test.sock|"; got != want {
 		t.Errorf("env:\n got %q\nwant %q", got, want)
 	}
 	if snap := srv.snapshotForTest(); !strings.Contains(snap, `"ATL_GONE":null`) || !strings.Contains(snap, `"ATL_NUM":"42.5"`) || strings.Contains(snap, "/p1") {

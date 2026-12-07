@@ -71,6 +71,10 @@ type Options struct {
 	// Browser, if set, is BROWSER in new terminals (atlantis-open, which
 	// opens links on the app's computer, as Rex's rex-open).
 	Browser string
+	// Endpoint, if set, is REX_SERVER in new terminals, as Rex sets it: the
+	// server's own local endpoint (unix:///path), so a program reaches the
+	// server it runs in, whatever others there are.
+	Endpoint string
 	// ResumeHelper runs a resumed command in a restored shell: it is
 	// typed, with a file holding {argv, cwd}, at the shell's prompt.
 	ResumeHelper []string

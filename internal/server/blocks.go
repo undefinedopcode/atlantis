@@ -129,6 +129,12 @@ func (s *Server) startTerminal(sessionID string, b *model.Block, opts term.Optio
 		}
 	}
 	opts.Env = append(append(env, opts.Env...), "REX_SESSION="+sessionID, "REX_BLOCK="+b.ID)
+	if binDir != "" {
+		opts.Env = append(opts.Env, "REX_BIN_DIR="+binDir)
+	}
+	if s.opts.Endpoint != "" {
+		opts.Env = append(opts.Env, "REX_SERVER="+s.opts.Endpoint)
+	}
 	if s.opts.ProgramResume {
 		opts.ResumeToken = term.NewResumeToken()
 	}
@@ -785,3 +791,17 @@ func terminalAPI() object {
 	}
 	return object{"methods": methods, "events": events}
 }
+
+// binDir is where the atlantis command is, as Rex gives REX_BIN_DIR, so a
+// program in a terminal finds the command for its own server, not one an
+// older PATH or the server's own environment names ("" if unknown).
+var binDir = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return filepath.Dir(exe)
+}()
