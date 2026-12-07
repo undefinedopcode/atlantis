@@ -483,7 +483,9 @@ when it changes).
   recent `take` in its line among clients connected and attached, else the
   most recent `request`, else no one. An owner whose connection dropped
   gets the block back when it reconnects, unless the owner has changed
-  since.
+  since. A block that passes to no one takes the theme a client still
+  here asked for last, so a block the CLI made gets the viewer's colours
+  once the CLI goes.
 
 ## Client scripts (`client.set_script`)
 

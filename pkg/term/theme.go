@@ -36,13 +36,14 @@ type themeSpec struct {
 	th          Theme
 	fg, bg, cur *ghostty.ColorRGB
 	palette     ghostty.Palette
+	seq         uint64 // when it was asked for, to find the latest
 }
 
 // SetTheme asks for a theme for a client (omitted colours go back to the
 // defaults): {foreground?, background?, cursor?, palette?:["i=#rrggbb"],
 // scheme?}. As with Resize, it applies at once if the client owns the
 // terminal or no client does, and otherwise when the client becomes the
-// owner.
+// owner. A terminal that passes to no one takes the latest theme asked for.
 func (t *Terminal) SetTheme(clientID string, a map[string]any) error {
 	spec, err := parseTheme(a)
 	if err != nil {
@@ -56,6 +57,8 @@ func (t *Terminal) SetTheme(clientID string, a map[string]any) error {
 	if t.themes == nil {
 		t.themes = map[string]*themeSpec{}
 	}
+	t.themeSeq++
+	spec.seq = t.themeSeq
 	t.themes[clientID] = spec
 	if t.owner != "" && t.owner != clientID {
 		return nil
@@ -150,4 +153,15 @@ func (t *Terminal) colorScheme() (ghostty.ColorScheme, bool) {
 		return ghostty.ColorSchemeLight, true
 	}
 	return ghostty.ColorSchemeDark, true
+}
+
+// latestThemeLocked is the theme asked for last, by a client still here.
+func (t *Terminal) latestThemeLocked() *themeSpec {
+	var latest *themeSpec
+	for _, th := range t.themes {
+		if latest == nil || th.seq > latest.seq {
+			latest = th
+		}
+	}
+	return latest
 }

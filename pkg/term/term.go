@@ -57,6 +57,7 @@ type Terminal struct {
 	owner      string
 	desired    []desiredSize         // each client's last requested size, newest first
 	themes     map[string]*themeSpec // each client's last requested theme
+	themeSeq   uint64                // themes asked for (themeSpec.seq)
 	title      string
 	pwd        string
 	theme      *Theme
@@ -402,8 +403,18 @@ func (t *Terminal) SetOwner(clientID string) bool {
 		return false
 	}
 	t.owner = clientID
-	if t.closed || clientID == "" {
+	if t.closed {
 		t.mu.Unlock()
+		return true
+	}
+	if clientID == "" {
+		// No one's: the colours of whoever asked last, as a theme asked
+		// for now would apply (the block may have been made by a client
+		// that sent none, as the CLI's are).
+		if th := t.latestThemeLocked(); th != nil {
+			t.applyThemeLocked(th)
+		}
+		t.flushLocked() // unlocks
 		return true
 	}
 	for _, d := range t.desired {

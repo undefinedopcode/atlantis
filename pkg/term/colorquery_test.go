@@ -86,3 +86,17 @@ func TestColorQueriesAnswered(t *testing.T) {
 		}
 	}
 }
+
+// A terminal a client made without a theme (as the CLI's are) takes the
+// colours another client asked for once it passes to no one.
+func TestThemeWhenOwnerLeaves(t *testing.T) {
+	tm := run(t, "sh", "-c", "sleep 0.5; printf '\\033]11;?\\033\\\\'; cat")
+	tm.Run()
+	s, _ := tm.OpenStream()
+	tm.SetOwner("client:cli")
+	if err := tm.SetTheme("client:app", map[string]any{"background": "#102030"}); err != nil {
+		t.Fatal(err)
+	}
+	tm.SetOwner("")
+	collect(t, s, "rgb:1010/2020/3030")
+}
