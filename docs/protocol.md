@@ -470,7 +470,9 @@ when it changes).
   palette). A colour no theme set is still answered: the palette from the
   default (Tomorrow Night), and foreground, background and cursor with
   that palette's own (`#c5c8c6` on `#1d1f21`), so a program that asks
-  never waits for an answer that won't come.
+  never waits for an answer that won't come. A program that turned on
+  colour-scheme reports (mode 2031) is sent `CSI ? 997 ; 1 n` (dark) or
+  `; 2 n` (light) when a theme applied turns the scheme the other way.
 - A block a client creates while attached (`new_window`, `new_split`,
   `new_layer`, `new_block`) is its. A new session's first blocks are no
   one's.

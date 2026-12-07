@@ -2,6 +2,7 @@ package term
 
 import (
 	"encoding/hex"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -124,12 +125,29 @@ func (t *Terminal) applyThemeLocked(spec *themeSpec) error {
 			return err
 		}
 	}
+	was, _ := t.colorScheme()
 	th := spec.th
 	t.theme = &th
 	for s := range t.streams {
 		s.append(t.themeMarker(s.Nonce))
 	}
+	if now, _ := t.colorScheme(); now != was {
+		t.reportSchemeLocked(now)
+	}
 	return nil
+}
+
+// reportSchemeLocked tells a program that asked (mode 2031) that the
+// colour scheme turned light or dark: CSI ? 997 ; 1 n is dark, 2 light.
+func (t *Terminal) reportSchemeLocked(cs ghostty.ColorScheme) {
+	if on, err := t.vt.Mode(ghostty.NewMode(2031, false)); err != nil || !on {
+		return
+	}
+	n := 1
+	if cs == ghostty.ColorSchemeLight {
+		n = 2
+	}
+	t.in.write(fmt.Appendf(nil, "\x1b[?997;%dn", n))
 }
 
 func (t *Terminal) themeMarker(nonce uint64) []byte {
