@@ -351,12 +351,12 @@ func addBlockFlags(fs *flag.FlagSet) blockFlags {
 func (b blockFlags) block(c *cli, command []string) (object, error) {
 	opts := object{}
 	if *b.cwd != "" {
-		abs, err := absDir(*b.cwd, c.server == "")
+		abs, err := absDir(*b.cwd, serverIsLocal(c.server))
 		if err != nil {
 			return nil, err
 		}
 		opts["cwd"] = abs
-	} else if c.server == "" {
+	} else if serverIsLocal(c.server) {
 		if wd, err := os.Getwd(); err == nil {
 			opts["cwd"] = wd
 		}

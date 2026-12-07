@@ -221,6 +221,12 @@ func runCLI(args []string, at int) int {
 
 func runCLIWith(ctx context.Context, args []string, at int, stdout, stderr io.Writer) int {
 	c := &cli{timeout: 10 * time.Second, autostart: true, out: stdout, err: stderr, ctx: ctx}
+	if args[at] != "server" {
+		// The server the terminal it runs in is in, as Rex's CLI does; -S
+		// names another. server start, stop and the rest are this host's
+		// own server's, so stopping one can't stop another.
+		c.server = os.Getenv("REX_SERVER")
+	}
 	cmd := commands()[args[at]]
 	rest := append(append([]string{}, args[:at]...), args[at+1:]...)
 	c.name = args[at]
@@ -311,7 +317,8 @@ func (c *cli) help() {
 		}
 	}
 	fmt.Fprintln(c.out, "\nGlobal flags: -S, --server SERVER (unix:///path, ws://host:port, wss://host, host:port;")
-	fmt.Fprintln(c.out, "  default this host's socket), --timeout DURATION (10s), --autostart (true: start a")
+	fmt.Fprintln(c.out, "  default $REX_SERVER, the server of the terminal it runs in, else this host's socket;")
+	fmt.Fprintln(c.out, "  server's own commands: this host's), --timeout DURATION (10s), --autostart (true: start a")
 	fmt.Fprintln(c.out, "  server if none is running here), -C CLIENT, -v. Inside a session, SESSION, WINDOW")
 	fmt.Fprintln(c.out, "  and BLOCK default to where it runs.")
 }
@@ -332,7 +339,7 @@ func (c *cli) subUsage(cmd *command) {
 func (c *cli) flags(usage string) *flag.FlagSet {
 	fs := flag.NewFlagSet("atlantis "+c.name, flag.ContinueOnError)
 	fs.SetOutput(c.err)
-	fs.StringVar(&c.server, "S", c.server, "the server (default this host's socket)")
+	fs.StringVar(&c.server, "S", c.server, "the server (default $REX_SERVER, the one this terminal is in, else this host's socket)")
 	fs.StringVar(&c.server, "server", c.server, "the server")
 	fs.DurationVar(&c.timeout, "timeout", c.timeout, "for connecting and each request")
 	fs.BoolVar(&c.autostart, "autostart", c.autostart, "start a local server if none is running")

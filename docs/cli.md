@@ -32,7 +32,7 @@ Anywhere on the line, before or after the command's own arguments:
 
 | | |
 |---|---|
-| `-S`, `--server SERVER` | `unix:///path` or `/path`; `ws://host:port`, `wss://host` (Tailscale's https), `host:port`; `ssh://[user@]host[:port][/socket]` (see [ssh](identity.md#ssh)). Default: this host's socket |
+| `-S`, `--server SERVER` | `unix:///path` or `/path`; `ws://host:port`, `wss://host` (Tailscale's https), `host:port`; `ssh://[user@]host[:port][/socket]` (see [ssh](identity.md#ssh)). Default: `$REX_SERVER`, the server of the terminal it runs in (atlantis and Rex set it), else this host's socket; for `server start`, `stop`, `status` and `logs`, this host's socket |
 | `--timeout DURATION` | connecting, and each request (10s) |
 | `--autostart` | start a local server if none is running (true) |
 | `-v` | say more |
