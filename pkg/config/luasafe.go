@@ -1,7 +1,7 @@
 package config
 
 import (
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 )
 
 // The configuration file runs inside the server, as Rex's does, so it may

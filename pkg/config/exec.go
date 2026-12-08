@@ -35,7 +35,7 @@ import (
 	"syscall"
 	"time"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 )
 
 type streamMode int

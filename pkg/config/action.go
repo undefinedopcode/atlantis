@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 )
 
 // actionFields: rex.action's fields and their Lua types, in the order

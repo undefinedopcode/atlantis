@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 )
 
 // MaxTimers is how many timers a script may have at once.

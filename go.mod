@@ -12,7 +12,7 @@ require github.com/coder/websocket v1.8.15
 
 require (
 	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55
-	github.com/yuin/gopher-lua v1.1.2
+	github.com/undefinedopcode/gopher-lua v1.1.2-atlantis.1
 )
 
 require (
@@ -61,5 +61,3 @@ require (
 	gvisor.dev/gvisor v0.0.0-20260224225140-573d5e7127a8 // indirect
 	tailscale.com v1.102.3
 )
-
-replace github.com/yuin/gopher-lua => ./third_party/gopher-lua

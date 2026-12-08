@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 )
 
 // A client's own scripts (client.set_script), as tuxosaurus has Rex's:

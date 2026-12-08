@@ -51,7 +51,7 @@ import (
 	"sync"
 	"time"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 
 	"github.com/undefinedopcode/atlantis/pkg/resume"
 )

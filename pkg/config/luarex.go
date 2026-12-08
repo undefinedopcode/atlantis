@@ -9,7 +9,7 @@ import (
 	"errors"
 	"math"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/undefinedopcode/gopher-lua"
 )
 
 func (c *Config) installRex(rex *lua.LTable) {
