@@ -1400,7 +1400,10 @@ func compileTableExpr(context *funcContext, reg int, ex *ast.TableExpr, ec *expc
 			}
 			c := (arraycount-1)/FieldsPerFlush + 1
 			b := num
-			if islast && isVarArgReturnExpr(field.Value) {
+			// atlantis: only a last positional item gives all its values; a
+			// named field's call is one value (it isn't an item at all), and
+			// SETLIST to the top took it, and its key, as items too.
+			if islast && field.Key == nil && isVarArgReturnExpr(field.Value) {
 				b = 0
 			}
 			line := field.Value

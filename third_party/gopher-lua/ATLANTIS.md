@@ -11,6 +11,9 @@ Each change is marked `atlantis:` in the source.
 - **Multiple assignment** reads every value before it assigns any
   (`a, b = b, a` gave `2, 2`), and assigns each from where it was put
   (`f, a.d = f, d`).
+- **Table constructors**: a call ending one after named fields is one
+  value, in its field (`{"a", n = f()}` put `f`'s results in the list
+  too).
 - **Generic for** fills its three slots whatever the number of names
   (`for k, v in next, t` started from a stale control value).
 - **table.concat**: the range as given, built in Go (big tables overflowed

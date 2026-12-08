@@ -84,3 +84,29 @@ func TestAtlantisAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A call ending a table constructor after named fields is one value, in
+// its field: only a last positional item gives the list all its values.
+func TestAtlantisTableConstructor(t *testing.T) {
+	L := NewState()
+	defer L.Close()
+	err := L.DoString(`
+		local function two() return 10, 20 end
+		local t = {"a", n = two()}; assert(#t == 1 and t[1] == "a" and t.n == 10 and t[2] == nil)
+		t = {"a", "b", ["k"] = two()}; assert(#t == 2 and t.k == 10 and t[3] == nil)
+		t = {"a", n = 1, two()}; assert(#t == 3 and t[2] == 10 and t[3] == 20 and t.n == 1)
+		t = {two(), two()}; assert(#t == 3 and t[1] == 10 and t[2] == 10 and t[3] == 20)
+		t = {n = two()}; assert(t.n == 10 and t[1] == nil)
+		t = {"a", n = (two())}; assert(#t == 1 and t.n == 10)
+		local function none() end
+		t = {"a", n = none()}; assert(#t == 1 and t.n == nil)
+		local function many() return 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 end
+		local big = {}
+		for i = 1, 60 do big[i] = i end
+		t = {unpack(big)}; assert(#t == 60)
+		t = {1, 2, 3, x = many()}; assert(#t == 3 and t.x == 1)
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
