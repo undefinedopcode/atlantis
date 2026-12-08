@@ -176,16 +176,36 @@ func TestPasteAndCloseEndsStreams(t *testing.T) {
 	}
 }
 
+// A stream holds at least the last ReplayBytes (and at most twice that,
+// trimmed in one go rather than on every append).
 func TestStreamReplayWindow(t *testing.T) {
 	s := &Stream{notify: make(chan struct{}, 1), done: make(chan struct{})}
 	s.append(bytes.Repeat([]byte("a"), ReplayBytes))
 	s.append([]byte("bcd"))
-	if s.Holds(0) || !s.Holds(3) || !s.Holds(ReplayBytes+3) || s.Holds(ReplayBytes+4) {
-		t.Fatal("holds only the last ReplayBytes")
+	if !s.Holds(0) || !s.Holds(ReplayBytes+3) || s.Holds(ReplayBytes+4) {
+		t.Fatal("under twice ReplayBytes, it's all held")
 	}
-	data, ok := s.Read(ReplayBytes, 10)
-	if !ok || string(data) != "bcd" {
+	s.append(bytes.Repeat([]byte("e"), ReplayBytes)) // past twice: trimmed to the last ReplayBytes
+	end := uint64(2*ReplayBytes + 3)
+	if s.Holds(end-ReplayBytes-1) || !s.Holds(end-ReplayBytes) || !s.Holds(end) || s.Holds(end+1) {
+		t.Fatal("trimmed to the last ReplayBytes")
+	}
+	data, ok := s.Read(end-ReplayBytes, 2)
+	if !ok || string(data) != "ee" {
 		t.Fatalf("read %q", data)
+	}
+	data, _ = s.Read(end-2, 10)
+	if string(data) != "ee" {
+		t.Fatalf("read the end %q", data)
+	}
+	// Many small appends past the limit don't copy each time: the array
+	// is reused.
+	before := cap(s.buf)
+	for range 1000 {
+		s.append([]byte("x"))
+	}
+	if cap(s.buf) != before {
+		t.Fatalf("reallocated: cap %d, was %d", cap(s.buf), before)
 	}
 }
 

@@ -58,8 +58,12 @@ func (s *Stream) append(p []byte) {
 		return
 	}
 	s.buf = append(s.buf, p...)
-	if over := len(s.buf) - ReplayBytes; over > 0 {
-		s.buf = append([]byte(nil), s.buf[over:]...)
+	// Kept to ReplayBytes, trimmed once it's twice that: trimming on
+	// every append copied the whole buffer each time (image output fills
+	// it fast). In place, so the array is reused.
+	if len(s.buf) > 2*ReplayBytes {
+		over := len(s.buf) - ReplayBytes
+		s.buf = s.buf[:copy(s.buf, s.buf[over:])]
 		s.base += uint64(over)
 	}
 	select {
